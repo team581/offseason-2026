@@ -6,103 +6,304 @@
       "model": "advantagescope_assets/Robot_beta/model.glb",
       "mount": {
         "roll": 90,
-        "yaw": 180
+        "yaw": 180,
       },
-      "parts": [
-        {
-          "model": "advantagescope_assets/Robot_beta/model_0.glb"
+      "parts": {
+        "Part 0": {
+          "model": "advantagescope_assets/Robot_beta/model_0.glb",
         },
-        {
-          "model": "advantagescope_assets/Robot_beta/model_1.glb"
+        "Part 1": {
+          "model": "advantagescope_assets/Robot_beta/model_1.glb",
         },
-        {
-          "model": "advantagescope_assets/Robot_beta/model_2.glb"
+        "Part 2": {
+          "model": "advantagescope_assets/Robot_beta/model_2.glb",
         },
-        {
-          "model": "advantagescope_assets/Robot_beta/model_3.glb"
+        "Part 3": {
+          "model": "advantagescope_assets/Robot_beta/model_3.glb",
         },
-        {
-          "model": "advantagescope_assets/Robot_beta/model_4.glb"
-        }
-      ]
+        "Part 4": {
+          "model": "advantagescope_assets/Robot_beta/model_4.glb",
+        },
+      },
     },
     {
       "name": "581 Comp Bot",
-      "model": "advantagescope_assets/Robot_comp/model.glb",
+      "model": "comp-bot/model.glb",
       "mount": {
         "roll": 90,
-        "yaw": 180
+        "yaw": 180,
+        "x": 0.0019,
+        "y": 0.0002,
+        "z": 0.0089,
       },
-      "parts": [
-        {
-          "model": "advantagescope_assets/Robot_comp/model_0.glb"
+      "dimensions": {
+        "length": 0.8312,
+        "width": 0.8817,
+      },
+      "parts": {
+        "Intake": {
+          "nodes": [
+            {
+              "name": "2026 Dumper Champs Bot",
+              "nodes": [
+                {
+                  "name": "Champs Intake Assembly <1>",
+                  "id": ["M9mqyS/itrnfhXDiN"],
+                  "nodes": [
+                    {
+                      "name": "occurrence of 5/8\" Long #10 3/8\" Spacer",
+                      "id": ["Mlwu6nYD7aMgOQqFm", "IbHWVBczBRUR0U6V+"],
+                    },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["Mv5jExpMYQhMOtPph"] },
+                    { "name": "occurrence of 3in PC Tube", "id": ["MKQHPqCLEFjafT0Bj"] },
+                    { "name": "occurrence of 12T 15mm Kraken Pulley", "id": ["MkA0H5nFPM0LWGsTD"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1", "id": ["M529aImyXRH4dBCqN"] },
+                    { "name": "occurrence of 26C0607 Left LL Mount V4", "id": ["Mr+T6SipqHBbx8hC8"] },
+                    { "name": "occurrence of 1/8 2x2 Spacer", "id": ["MrdcaswB3zpJ8je3r"] },
+                    { "name": "occurrence of WCP-0326", "id": ["M7wPM/kZ0qihlGn4e"] },
+                    { "name": "occurrence of Motor Spacer", "id": ["MiGAuvIoYCTFocqVw"] },
+                    { "name": "occurrence of Kraken X60 Brushless Motor", "id": ["M1vconV9P5utqUz7A"] },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["M/Hgb4myC6Eru5kAO"] },
+                    { "name": "occurrence of Main Rack Plate", "id": ["MQ1jp3JESWkuVJxQ7"] },
+                    { "name": "occurrence of Kicker Washer", "id": ["MYsbY/STQg1o9HYJ5"] },
+                    { "name": "occurrence of VEX-TUBE-500-26.438-TAP", "id": ["MdqhZp+OVRd2yTFJ3"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1.25", "id": ["MbPW4/a3wHiC3STzZ"] },
+                    { "name": "occurrence of Part 3", "id": ["MDGkpudRmm7p7mJeB"] },
+                    { "name": "occurrence of 26C0608 Right LL Mount V4", "id": ["MXIQ5p+W26lnbVBdk"] },
+                    { "name": "occurrence of Titanium Rack Mesh Plate", "id": ["MLZ4VBYGOlziVtbKB"] },
+                    { "name": "occurrence of Main Rack Plate", "id": ["MYYpVd+JSw1P0aTpy"] },
+                    { "name": "occurrence of Kicker", "id": ["MTpXwzI22PkmBa04w"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1.5", "id": ["MVgnrb4Vw44ZKQhfS"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MT+RgGk9/3R4YNHAw"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MLOGWG5pkGdV4/wQA"] },
+                    { "name": "occurrence of WCP-0326", "id": ["M4Mh6nZP5klk0X2K9"] },
+                    { "name": "occurrence of WCP-0326", "id": ["Mbt2yglt8+aUvkBXR"] },
+                    { "name": "occurrence of 12T 15mm Kraken Pulley", "id": ["MKqTj28zBWI4DDTCC"] },
+                    { "name": "occurrence of id1363", "id": ["M+uYr21a9xUu4as1D"] },
+                    { "name": "occurrence of Left Kicker Pivot Spacer", "id": ["M8AUEMdEq7/nmO9US"] },
+                    { "name": "occurrence of Left Corner Print", "id": ["MsI+K2ebcgjaKgAtV"] },
+                    { "name": "occurrence of WCP-0326", "id": ["M1s56X0cjuxpjiM8G"] },
+                    { "name": "occurrence of Fender Washer", "id": ["MuFqAvkYWSC9ePEVs"] },
+                    {
+                      "name": "occurrence of Socket button head cap screw #10-32 x 0.625",
+                      "id": ["MU4Q2kjSGE+vb4ERd"],
+                    },
+                    { "name": "occurrence of Blind Rivet", "id": ["MPQyvNwe3U0QrhlSS"] },
+                    { "name": "occurrence of Ramp", "id": ["MQjwRSb9ExgLD9doz"] },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["Mlxs+VrxzhjCGQSBG"] },
+                    { "name": "occurrence of 5/8\" Long #10 3/8\" Spacer", "id": ["MQYdbnnPoOMXbzyue"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MUM9Wf6IiVmUoqE4A"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MWsvfJtkpgoCurzEf"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MKXg1TaaY527FKMHd"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["M8iwHbxM1+kbDMlPz"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MM7mZ3T6xqM9CWoBr"] },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["MwQgLUHqj4ROW3p5n"] },
+                    { "name": "occurrence of Side Panels", "id": ["MbIXiXjHTsq7KSy2/"] },
+                    { "name": "occurrence of 5mmBelt-55-15mm-20-30", "id": ["Mlwu6nYD7aMgOQqFm", "IuMWHrMSVNk3UbL6j"] },
+                    { "name": "occurrence of 2in PC Tube", "id": ["MZ4WwdeN58PYdhqxE"] },
+                    { "name": "occurrence of FR8 - 1/2\" Flanged", "id": ["MUgyBZvRpqjc8zs53"] },
+                    { "name": "occurrence of Right Ramp", "id": ["MNhO70DbjAuQxVKgj"] },
+                    { "name": "occurrence of Connector Plate", "id": ["MhYfS87P8Fy8dqiv5"] },
+                    {
+                      "name": "occurrence of Socket button head cap screw #10-32 x 0.625",
+                      "id": ["MYhhJNJjDAKRnuwtr"],
+                    },
+                    { "name": "occurrence of Intake Plate", "id": ["MLPXCMTRSgosgnZZx"] },
+                    { "name": "occurrence of VEX-TUBE-375-24.187-TAP", "id": ["MKFZfwxhY6GX//wzl"] },
+                    { "name": "occurrence of Side Panels", "id": ["MEz/g0wENqu8Zk5oy"] },
+                    { "name": "occurrence of Motor Spacer", "id": ["MieBCpxahAE5gaePx"] },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["MPT336S2zq1s8IybZ"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MLjgSGWEQcZU6CWzf"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1", "id": ["MG+kWQb4mL0iaeE0W"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MqqdzSk7myt0r1BqD"] },
+                    {
+                      "name": "occurrence of 7/16\" Long #10 3/8\" Spacer",
+                      "id": ["Mlwu6nYD7aMgOQqFm", "ImgULcfU6ydgOYF/3"],
+                    },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["Ml0IhoiBEf1zgsmi4"] },
+                    { "name": "occurrence of Intake Plate", "id": ["Mfj95E8jvg1wbf5M5"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MGU8SnrzMntGKYjO7"] },
+                    { "name": "occurrence of 1/2\" Long #10 3/8\" Spacer", "id": ["MEIP19oFYRqF+LIvK"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["M0IcvvKb8x7UFeV/2"] },
+                    { "name": "occurrence of Socket button head cap screw 1/4-20 x 1", "id": ["MyjNym2vwKvL1Zni6"] },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["Mwzb8cVHryNrtjlil"] },
+                    { "name": "occurrence of 3/8\" Long #10 3/8\" Spacer", "id": ["M74lotaoNZDxqV3s6"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 0.75", "id": ["MDF0eyF/Cs9qhtMdZ"] },
+                    { "name": "occurrence of Front Intake Hopper", "id": ["MSWh2JIM6ugFXlnsv"] },
+                    { "name": "occurrence of 3/8\" ID 1/2\" OD 1/4: Long Bushing", "id": ["MqRCWtLn+0QA0S9PN"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["M3abEnBZ9nCNH+F88"] },
+                    { "name": "occurrence of VEX-TUBE-375-25.187-NONE", "id": ["Mc4OaxqqsPAN4Zdk0"] },
+                    {
+                      "name": "occurrence of 7/16\" Long #10 3/8\" Spacer",
+                      "id": ["Mlwu6nYD7aMgOQqFm", "IbvI5m/X5iguErkYI"],
+                    },
+                    { "name": "occurrence of 254 Titanium Racks", "id": ["MXMIHb9e/rX1P8MPo"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1", "id": ["MOb/UX0i5pr3dubEf"] },
+                    { "name": "occurrence of 5mmBelt-60-15mm-12-20", "id": ["MHXQGyCrGZKC0Gg9l"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1", "id": ["MhQt9dtOhyWWH6AGn"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MCukLamupdzCC7/ip"] },
+                    {
+                      "name": "occurrence of Socket button head cap screw #10-32 x 0.375",
+                      "id": ["MiJoofoOyDiqWKA2I"],
+                    },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1", "id": ["MPKkP9c3xVAiG9FDG"] },
+                    { "name": "occurrence of Fender Washer", "id": ["MMinFhYsHu/hQMphp"] },
+                    { "name": "occurrence of 5MM-30-15mm-1 flange- ", "id": ["MpCdujFnYQOzCi9PA"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MEHJrOV4LJreOkf/U"] },
+                    { "name": "occurrence of Kicker Washer", "id": ["Mu0ttrFSCaziJRsdj"] },
+                    { "name": "occurrence of Kicker Washer", "id": ["MRt/3O0Uh/mt8/PSY"] },
+                    { "name": "occurrence of 2x2", "id": ["MbtB+mzEiY27T9ZM0"] },
+                    { "name": "occurrence of Part 4", "id": ["MiyP7e+cpdO6G0XiL"] },
+                    { "name": "occurrence of VEX-TUBE-375-25.187-NONE", "id": ["M0Gj6xavjHLo2ybji"] },
+                    { "name": "occurrence of Titanium Rack Mesh Plate", "id": ["MV0JhCUq+ROOD6Tvb"] },
+                    { "name": "occurrence of Socket button head cap screw #10-32 x 1.25", "id": ["MxdnDQE0T2azJk4BX"] },
+                    { "name": "occurrence of WCP-0326", "id": ["MatGoqSY6CRdClEem"] },
+                    { "name": "occurrence of 5mmBelt-55-15mm-20-30", "id": ["McI82gcl0E8FTBGOc"] },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["MtKua2itUU36nj1/T"] },
+                    { "name": "occurrence of Right Corner Print", "id": ["MhTaZp+W528sJx+S8"] },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["MaT4C7w+971rcJPyK"] },
+                    {
+                      "name": "occurrence of Socket button head cap screw #10-32 x 0.625",
+                      "id": ["MV9Xxw+l5ODkiSNu1"],
+                    },
+                    { "name": "occurrence of #10-32 Nutstrip - 3x2 (WCP-0336)", "id": ["Mv5C8ZCrANeAAJmKU"] },
+                    { "name": "occurrence of Connector Plate", "id": ["Mg4uX3VfctK7PiQXj"] },
+                    { "name": "occurrence of Kraken X60 Brushless Motor", "id": ["MyIRYxxoCItnTgA48"] },
+                    { "name": "occurrence of 254 Titanium Racks", "id": ["M4Dlho79Vhe5y28Hf"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MC7IO+nHD1rsVrlh5"] },
+                    { "name": "occurrence of VEX-TUBE-375-26.438-TAP", "id": ["M5gaXKL5YIVnnxcWH"] },
+                    { "name": "occurrence of 7/16\" Long #10 3/8\" Spacer", "id": ["Mtl03hxm3/2vgwEER"] },
+                    { "name": "occurrence of Kicker", "id": ["M+64IS5eYasccdL7C"] },
+                    { "name": "occurrence of Flat Roller Plug", "id": ["Mt+Mz3j98CdtBzgMq"] },
+                    { "name": "occurrence of Part 3", "id": ["MecTje99bHhffiySc"] },
+                    { "name": "occurrence of 1/16 2x2 Spacer", "id": ["Mye+lE/FNE/R4ZbnY"] },
+                    {
+                      "name": "occurrence of 7/16\" Long #10 3/8\" Spacer",
+                      "id": ["Mlwu6nYD7aMgOQqFm", "IAt0kPX78Z329vRMk"],
+                    },
+                    { "name": "occurrence of FR6 - 3/8\" Flanged", "id": ["MPk7ANh/FjZPm7G6d"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MBZpygfB7smns7IAn"] },
+                    { "name": "occurrence of 3/8\" ID 1/2\" OD 1/4: Long Bushing", "id": ["MPNracrt8z/TlFlss"] },
+                    { "name": "occurrence of FR8 - 1/2\" Flanged", "id": ["MPXHpoHqpssPoryvi"] },
+                    { "name": "occurrence of Deployed Energy Chain", "id": ["MHlkHpwhURmMKT4BG"] },
+                    { "name": "occurrence of Kicker Washer", "id": ["MaBeT3qA/OMTh/AD+"] },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["M5O4J74qQ2CRDZX2b"] },
+                    { "name": "occurrence of 1/4\" Long #10 3/8\" Spacer", "id": ["MmY0yFC0qTSKMpm1X"] },
+                    { "name": "occurrence of 5mmBelt-60-15mm-12-20", "id": ["Mlwu6nYD7aMgOQqFm", "Iur3dimQQdyfdlMs+"] },
+                    {
+                      "name": "occurrence of 7/16\" Long #10 3/8\" Spacer",
+                      "id": ["Mlwu6nYD7aMgOQqFm", "Ix4bhx71XhsgO4OLd"],
+                    },
+                    { "name": "occurrence of 5MM-30-15mm-1 flange- ", "id": ["MLDVeK2CKzstF8Q4n"] },
+                    { "name": "occurrence of Blind Rivet", "id": ["MuKI3eDzNwRCgLs8D"] },
+                    { "name": "occurrence of Flat Roller Plug", "id": ["M6DXQPY+sr8U1Ihb/"] },
+                  ],
+                },
+              ],
+            },
+          ],
+          "origin": {
+            "x": 0.3361,
+            "y": 0.0021,
+            "z": 0.2616,
+            "pitch": 6.55,
+          },
+          "entry": "/Robot/Deploy/DifferentialPosition",
+          "axis": "x",
+          "unit": "inches",
+          "rest": 11.8,
+          "min": 0,
+          "max": 11.8,
         },
-        {
-          "model": "advantagescope_assets/Robot_comp/model_1.glb"
-        }
-      ]
+        "Hood": {
+          "nodes": [
+            {
+              "name": "2026 Dumper Champs Bot",
+              "nodes": [
+                {
+                  "name": "Shooter Assem <1>",
+                  "id": ["MNwwNjyuDDKo33D1D"],
+                  "nodes": [{ "name": "Hood Assem <1>", "id": ["MTj1IM7fI0QFnUyEz"] }],
+                },
+              ],
+            },
+          ],
+          "origin": {
+            "x": -0.284,
+            "y": 0.3443,
+            "z": 0.4826,
+            "yaw": 180,
+          },
+          "entry": "/Robot/ShooterHood/Angle",
+          "axis": "pitch",
+          "rest": 11,
+          "unit": "degrees",
+          "min": 13,
+          "max": 45,
+        },
+      },
     },
     {
       "name": "581 Offseason Bot",
       "model": "advantagescope_assets/Robot_offseason/model.glb",
-      "parts": [
-        {
+      "parts": {
+        "Green hood": {
           "model": "advantagescope_assets/Robot_offseason/model_0.glb",
           "origin": {
             "x": -0.014985981,
             "y": 0.203835,
-            "z": 0.457770893
-          }
+            "z": 0.457770893,
+          },
         },
-        {
+        "Green turret": {
           "model": "advantagescope_assets/Robot_offseason/model_1.glb",
           "origin": {
             "x": -0.12065,
             "y": 0.203835,
-            "z": 0.37465
-          }
+            "z": 0.37465,
+          },
         },
-        {
+        "Intake carriage": {
           "model": "advantagescope_assets/Robot_offseason/model_2.glb",
           "origin": {
             "x": 0.0,
             "y": 0.0,
-            "z": 0.0
-          }
+            "z": 0.0,
+          },
         },
-        {
+        "Yellow hood": {
           "model": "advantagescope_assets/Robot_offseason/model_3.glb",
           "origin": {
             "x": -0.014985981,
             "y": 0.203835,
-            "z": 0.457770893
-          }
+            "z": 0.457770893,
+          },
         },
-        {
+        "Blue turret": {
           "model": "advantagescope_assets/Robot_offseason/model_4.glb",
           "origin": {
             "x": -0.12065,
             "y": 0.203835,
-            "z": 0.37465
-          }
+            "z": 0.37465,
+          },
         },
-        {
+        "Upper deploy arms": {
           "model": "advantagescope_assets/Robot_offseason/model_5.glb",
           "origin": {
             "x": 0.14604999999999407,
             "y": 4.046193105484455e-17,
-            "z": 0.26263852490581985
-          }
+            "z": 0.26263852490581985,
+          },
         },
-        {
+        "Lower deploy arms": {
           "model": "advantagescope_assets/Robot_offseason/model_6.glb",
           "origin": {
             "x": 0.23087274455928036,
             "y": -8.181923382689241e-17,
-            "z": 0.20320000000000193
-          }
-        }
-      ]
-    }
-  ]
+            "z": 0.20320000000000193,
+          },
+        },
+      },
+    },
+  ],
 }
