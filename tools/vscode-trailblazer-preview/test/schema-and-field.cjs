@@ -2,7 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
 	FIELD_2026_CONFIG,
+	FULL_FIELD_VIEWPORT,
 	SCHEMA_VERSION,
+	panViewport,
+	visibleFieldFraction,
+	wheelZoomFactor,
 	boundsToViewport,
 	computeAutoCropBounds,
 	computeWaypointViewport,
@@ -253,4 +257,33 @@ void test('auto-crop, waypoint zoom framing, and cursor-centered scroll-wheel zo
 	const end = animator.sample(100 + CAMERA_TRANSITION_MS + 10);
 	assert.equal(animator.isTransitioning(), false);
 	assert.ok(Math.abs(end.centerX - wpVp.centerX) < 1e-9);
+});
+
+void test('Studio-style wheel zoom, drag pan, and zoom box outline math', () => {
+	// Scrolling down zooms out, up zooms in, and a pinch (ctrlKey) moves 5x faster than a wheel
+	assert.ok(wheelZoomFactor(100, 0, false) > 1);
+	assert.ok(wheelZoomFactor(-100, 0, false) < 1);
+	assert.ok(Math.abs(Math.log(wheelZoomFactor(10, 0, true)) - 5 * Math.log(wheelZoomFactor(10, 0, false))) < 1e-9);
+	assert.ok(Math.abs(wheelZoomFactor(1, 1, false) - Math.exp(0.05)) < 1e-9);
+
+	// Panning moves the center but keeps it over the field, and leaves the span alone
+	const vp = { centerX: 5, centerY: 4, spanX: 3, spanY: 3 };
+	assert.deepEqual(panViewport(vp, 1, -1), { centerX: 6, centerY: 3, spanX: 3, spanY: 3 });
+	const far = panViewport(vp, 100, -100);
+	assert.equal(far.centerX, FIELD_2026_CONFIG.fieldLengthMeters);
+	assert.equal(far.centerY, 0);
+
+	// The whole field fills the outline; a zoomed view outlines its own corner, with field +y up
+	const aspect = FIELD_2026_CONFIG.fieldLengthMeters / FIELD_2026_CONFIG.fieldWidthMeters;
+	assert.deepEqual(visibleFieldFraction(FULL_FIELD_VIEWPORT, 1000, 1000 / aspect), {
+		left: 0,
+		top: 0,
+		right: 1,
+		bottom: 1,
+	});
+	const corner = visibleFieldFraction({ centerX: 1, centerY: 1, spanX: 2, spanY: 2 }, 200, 200);
+	assert.equal(corner.left, 0);
+	assert.equal(corner.bottom, 1);
+	assert.ok(Math.abs(corner.right - 2 / FIELD_2026_CONFIG.fieldLengthMeters) < 1e-9);
+	assert.ok(Math.abs(corner.top - (1 - 2 / FIELD_2026_CONFIG.fieldWidthMeters)) < 1e-9);
 });

@@ -7,13 +7,17 @@ import {
 	type PreviewResult,
 	type SegmentDescriptor,
 	type WaypointEntry,
+	FULL_FIELD_VIEWPORT,
 	boundsToViewport,
 	computeAutoCropBounds,
 	computeWaypointViewport,
 	heatmapColor,
 	interpolateViewport,
+	panViewport,
 	parsePreviewResult,
 	sampleTrajectoryAtTime,
+	visibleFieldFraction,
+	wheelZoomFactor,
 	zoomViewportAtCursor,
 } from '../schema.ts';
 import {
@@ -31,6 +35,11 @@ import {
 import { buildSuggestedVideoFilename, exportPathVideo } from './video-export.ts';
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4, 8] as const;
+
+/** How long (ms) the zoom box stays after zooming or panning stops (Studio's `activeMs`) */
+const ZOOM_ACTIVE_MS = 800;
+/** Pointer travel (px) that makes a press on the field a pan instead of a click */
+const PAN_SLOP_PX = 3;
 
 let disturbanceIdSeq = 1;
 
@@ -341,6 +350,13 @@ export class CameraAnimator {
 		return zoomed;
 	}
 
+	/** Moves the camera by a field-meter offset right away, cancelling any transition, like `zoomAtCursor` */
+	public panBy(dxMeters: number, dyMeters: number, nowMs: number): CameraViewport {
+		const panned = panViewport(this.sample(nowMs), dxMeters, dyMeters);
+		this.snapTo(panned);
+		return panned;
+	}
+
 	public sample(nowMs: number): CameraViewport {
 		if (!this.transitioning) return this.current;
 		const elapsed = Math.max(0, nowMs - this.transitionStartMs);
@@ -444,10 +460,19 @@ function bootWebview() {
 
 	const el = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
 	const canvasStage = el<HTMLElement>('.canvas-stage');
+	const minimap = el<HTMLDivElement>('#field-minimap');
+	const minimapCanvas = el<HTMLCanvasElement>('#minimap-canvas');
+	const minimapOutline = el<HTMLDivElement>('#minimap-outline');
 	const diagStrip = el<HTMLDivElement>('#diagnostics-strip');
 	const timelineAlerts = el<HTMLDivElement>('#timeline-alerts');
 	const timelineEvents = el<HTMLDivElement>('#timeline-events');
 	const segGroup = el<HTMLDivElement>('#segment-pills');
+	const segMenu = el<HTMLDivElement>('#segment-menu');
+	const segMenuBtn = el<HTMLButtonElement>('#btn-segment-menu');
+	const segMenuLabel = el<HTMLSpanElement>('#segment-menu-label');
+	const segPopover = el<HTMLDivElement>('#segment-popover');
+	const hudTopLeft = el<HTMLElement>('.hud-top-left');
+	const hudTopRight = el<HTMLElement>('.hud-top-right');
 	const modeCursorBtn = el<HTMLButtonElement>('#mode-cursor');
 	const modeWholeBtn = el<HTMLButtonElement>('#mode-whole');
 	const disturbancesBtn = el<HTMLButtonElement>('#btn-disturbances');
@@ -495,6 +520,11 @@ function bootWebview() {
 	let pickPreview: PickPreviewState | null = null;
 	let preserveTimelineOnNextResult = false;
 	let suppressNextCanvasClick = false;
+	/** A press on open field that becomes a pan once it travels past PAN_SLOP_PX */
+	let panDrag: { pointerId: number; x: number; y: number; moved: number; active: boolean } | null = null;
+	/** Whether the zoom box is up: for ZOOM_ACTIVE_MS after zooming or panning by hand, like Studio */
+	let zoomActive = false;
+	let zoomActiveTimer: ReturnType<typeof setTimeout> | null = null;
 	let disturbanceSendTimer: ReturnType<typeof setTimeout> | null = null;
 	let canvasDragState:
 		| {
@@ -955,6 +985,39 @@ function bootWebview() {
 		}
 	}
 
+	function setSegmentPopoverOpen(open: boolean) {
+		segPopover.hidden = !open;
+		segMenuBtn.setAttribute('aria-expanded', String(open));
+	}
+
+	/** Minimum gap kept between the top-left island and the top-right toolbar before segments collapse */
+	const HUD_TOP_GAP_PX = 16;
+
+	/**
+	 * Shows segments as inline pills when they fit on the top bar with room to spare, and as a dropdown otherwise.
+	 * Always measures the pill layout first so the choice tracks the current width rather than the last decision.
+	 */
+	function fitSegmentSelector() {
+		const hasSegments = segments.length > 0;
+		hudTopLeft.style.maxWidth = '';
+		segGroup.hidden = false;
+		segMenu.hidden = true;
+		if (!hasSegments) {
+			setSegmentPopoverOpen(false);
+			return;
+		}
+		const leftEdge = hudTopLeft.getBoundingClientRect().left;
+		const available = hudTopRight.getBoundingClientRect().left - HUD_TOP_GAP_PX;
+		const fits = leftEdge + hudTopLeft.scrollWidth <= available;
+		segGroup.hidden = !fits;
+		segMenu.hidden = fits;
+		if (fits) {
+			setSegmentPopoverOpen(false);
+		} else {
+			hudTopLeft.style.maxWidth = `${Math.max(0, available - leftEdge)}px`;
+		}
+	}
+
 	function setOptionsPopoverOpen(open: boolean) {
 		optionsPopover.hidden = !open;
 		optionsBtn.setAttribute('aria-expanded', String(open));
@@ -1029,21 +1092,40 @@ function bootWebview() {
 		renderTimelineEvents();
 
 		segGroup.replaceChildren();
+		segPopover.replaceChildren();
 		const activeSegId = currentResult?.scope === 'SEGMENT' ? currentResult.activeSegmentId : selectedSegmentId;
+		let activeSegLabel: string | null = null;
 		for (const seg of segments) {
-			const btn = document.createElement('button');
-			btn.type = 'button';
-			btn.textContent = seg.id;
-			btn.setAttribute('aria-pressed', String(!pinnedWholeAuto && activeSegId === seg.id));
-			btn.onclick = () => {
+			const isActive = !pinnedWholeAuto && activeSegId === seg.id;
+			if (isActive) activeSegLabel = seg.id;
+			const select = () => {
 				pinnedWholeAuto = false;
 				selectedSegmentId = seg.id;
+				setSegmentPopoverOpen(false);
 				updateControlsUI();
 				persistState();
 				vscode?.postMessage({ type: 'setMode', pinnedWholeAuto: false, segmentId: seg.id });
 			};
+
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.textContent = seg.id;
+			btn.setAttribute('aria-pressed', String(isActive));
+			btn.onclick = select;
 			segGroup.append(btn);
+
+			const opt = document.createElement('button');
+			opt.type = 'button';
+			opt.className = 'segment-option';
+			opt.setAttribute('role', 'option');
+			opt.textContent = seg.id;
+			opt.setAttribute('aria-selected', String(isActive));
+			opt.onclick = select;
+			segPopover.append(opt);
 		}
+		segMenuLabel.textContent = activeSegLabel ?? 'Segment';
+		segMenuBtn.setAttribute('aria-pressed', String(activeSegLabel !== null));
+		fitSegmentSelector();
 
 		diagStrip.replaceChildren();
 		timelineAlerts.replaceChildren();
@@ -1333,6 +1415,7 @@ function bootWebview() {
 			fieldImage,
 			stale,
 		});
+		renderMinimap(vp);
 		renderTimelineCanvas(timelineCanvas!, {
 			result: currentResult,
 			hoveredTimeSeconds: timeline.hoveredTimeSeconds,
@@ -1342,6 +1425,40 @@ function bootWebview() {
 		if (camera.isTransitioning() || revealActive || timeline.isPlaying() || activeWaypointIndex !== null) {
 			scheduleFrame();
 		}
+	}
+
+	/** Shows the zoom box while zoomActive and part of the field is out of view, with an outline of what the canvas shows */
+	function renderMinimap(vp: CameraViewport) {
+		const shown = lastTransform
+			? visibleFieldFraction(vp, lastTransform.widthCssPx, lastTransform.heightCssPx)
+			: { left: 0, top: 0, right: 1, bottom: 1 };
+		const cropped = shown.left > 1e-3 || shown.top > 1e-3 || shown.right < 1 - 1e-3 || shown.bottom < 1 - 1e-3;
+		const visible = zoomActive && cropped;
+		minimap.dataset.visible = String(visible);
+		if (!visible) return;
+		renderFieldCanvas(minimapCanvas, {
+			result: currentResult,
+			viewport: FULL_FIELD_VIEWPORT,
+			revealProgress: 1,
+			activeTimeSeconds: timeline.activeTimeSeconds(),
+			fieldImage,
+			stale: false,
+		});
+		minimapOutline.style.left = `${shown.left * 100}%`;
+		minimapOutline.style.top = `${shown.top * 100}%`;
+		minimapOutline.style.width = `${(shown.right - shown.left) * 100}%`;
+		minimapOutline.style.height = `${(shown.bottom - shown.top) * 100}%`;
+	}
+
+	/** Brings the zoom box up after a manual zoom or pan; it fades ZOOM_ACTIVE_MS after the last one */
+	function markZoomActive() {
+		zoomActive = true;
+		if (zoomActiveTimer !== null) clearTimeout(zoomActiveTimer);
+		zoomActiveTimer = setTimeout(() => {
+			zoomActiveTimer = null;
+			zoomActive = false;
+			minimap.dataset.visible = 'false';
+		}, ZOOM_ACTIVE_MS);
 	}
 
 	function scheduleFrame() {
@@ -1460,6 +1577,15 @@ function bootWebview() {
 		updateTelemetryUI();
 		scheduleFrame();
 	};
+	segMenuBtn.onclick = (ev: MouseEvent) => {
+		ev.stopPropagation();
+		setSegmentPopoverOpen(Boolean(segPopover.hidden));
+	};
+	if (typeof ResizeObserver === 'function') {
+		const hudObserver = new ResizeObserver(() => fitSegmentSelector());
+		hudObserver.observe(canvasStage);
+		hudObserver.observe(hudTopRight);
+	}
 	speedBtn.onclick = (ev: MouseEvent) => {
 		ev.stopPropagation();
 		setSpeedPopoverOpen(Boolean(speedPopover.hidden));
@@ -1550,6 +1676,7 @@ function bootWebview() {
 		clearPointFocus();
 		const targetVp = boundsToViewport(computeAutoCropBounds(currentResult, 1.0));
 		camera.animateTo(targetVp, performance.now());
+		markZoomActive();
 		updateFitButtonState();
 		scheduleFrame();
 	};
@@ -1640,10 +1767,41 @@ function bootWebview() {
 			setDisturbanceDrawerOpen(true);
 			renderDisturbanceSuite();
 			scheduleFrame();
+			return;
 		}
+
+		// Anywhere else, pressing and dragging pans; a press that barely moves stays a click
+		fieldCanvas.setPointerCapture?.(ev.pointerId);
+		panDrag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: 0, active: false };
 	});
 
 	fieldCanvas.addEventListener('pointermove', (ev: PointerEvent) => {
+		// The zoom box only switches sides past the middle, so it doesn't flicker while the pointer is near it
+		const stageRect = canvasStage.getBoundingClientRect();
+		const pointerFraction = (ev.clientX - stageRect.left) / Math.max(1, stageRect.width);
+		if (pointerFraction > 0.6) minimap.dataset.side = 'left';
+		else if (pointerFraction < 0.4) minimap.dataset.side = 'right';
+
+		if (panDrag && panDrag.pointerId === ev.pointerId && lastTransform) {
+			const dx = ev.clientX - panDrag.x;
+			const dy = ev.clientY - panDrag.y;
+			panDrag.x = ev.clientX;
+			panDrag.y = ev.clientY;
+			panDrag.moved += Math.abs(dx) + Math.abs(dy);
+			if (!panDrag.active && panDrag.moved <= PAN_SLOP_PX) return;
+			if (!panDrag.active) {
+				panDrag.active = true;
+				canvasStage.dataset.panning = 'true';
+				clearPointFocus();
+			}
+			const scale = lastTransform.scalePxPerMeter;
+			camera.panBy(-dx / scale, dy / scale, performance.now());
+			markZoomActive();
+			updateFitButtonState();
+			scheduleFrame();
+			return;
+		}
+
 		if (!currentResult || !lastTransform) return;
 		const { fieldX, fieldY } = canvasCoords(ev);
 		const refResult = baselineResult ?? currentResult;
@@ -1709,7 +1867,18 @@ function bootWebview() {
 		}
 	});
 
+	const endPan = (ev: PointerEvent) => {
+		if (!panDrag || panDrag.pointerId !== ev.pointerId) return false;
+		if (panDrag.active) suppressNextCanvasClick = true;
+		panDrag = null;
+		canvasStage.dataset.panning = 'false';
+		return true;
+	};
+	fieldCanvas.addEventListener('pointercancel', (ev: PointerEvent) => {
+		endPan(ev);
+	});
 	fieldCanvas.addEventListener('pointerup', (ev: PointerEvent) => {
+		if (endPan(ev)) return;
 		if (!canvasDragState) return;
 		const state = canvasDragState;
 		canvasDragState = null;
@@ -1775,7 +1944,7 @@ function bootWebview() {
 			const rect = fieldCanvas.getBoundingClientRect();
 			const cursorX = ev.clientX - rect.left;
 			const cursorY = ev.clientY - rect.top;
-			const zoomFactor = Math.exp(ev.deltaY * 0.0015);
+			const zoomFactor = wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey);
 			camera.zoomAtCursor(
 				rect.width || fieldCanvas.width,
 				rect.height || fieldCanvas.height,
@@ -1784,6 +1953,7 @@ function bootWebview() {
 				zoomFactor,
 				performance.now(),
 			);
+			markZoomActive();
 			updateFitButtonState();
 			scheduleFrame();
 		},
@@ -1875,6 +2045,10 @@ function bootWebview() {
 		scheduleFrame();
 	});
 	window.addEventListener('click', (ev: MouseEvent) => {
+		const clicked = ev.target as Node | null;
+		if (!segPopover.hidden && clicked && !segMenu.contains(clicked)) {
+			setSegmentPopoverOpen(false);
+		}
 		if (speedPopover.hidden) return;
 		const target = ev.target as Node | null;
 		if (target && !speedPopover.contains(target) && !speedBtn.contains(target)) {
@@ -1885,6 +2059,10 @@ function bootWebview() {
 		if (ev.key === 'Escape') {
 			if (pickModeKind !== null) {
 				setPickModeKind(null);
+				return;
+			}
+			if (!segPopover.hidden) {
+				setSegmentPopoverOpen(false);
 				return;
 			}
 			if (!speedPopover.hidden) {

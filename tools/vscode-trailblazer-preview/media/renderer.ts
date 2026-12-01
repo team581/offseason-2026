@@ -382,7 +382,7 @@ export function drawFieldBackdrop(
 	fieldImage: HTMLImageElement | null,
 	stale = false,
 ): void {
-	ctx.fillStyle = '#0b0e14';
+	ctx.fillStyle = '#110d0d';
 	ctx.fillRect(0, 0, widthCssPx, heightCssPx);
 
 	const cfg = FIELD_2026_CONFIG;
@@ -405,7 +405,7 @@ export function drawFieldBackdrop(
 		ctx.restore();
 	} else {
 		ctx.save();
-		ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+		ctx.strokeStyle = 'rgba(182, 168, 167, 0.12)';
 		ctx.lineWidth = 1;
 		for (let xm = 0; xm <= cfg.fieldLengthMeters; xm += 1.0) {
 			const sx = transform.toScreenX(xm);
@@ -425,7 +425,7 @@ export function drawFieldBackdrop(
 	}
 
 	ctx.save();
-	ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+	ctx.strokeStyle = 'rgba(182, 168, 167, 0.45)';
 	ctx.lineWidth = 1.25;
 	ctx.strokeRect(originScreenX, fieldEndScreenY, fieldEndScreenX - originScreenX, originScreenY - fieldEndScreenY);
 	ctx.restore();
@@ -483,7 +483,7 @@ export function drawWaypointPolyline(
 	if (result.waypoints.length === 0) return;
 	ctx.save();
 	ctx.setLineDash([5, 5]);
-	ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+	ctx.strokeStyle = 'rgba(182, 168, 167, 0.42)';
 	ctx.lineWidth = 1.2;
 	ctx.beginPath();
 	ctx.moveTo(transform.toScreenX(result.startPose.x), transform.toScreenY(result.startPose.y));
@@ -644,7 +644,7 @@ export function drawReplannedPaths(
 		const oy = transform.toScreenY(origin.y);
 		ctx.setLineDash([]);
 		ctx.fillStyle = '#2dd4bf';
-		ctx.strokeStyle = '#0b0e14';
+		ctx.strokeStyle = '#110d0d';
 		ctx.lineWidth = 1.4;
 		ctx.beginPath();
 		ctx.moveTo(ox, oy - 5.5);
@@ -723,14 +723,14 @@ export function drawDisturbanceOverlays(
 		// Anchor & Handle gizmo nodes
 		ctx.save();
 		ctx.fillStyle = color;
-		ctx.strokeStyle = isSelected ? '#ffffff' : '#0b0e14';
+		ctx.strokeStyle = isSelected ? '#ffffff' : '#110d0d';
 		ctx.lineWidth = isSelected ? 2.0 : 1.4;
 		ctx.beginPath();
 		ctx.arc(ax, ay, isSelected ? 5.2 : 4.0, 0, Math.PI * 2);
 		ctx.fill();
 		ctx.stroke();
 
-		ctx.fillStyle = '#0b0e14';
+		ctx.fillStyle = '#110d0d';
 		ctx.strokeStyle = isSelected ? '#ffffff' : color;
 		ctx.lineWidth = isSelected ? 2.4 : 1.8;
 		ctx.beginPath();
@@ -782,7 +782,7 @@ export function drawBaselineDiffOverlay(
 	ctx.save();
 	if (baseline.trajectory.length > 1) {
 		ctx.setLineDash([6, 4]);
-		ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+		ctx.strokeStyle = 'rgba(242, 226, 224, 0.65)';
 		ctx.lineWidth = 2.4;
 		ctx.beginPath();
 		baseline.trajectory.forEach((s, idx) => {
@@ -794,8 +794,8 @@ export function drawBaselineDiffOverlay(
 		ctx.stroke();
 	}
 	ctx.setLineDash([2, 3]);
-	ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
-	ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+	ctx.strokeStyle = 'rgba(242, 226, 224, 0.55)';
+	ctx.fillStyle = 'rgba(242, 226, 224, 0.55)';
 	ctx.lineWidth = 1.2;
 	for (const wp of baseline.waypoints) {
 		const cx = transform.toScreenX(wp.x);
@@ -893,7 +893,7 @@ export function drawRobotFootprintWithIntake(
 		ctx.stroke();
 
 		// 3. CompTunerConstants swerve module wheel center-to-center markers
-		ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+		ctx.fillStyle = 'rgba(242, 226, 224, 0.85)';
 		for (const [mx, my] of [
 			[wheelHalfX, wheelHalfY],
 			[wheelHalfX, -wheelHalfY],
@@ -910,7 +910,7 @@ export function drawRobotFootprintWithIntake(
 		const rx = transform.toScreenX(x);
 		const ry = transform.toScreenY(y);
 		const tip = toWorld(halfL * 0.88, 0);
-		drawScreenArrow(ctx, rx, ry, transform.toScreenX(tip.wx), transform.toScreenY(tip.wy), '#f8fafc', 2.0, 6);
+		drawScreenArrow(ctx, rx, ry, transform.toScreenX(tip.wx), transform.toScreenY(tip.wy), '#f2e2e0', 2.0, 6);
 	} else {
 		ctx.fill();
 		ctx.stroke();
@@ -996,7 +996,7 @@ export function drawWaypointGlyph(
 	ctx.arc(cx, cy, isHighlighted ? 5.0 : 3.6, 0, Math.PI * 2);
 	ctx.fillStyle = glyph.strokeColor;
 	ctx.fill();
-	ctx.strokeStyle = isHighlighted ? '#ffffff' : '#0b0e14';
+	ctx.strokeStyle = isHighlighted ? '#ffffff' : '#110d0d';
 	ctx.lineWidth = isHighlighted ? 1.6 : 1.0;
 	ctx.stroke();
 

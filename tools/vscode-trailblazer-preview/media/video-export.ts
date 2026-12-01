@@ -298,9 +298,9 @@ function drawRoundedRectPath(
 function drawPillSurface(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
 	ctx.save();
 	drawRoundedRectPath(ctx, x, y, w, h, 9);
-	ctx.fillStyle = 'rgba(13, 17, 24, 0.84)';
+	ctx.fillStyle = 'rgba(24, 18, 18, 0.84)';
 	ctx.fill();
-	ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+	ctx.strokeStyle = 'rgba(182, 168, 167, 0.24)';
 	ctx.lineWidth = 1;
 	ctx.stroke();
 	ctx.restore();
@@ -346,24 +346,24 @@ function drawCornerTelemetryHud(
 	ctx.fill();
 
 	// Title text
-	ctx.fillStyle = '#f1f5f9';
+	ctx.fillStyle = '#f2e2e0';
 	ctx.font = `600 13px ${uiFont}`;
 	ctx.textBaseline = 'middle';
 	ctx.fillText(titleText, leftPillX + 30, topPillY + pillH * 0.5 + 0.5);
 
 	// Divider + robot ID
 	const divX = leftPillX + 30 + titleW + 10;
-	ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+	ctx.fillStyle = 'rgba(182, 168, 167, 0.25)';
 	ctx.fillRect(divX, topPillY + 8, 1, pillH - 16);
 
-	ctx.fillStyle = '#94a3b8';
+	ctx.fillStyle = '#b6a8a7';
 	ctx.font = `600 12px ${monoFont}`;
 	ctx.fillText(robotText, divX + 11, topPillY + pillH * 0.5 + 0.5);
 
 	if (deltaText) {
 		const dx = leftPillX + leftPillW + 8;
 		drawPillSurface(ctx, dx, topPillY, deltaW, pillH);
-		ctx.fillStyle = deltaSec < -0.005 ? '#5cbf6d' : deltaSec > 0.005 ? '#fea619' : '#e879f9';
+		ctx.fillStyle = deltaSec < -0.005 ? '#6cd0a2' : deltaSec > 0.005 ? '#f59e0b' : '#e879f9';
 		ctx.font = `600 12px ${monoFont}`;
 		ctx.fillText(deltaText, dx + 8, topPillY + pillH * 0.5 + 0.5);
 	}
@@ -411,28 +411,28 @@ function drawCornerTelemetryHud(
 	drawPillSurface(ctx, rightPillX, topPillY, rightPillW, pillH);
 
 	// Heatmap speed dot
-	ctx.fillStyle = sample ? heatmapColor(sample.heatmapNormalized) : '#94a3b8';
+	ctx.fillStyle = sample ? heatmapColor(sample.heatmapNormalized) : '#b6a8a7';
 	ctx.beginPath();
 	ctx.arc(rightPillX + 18, topPillY + pillH * 0.5, 4, 0, Math.PI * 2);
 	ctx.fill();
 
-	ctx.fillStyle = '#f8fafc';
+	ctx.fillStyle = '#f2e2e0';
 	ctx.font = `600 13px ${monoFont}`;
 	ctx.fillText(speedText, rightPillX + 30, topPillY + pillH * 0.5 + 0.5);
 
 	const rDiv1 = rightPillX + 30 + speedW + 10;
-	ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+	ctx.fillStyle = 'rgba(182, 168, 167, 0.25)';
 	ctx.fillRect(rDiv1, topPillY + 8, 1, pillH - 16);
 
-	ctx.fillStyle = '#cbd5e1';
+	ctx.fillStyle = '#cac5c5';
 	ctx.font = `500 12px ${monoFont}`;
 	ctx.fillText(limiterText, rDiv1 + 11, topPillY + pillH * 0.5 + 0.5);
 
 	if (distText) {
 		const rDiv2 = rDiv1 + 11 + limiterW + 10;
-		ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+		ctx.fillStyle = 'rgba(182, 168, 167, 0.25)';
 		ctx.fillRect(rDiv2, topPillY + 8, 1, pillH - 16);
-		ctx.fillStyle = '#94a3b8';
+		ctx.fillStyle = '#b6a8a7';
 		ctx.fillText(distText, rDiv2 + 11, topPillY + pillH * 0.5 + 0.5);
 	}
 
@@ -453,10 +453,10 @@ function drawVideoTimelineFooter(
 	const progressFrac = Math.max(0, Math.min(1, timeSeconds / totalT));
 
 	ctx.save();
-	ctx.fillStyle = '#0d1118';
+	ctx.fillStyle = '#181212';
 	ctx.fillRect(0, y0, plan.width, h);
 
-	ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+	ctx.fillStyle = 'rgba(182, 168, 167, 0.16)';
 	ctx.fillRect(0, y0, plan.width, 1);
 
 	const activeStr = formatVideoTime(timeSeconds);
@@ -464,11 +464,11 @@ function drawVideoTimelineFooter(
 
 	ctx.font = `600 13px ${monoFont}`;
 	ctx.textBaseline = 'middle';
-	ctx.fillStyle = '#f1f5f9';
+	ctx.fillStyle = '#f2e2e0';
 	ctx.textAlign = 'left';
 	ctx.fillText(activeStr, 18, y0 + h * 0.5 + 0.5);
 
-	ctx.fillStyle = '#94a3b8';
+	ctx.fillStyle = '#b6a8a7';
 	ctx.textAlign = 'right';
 	ctx.fillText(totalStr, plan.width - 18, y0 + h * 0.5 + 0.5);
 
@@ -484,7 +484,7 @@ function drawVideoTimelineFooter(
 	drawRoundedRectPath(ctx, trackX, trackY, trackW, trackH, 4);
 	ctx.clip();
 
-	ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+	ctx.fillStyle = 'rgba(182, 168, 167, 0.14)';
 	ctx.fillRect(trackX, trackY, trackW, trackH);
 
 	const traj = result.trajectory;
@@ -532,15 +532,15 @@ function drawVideoTimelineFooter(
 	for (const d of result.diagnostics) {
 		if (d.timestampSeconds === null || !Number.isFinite(d.timestampSeconds)) continue;
 		const ax = trackX + Math.max(0, Math.min(1, d.timestampSeconds / totalT)) * trackW;
-		ctx.fillStyle = d.severity === 'ERROR' ? '#f97758' : '#fea619';
+		ctx.fillStyle = d.severity === 'ERROR' ? '#fa837c' : '#f59e0b';
 		ctx.beginPath();
 		ctx.arc(ax, trackY - 5, 2.8, 0, Math.PI * 2);
 		ctx.fill();
 	}
 
 	// Crisp playhead dot
-	ctx.fillStyle = '#0d1118';
-	ctx.strokeStyle = '#f8fafc';
+	ctx.fillStyle = '#181212';
+	ctx.strokeStyle = '#f2e2e0';
 	ctx.lineWidth = 2.2;
 	ctx.beginPath();
 	ctx.arc(playheadX, trackY + trackH * 0.5, 6, 0, Math.PI * 2);

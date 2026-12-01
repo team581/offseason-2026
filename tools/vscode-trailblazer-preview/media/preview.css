@@ -1,23 +1,48 @@
+/*
+ * Team 581 color tokens, copied from @team581/astryx-theme 1.1.1 (themes/team581/team581.css). Each is a
+ * light-dark() pair, resolved by the color-scheme set from VS Code's theme kind below. Surfaces and text follow the
+ * editor theme and use these only as fallbacks; the accent and status colors always use them.
+ */
 :root {
-	--ink: var(--vscode-editor-foreground, #eee3e2);
-	--surface: var(--vscode-editor-background, #100d0d);
-	--frame: var(--vscode-sideBar-background, #060505);
-	--popover-bg: var(--vscode-menu-background, var(--vscode-sideBar-background, #1d1918));
-	--line: var(--vscode-panel-border, #4d4646);
-	--muted: var(--vscode-descriptionForeground, #b3a9a8);
+	color-scheme: dark;
+	--t581-bg-body: light-dark(#f2f0f0, #110d0d);
+	--t581-bg-card: light-dark(#ffffff, #181212);
+	--t581-bg-popover: light-dark(#ffffff, #251e1d);
+	--t581-text-primary: light-dark(#000000, #f2e2e0);
+	--t581-text-secondary: light-dark(#4c4343, #b6a8a7);
+	--t581-text-accent: light-dark(#591616, #edb7b2);
+	--t581-border-emphasized: light-dark(#d8d3d3, #504645);
+	--t581-accent: light-dark(#591616, #ed8d85);
+	--t581-on-accent: light-dark(#ffffff, #131010);
+	--t581-error-muted: light-dark(#edcbc8, #ff98913d);
+	--t581-text-error: light-dark(#af001b, #f4b4ae);
+	--t581-warning-muted: light-dark(#fbc78a, #e493003d);
+	--t581-text-warning: light-dark(#744700, #f59e0b);
+	--t581-text-success: light-dark(#006242, #6cd0a2);
+
+	--ink: var(--vscode-editor-foreground, var(--t581-text-primary));
+	--surface: var(--vscode-editor-background, var(--t581-bg-card));
+	--frame: var(--vscode-sideBar-background, var(--t581-bg-body));
+	--popover-bg: var(--vscode-menu-background, var(--vscode-sideBar-background, var(--t581-bg-popover)));
+	--line: var(--vscode-panel-border, var(--t581-border-emphasized));
+	--muted: var(--vscode-descriptionForeground, var(--t581-text-secondary));
 	--muted-surface: color-mix(in srgb, var(--ink) 7%, transparent);
 	--hover-surface: color-mix(in srgb, var(--ink) 11%, transparent);
 	--control-active: color-mix(in srgb, var(--ink) 14%, var(--surface));
 	--hud-bg: color-mix(in srgb, var(--surface) 84%, transparent);
-	--accent: var(--vscode-button-background, #8c4d4a);
-	--accent-fg: var(--vscode-button-foreground, #ffffff);
-	--focus-ring: var(--vscode-focusBorder, #f9b6b1);
-	--error-bg: rgba(249, 119, 88, 0.22);
-	--error-fg: #f97758;
-	--warn-bg: rgba(254, 166, 25, 0.22);
-	--warn-fg: #fea619;
-	--ok-fg: #5cbf6d;
+	--accent: var(--t581-accent);
+	--accent-fg: var(--t581-on-accent);
+	--focus-ring: var(--vscode-focusBorder, var(--t581-text-accent));
+	--error-bg: var(--t581-error-muted);
+	--error-fg: var(--t581-text-error);
+	--warn-bg: var(--t581-warning-muted);
+	--warn-fg: var(--t581-text-warning);
+	--ok-fg: var(--t581-text-success);
 	--ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root:has(body.vscode-light, body.vscode-high-contrast-light) {
+	color-scheme: light;
 }
 
 * {
@@ -62,7 +87,7 @@ body {
 	position: relative;
 	min-height: 180px;
 	overflow: hidden;
-	background: #0b0e14;
+	background: #110d0d;
 }
 
 #field-canvas {
@@ -70,6 +95,66 @@ body {
 	width: 100%;
 	height: 100%;
 	outline: none;
+	cursor: grab;
+}
+
+.canvas-stage[data-panning='true'] #field-canvas {
+	cursor: grabbing;
+}
+
+/*
+ * Zoom box, after Studio's 2D field (by way of Fetch's player): the whole field with a white outline of what the
+ * canvas shows. It comes up while zooming or panning and sits on the side away from the pointer, below the top bar.
+ */
+.field-minimap {
+	position: absolute;
+	z-index: 9;
+	top: 48px;
+	right: 10px;
+	width: 25%;
+	max-width: 240px;
+	aspect-ratio: 651.22 / 317.677;
+	overflow: hidden;
+	border-radius: 8px;
+	background: black;
+	box-shadow:
+		0 0 0 1px rgb(0 0 0 / 0.6),
+		0 10px 15px -3px rgb(0 0 0 / 0.5),
+		0 4px 6px -4px rgb(0 0 0 / 0.5);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 100ms ease-in;
+}
+
+.field-minimap[data-side='left'] {
+	right: auto;
+	left: 10px;
+}
+
+.field-minimap[data-visible='true'] {
+	opacity: 1;
+	transition-duration: 150ms;
+	transition-timing-function: ease-out;
+}
+
+#minimap-canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.minimap-outline {
+	position: absolute;
+	box-sizing: border-box;
+	border: 1.5px solid white;
+	border-radius: 2px;
+	background: rgb(255 255 255 / 0.2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.field-minimap {
+		transition: none;
+	}
 }
 
 .hud-anchor {
@@ -89,7 +174,6 @@ body {
 	left: 10px;
 	flex-wrap: nowrap;
 	align-items: center;
-	max-width: calc(100% - 210px);
 }
 
 .hud-top-right {
@@ -165,6 +249,62 @@ body {
 		color 150ms var(--ease-standard),
 		background-color 150ms var(--ease-standard),
 		box-shadow 150ms var(--ease-standard);
+}
+
+/* HUD islands match the 26px icon buttons so every top-bar control is the same height */
+.hud-anchor .segmented-control button {
+	height: 26px;
+	padding-block: 0;
+}
+
+.segment-pills[hidden],
+.segment-menu[hidden],
+.segment-popover[hidden] {
+	display: none;
+}
+
+/* When even the dropdown is too wide, the island shrinks and the selected segment's name truncates */
+.scope-island,
+.segment-menu,
+.segmented-control .segment-menu-trigger {
+	min-width: 0;
+}
+
+.segment-menu {
+	position: relative;
+	display: inline-flex;
+}
+
+.segmented-control .segment-menu-trigger {
+	gap: 4px;
+	padding-right: 6px;
+}
+
+#segment-menu-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.segment-menu-trigger svg {
+	flex-shrink: 0;
+}
+
+.segment-popover {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	z-index: 40;
+	min-width: 100%;
+	max-height: min(320px, 60vh);
+	overflow-y: auto;
+	padding: 4px;
+	border-radius: 10px;
+	background: var(--popover-bg);
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
 }
 
 .segmented-control button:hover {
@@ -515,7 +655,8 @@ body {
 	gap: 1px;
 }
 
-.speed-option {
+.speed-option,
+.segment-popover .segment-option {
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -532,22 +673,26 @@ body {
 	cursor: pointer;
 }
 
-.speed-option::before {
+.speed-option::before,
+.segment-option::before {
 	content: '✓';
 	width: 12px;
 	font-size: 11px;
 	opacity: 0;
 }
 
-.speed-option[aria-selected='true']::before {
+.speed-option[aria-selected='true']::before,
+.segment-option[aria-selected='true']::before {
 	opacity: 1;
 }
 
-.speed-option:hover {
+.speed-option:hover,
+.segment-popover .segment-option:hover {
 	background: var(--hover-surface);
 }
 
-.speed-option[aria-selected='true'] {
+.speed-option[aria-selected='true'],
+.segment-popover .segment-option[aria-selected='true'] {
 	background: var(--control-active);
 	font-weight: 600;
 }
@@ -822,7 +967,7 @@ body {
 	padding: 0 3px;
 	border-radius: 9999px;
 	background: #f59e0b;
-	color: #0b0e14;
+	color: #131010;
 	font-size: 9px;
 	font-weight: 700;
 	line-height: 13px;

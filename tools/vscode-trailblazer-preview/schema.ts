@@ -456,6 +456,55 @@ export function zoomViewportAtCursor(
 	};
 }
 
+/** Scroll and pinch zoom sensitivity, matching Studio's 2D field: line-mode wheels step further, pinches 5x faster */
+export function wheelZoomFactor(deltaY: number, deltaMode: number, ctrlKey: boolean): number {
+	const sensitivity = (deltaMode === 1 ? 0.05 : 0.002) * (ctrlKey ? 5 : 1);
+	return Math.exp(deltaY * sensitivity);
+}
+
+/** The whole field, for the zoom box's overview and to keep panning from losing the field */
+export const FULL_FIELD_VIEWPORT: CameraViewport = {
+	centerX: FIELD_2026_CONFIG.fieldLengthMeters * 0.5,
+	centerY: FIELD_2026_CONFIG.fieldWidthMeters * 0.5,
+	spanX: FIELD_2026_CONFIG.fieldLengthMeters,
+	spanY: FIELD_2026_CONFIG.fieldWidthMeters,
+};
+
+/** Moves `viewport` by a field-meter offset, keeping its center over the field so a drag can't lose it */
+export function panViewport(viewport: CameraViewport, dxMeters: number, dyMeters: number): CameraViewport {
+	const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
+	return {
+		...viewport,
+		centerX: clamp(viewport.centerX + dxMeters, FIELD_2026_CONFIG.fieldLengthMeters),
+		centerY: clamp(viewport.centerY + dyMeters, FIELD_2026_CONFIG.fieldWidthMeters),
+	};
+}
+
+/**
+ * The part of the field a `widthCssPx` × `heightCssPx` canvas shows through `viewport`, as fractions of the field
+ * from its top-left corner (field +y is up), clamped to the field, for the zoom box's outline.
+ */
+export function visibleFieldFraction(
+	viewport: CameraViewport,
+	widthCssPx: number,
+	heightCssPx: number,
+): { left: number; top: number; right: number; bottom: number } {
+	const w = Math.max(1, widthCssPx);
+	const h = Math.max(1, heightCssPx);
+	const scale = Math.min(w / Math.max(0.5, viewport.spanX), h / Math.max(0.5, viewport.spanY));
+	const halfX = w / (2 * scale);
+	const halfY = h / (2 * scale);
+	const length = FIELD_2026_CONFIG.fieldLengthMeters;
+	const width = FIELD_2026_CONFIG.fieldWidthMeters;
+	const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+	return {
+		left: clamp01((viewport.centerX - halfX) / length),
+		right: clamp01((viewport.centerX + halfX) / length),
+		top: clamp01((width - (viewport.centerY + halfY)) / width),
+		bottom: clamp01((width - (viewport.centerY - halfY)) / width),
+	};
+}
+
 /** Converts a BoundingBox into a CameraViewport. */
 export function boundsToViewport(bounds: BoundingBox): CameraViewport {
 	const spanX = Math.max(1.5, bounds.maxX - bounds.minX);
