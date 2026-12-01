@@ -474,6 +474,17 @@ public final class WarmPreviewWorker {
     }
   }
 
+  private static PreviewSchema.AlignOptions parseAlignOptions(JsonNode params) {
+    if (params == null || !params.has("align") || !params.get("align").isObject()) {
+      return PreviewSchema.AlignOptions.DEFAULT;
+    }
+    try {
+      return MAPPER.treeToValue(params.get("align"), PreviewSchema.AlignOptions.class);
+    } catch (IOException ignored) {
+      return PreviewSchema.AlignOptions.DEFAULT;
+    }
+  }
+
   private static ImmutableList<DisturbanceEvent> parseDisturbances(JsonNode params) {
     if (params == null || !params.has("disturbances") || !params.get("disturbances").isArray()) {
       return ImmutableList.of();
@@ -713,7 +724,8 @@ public final class WarmPreviewWorker {
                 sourceText,
                 compileMs,
                 identity,
-                disturbances);
+                disturbances,
+                parseAlignOptions(params));
         PreviewResult previewResult = PreviewRunner.run(autoClass, req, checkCancelled);
         checkCancelled.run();
         return new WorkerResponse(

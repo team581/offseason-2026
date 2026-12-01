@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 
 /** An immutable sequence of through goals followed by a stop or moving handoff. */
@@ -113,12 +114,7 @@ public record AutoSegment(String id, MotionLimits limits, List<Goal> goals) {
 
     /** Snapshots the segment and validates that only its final goal is terminal. */
     public AutoSegment build() {
-      AutoSegment segment = new AutoSegment(id, limits, goals);
-      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
-      if (goalLines != null && capture != null && goalLines.size() == goals.size()) {
-        capture.consumer().accept(segment, List.copyOf(goalLines));
-      }
-      return segment;
+      return build(id, IntStream.range(0, goals.size()).boxed().toList());
     }
 
     /** Ends the segment at the given pose and handoff speed in meters per second. */
@@ -294,6 +290,25 @@ public record AutoSegment(String id, MotionLimits limits, List<Goal> goals) {
     public Builder withLimits(MotionLimits profile) {
       limits = profile;
       return this;
+    }
+
+    /**
+     * Builds a segment from the goals at {@code goalIndexes}, reporting their authored lines to an
+     * active source capture.
+     */
+    AutoSegment build(String segmentId, List<Integer> goalIndexes) {
+      AutoSegment segment =
+          new AutoSegment(segmentId, limits, goalIndexes.stream().map(goals::get).toList());
+      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
+      if (goalLines != null && capture != null && goalLines.size() == goals.size()) {
+        capture.consumer().accept(segment, goalIndexes.stream().map(goalLines::get).toList());
+      }
+      return segment;
+    }
+
+    /** The goals added so far, in order. */
+    List<Goal> goals() {
+      return List.copyOf(goals);
     }
   }
 }

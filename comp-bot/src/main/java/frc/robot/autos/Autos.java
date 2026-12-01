@@ -1,9 +1,7 @@
 package frc.robot.autos;
 
-import com.ctre.phoenix6.Utils;
 import com.team581.autos.AutoChooser;
 import com.team581.math.MathHelpers;
-import com.team581.trailblazer3.model.TickResult;
 import com.team581.trailblazer3.runtime.Trailblazer;
 import com.team581.util.FmsUtil;
 import com.team581.util.profiling.LoopTiming;
@@ -28,7 +26,6 @@ import frc.robot.util.scheduling.SubsystemPriority;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import org.jspecify.annotations.Nullable;
 
 public class Autos extends StateMachineSubsystem<AutoSelection> {
@@ -39,14 +36,6 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
 
   private static final String PATH_CALCULATION_RUNNING_FAULT =
       "Trailblazer path calculation still running";
-
-  private static Executor createPathExecutor() {
-    return Executors.newSingleThreadExecutor(task -> {
-      var worker = new Thread(task, "trailblazer-path-planner");
-      worker.setDaemon(true);
-      return worker;
-    });
-  }
 
   private static Alliance currentAlliance() {
     return FmsUtil.isRedAlliance() ? Alliance.Red : Alliance.Blue;
@@ -111,6 +100,7 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
   }
 
   private final Executor pathExecutor;
+  private final TrailblazerDriver driver;
 
   private final AutoChooser<AutoSelection> autoChooser =
       new AutoChooser<>(AutoSelection.values(), AutoSelection.DO_NOTHING);
@@ -127,19 +117,21 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
   private boolean wasAutonomousEnabled;
 
   public Autos(RobotManager robotManager, Trailblazer trailblazer) {
-    this(robotManager, trailblazer, createPathExecutor(), null);
+    this(new TrailblazerDriver(robotManager, trailblazer), null);
   }
 
-  Autos(
-      RobotManager robotManager,
-      Trailblazer trailblazer,
-      Executor pathExecutor,
-      @Nullable CompletableFuture<Void> warmupFuture) {
+  /** Runs autonomous through a follower tick shared with teleop features. */
+  public Autos(TrailblazerDriver driver) {
+    this(driver, null);
+  }
+
+  private Autos(TrailblazerDriver driver, @Nullable CompletableFuture<Void> warmupFuture) {
     super(SubsystemPriority.AUTOS, AutoSelection.DO_NOTHING);
-    this.robotManager = robotManager;
-    this.trailblazer = trailblazer;
-    this.pathExecutor = pathExecutor;
-    this.telemetry = new AutoTelemetry(trailblazer);
+    this.driver = driver;
+    this.robotManager = driver.robot();
+    this.trailblazer = driver.trailblazer();
+    this.pathExecutor = driver.pathExecutor();
+    this.telemetry = driver.telemetry();
     selectedAuto =
         new SelectedAuto(
             AutoSelection.DO_NOTHING, autoAlliance, createAuto(AutoSelection.DO_NOTHING));
@@ -147,6 +139,14 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
         warmupFuture != null
             ? warmupFuture
             : CompletableFuture.runAsync(Autos::warmUpTrailblazer, pathExecutor);
+  }
+
+  Autos(
+      RobotManager robotManager,
+      Trailblazer trailblazer,
+      Executor pathExecutor,
+      @Nullable CompletableFuture<Void> warmupFuture) {
+    this(new TrailblazerDriver(robotManager, trailblazer, pathExecutor), warmupFuture);
   }
 
   private TrailblazerAuto<?> createAuto(AutoSelection state) {
@@ -195,7 +195,10 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     if (disabled) {
       auto.prepareWhileDisabled(actualPose, autonomous, stageLaunch);
     }
-    updateStagedLaunch(stageLaunch ? auto.stagedLaunch(actualPose) : new ChassisSpeeds());
+    // Enabled teleop leaves the trajectory command to teleop features such as auto align.
+    if (disabled || transitionedFromAuto) {
+      updateStagedLaunch(stageLaunch ? auto.stagedLaunch(actualPose) : new ChassisSpeeds());
+    }
     telemetry.logIdle(state, auto, actualPose, transitionedFromAuto);
   }
 
@@ -273,28 +276,6 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     LoopTiming.end("Scheduler/Autos/StateMachine", stateStart);
     updateFaults(auto);
 
-    var pose = robotManager.localization.getPose();
-    var measuredSpeeds = robotManager.swerve.getFieldRelativeSpeeds();
-    long followerStart = LoopTiming.start();
-    double plannerTime = Utils.getCurrentTimeSeconds();
-    TickResult result = trailblazer.update(plannerTime, pose, measuredSpeeds);
-    LoopTiming.end("Scheduler/Autos/FollowerUpdate", followerStart);
-    var crossingState = robotManager.localization.imu.bumpCrossingTracker.getState();
-    boolean bumpOverride =
-        auto.canDrive() && AutoActions.hasBumpCrossingOverride(result, crossingState);
-    var command =
-        bumpOverride
-            ? AutoActions.bumpCrossingCommand(result, crossingState, autoAlliance)
-            : result.commandedFieldSpeeds();
-    // Apply the first endpoint directly so the disabled launch never ramps back from rest.
-    if (firstTick || bumpOverride) {
-      robotManager.swerve.setDirectTrajectoryCommand(
-          command, bumpOverride ? TrajectoryOwner.BUMP : TrajectoryOwner.FIRST_ENABLED);
-    } else {
-      robotManager.swerve.setTrajectoryCommand(command, result.velocityStep());
-    }
-    long telemetryStart = LoopTiming.start();
-    telemetry.logActive(state, auto, result, command, measuredSpeeds, firstTick);
-    LoopTiming.end("Scheduler/Autos/Telemetry", telemetryStart);
+    driver.drive(TrailblazerDriver.AUTOS, firstTick, auto.canDrive(), autoAlliance, state, auto);
   }
 }

@@ -92,6 +92,20 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
     this.powerManager = powerManager;
   }
 
+  /** Starts hold-to-align; only honored while teleop-enabled. */
+  public void autoAlignRequest() {
+    if (DriverStation.isTeleopEnabled()) {
+      setStateFromRequest(RobotState.AUTO_ALIGN);
+    }
+  }
+
+  /** Ends hold-to-align and returns to normal driver control. */
+  public void cancelAutoAlignRequest() {
+    if (getState() == RobotState.AUTO_ALIGN) {
+      idleRequest();
+    }
+  }
+
   public void cancelIntakeRequest() {
     hopperManager.setDriverWantsIntake(false);
   }
@@ -140,6 +154,11 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
 
   public void intakeAutoRequest() {
     hopperManager.setDriverWantsIntake(true);
+  }
+
+  /** Whether the mechanism auto align waits on (the hood demo move) has arrived. */
+  public boolean isAutoAlignMechanismReady() {
+    return shooterHood.isAlignDemoReady();
   }
 
   public void prepareFeedRequest() {
@@ -400,6 +419,14 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
         smartFeedingPowerManagerRequest();
         hopperManager.idleRequest();
       }
+      case AUTO_ALIGN -> {
+        vision.tagsRequest();
+        shooter.idleRequest();
+        shooterHood.alignDemoRequest();
+        swerve.trajectoryRequest();
+        powerManager.idleRequest();
+        hopperManager.idleRequest();
+      }
     }
   }
 
@@ -470,6 +497,7 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
     return switch (currentState) {
       // No auto transitions for these states
       case UNJAM, FORCE_SCORE, WARMUP_FEED, WARMUP_SCORE, IDLE -> currentState;
+      case AUTO_ALIGN -> DriverStation.isTeleopEnabled() ? currentState : RobotState.IDLE;
       case PREPARE_FORCE_SCORE -> {
         if (shooter.getGoalStatusDebounced() == ShooterGoalStatus.READY
             && shooterHood.getGoalStatus() == ShooterHoodGoalStatus.READY) {
@@ -680,6 +708,11 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
         swerve.warmupFeedRequest(feedingParameters);
         hopperManager.idleRequest();
         smartFeedingPowerManagerRequest();
+      }
+      case AUTO_ALIGN -> {
+        shooterHood.alignDemoRequest();
+        swerve.trajectoryRequest();
+        hopperManager.idleRequest();
       }
       default -> {}
     }

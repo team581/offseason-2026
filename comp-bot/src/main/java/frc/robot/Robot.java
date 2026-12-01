@@ -8,7 +8,9 @@ import com.team581.trailblazer3.runtime.Trailblazer;
 import com.team581.util.FieldUtil;
 import com.team581.util.profiling.LoopTiming;
 import edu.wpi.first.wpilibj.RobotBase;
+import frc.robot.auto_align.AutoAlign;
 import frc.robot.autos.Autos;
+import frc.robot.autos.TrailblazerDriver;
 import frc.robot.config.CompAutoField;
 import frc.robot.config.CompDriveConfig;
 import frc.robot.conveyor.Conveyor;
@@ -88,9 +90,9 @@ public class Robot extends Base581Robot {
           hardware,
           powerManager);
 
-  @SuppressWarnings("unused") // Registers itself as a subsystem
-  private final Autos autos =
-      new Autos(
+  /** One follower tick and path executor shared by autonomous and teleop auto align. */
+  private final TrailblazerDriver trailblazerDriver =
+      new TrailblazerDriver(
           robotManager,
           new Trailblazer(
               Utils::getCurrentTimeSeconds,
@@ -98,6 +100,12 @@ public class Robot extends Base581Robot {
               CompDriveConfig.CALIBRATION,
               CompDriveConfig.FOLLOWER_PERIOD_SECONDS,
               Optional.of(CompAutoField.CLEARANCE)));
+
+  @SuppressWarnings("unused") // Registers itself as a subsystem
+  private final Autos autos = new Autos(trailblazerDriver);
+
+  @SuppressWarnings("unused") // Registers itself as a subsystem
+  private final AutoAlign autoAlign = new AutoAlign(trailblazerDriver);
 
   public Robot() {
     LoopTiming.setEnabled(true);
@@ -164,6 +172,11 @@ public class Robot extends Base581Robot {
         .leftBumper()
         .onPress(() -> hopperManager.setDriverWantsEject(true))
         .onRelease(() -> hopperManager.setDriverWantsEject(false));
+
+    operator
+        .a()
+        .onPress(robotManager::autoAlignRequest)
+        .onRelease(robotManager::cancelAutoAlignRequest);
 
     operator.start().onPress(() -> hopperManager.deploy.homingRequest());
 

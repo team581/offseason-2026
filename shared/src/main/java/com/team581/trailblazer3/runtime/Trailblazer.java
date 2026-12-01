@@ -1295,6 +1295,17 @@ public final class Trailblazer {
     live.activate(prepared);
   }
 
+  /**
+   * Installs a prepared path while the robot may already be moving, for teleop features that
+   * replace or retarget a segment. Unlike {@link #activate(PreparedSegment)}, which continues the
+   * previous segment's command, the first update seeds from the measured field speeds, so a moving
+   * robot continues from its actual velocity. The caller must validate its entry before driving.
+   */
+  public void activateFromMeasured(PreparedSegment prepared) {
+    live.cancel();
+    live.activate(prepared);
+  }
+
   /** Starts a segment with field clearance checks disabled. */
   public void activateWithoutClearance(AutoSegment motionPlan) {
     activate(motionPlan, Optional.empty());

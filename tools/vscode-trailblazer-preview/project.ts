@@ -48,6 +48,7 @@ export function isTrailblazerAutoFile(filePath: string, sourceText?: string): bo
 
 	const text = sourceText ?? (fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '');
 	if (text) {
+		if (isAutoAlignTargetFile(filePath, text)) return true;
 		if (/abstract\s+class\s+/.test(text)) return false;
 		if (
 			/\bextends\s+TrailblazerAuto\b/.test(text) ||
@@ -59,6 +60,39 @@ export function isTrailblazerAutoFile(filePath: string, sourceText?: string): bo
 		return false;
 	}
 	return base.endsWith('Auto.java');
+}
+
+/** Detects an auto align target file: an enum or class that declares Trailblazer `AlignPath`s. */
+export function isAutoAlignTargetFile(filePath: string, sourceText?: string): boolean {
+	if (!filePath.endsWith('.java')) return false;
+	const text = sourceText ?? (fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '');
+	return /\b(?:enum|class)\s+[A-Za-z0-9_]+/.test(text) && /\bAlignPath\b/.test(text);
+}
+
+/** 1-based line spans of the constants of the first enum in `source`, in declaration order. */
+export function enumConstantSpans(source: string): Array<{ name: string; startLine: number; endLine: number }> {
+	const lines = source.split(/\r?\n/);
+	const start = lines.findIndex((l) => /\benum\s+[A-Za-z0-9_]+[^{]*\{/.test(stripLineComment(l)));
+	if (start < 0) return [];
+	const spans: Array<{ name: string; startLine: number; endLine: number }> = [];
+	let depth = 0;
+	for (let i = start + 1; i < lines.length; i++) {
+		const text = stripLineComment(lines[i]);
+		if (depth === 0) {
+			if (/^\s*[;}]/.test(text)) break;
+			const match = /^\s*([A-Z][A-Z0-9_]*)\s*(?:\(|,|;|$)/.exec(text);
+			if (match) spans.push({ name: match[1], startLine: i + 1, endLine: i + 1 });
+		}
+		for (const ch of text) {
+			if (ch === '(') depth++;
+			else if (ch === ')') depth--;
+		}
+		const current = spans[spans.length - 1];
+		if (current && depth >= 0) current.endLine = Math.max(current.endLine, i + 1);
+		if (depth <= 0 && /;\s*$/.test(text)) break;
+		depth = Math.max(0, depth);
+	}
+	return spans;
 }
 
 function stripLineComment(line: string): string {
@@ -217,6 +251,17 @@ export function analyzeJavaSourceSpans(source: string): SegmentDescriptor[] {
 				set.add(fieldName);
 			}
 		}
+	}
+
+	if (rawSegments.length === 0 && /\bAlignPath\b/.test(source)) {
+		return enumConstantSpans(source).map((span, index) => ({
+			id: span.name,
+			fieldName: span.name,
+			index,
+			declarationStartLine: span.startLine,
+			declarationEndLine: span.endLine,
+			relatedSpans: [{ kind: 'DECLARATION', name: span.name, startLine: span.startLine, endLine: span.endLine }],
+		}));
 	}
 
 	return rawSegments.map((seg, index) => {

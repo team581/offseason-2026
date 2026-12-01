@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
-import type { DisturbanceEvent, WorkerResponse } from './schema';
+import type { AlignOptions, DisturbanceEvent, WorkerResponse } from './schema';
 
 export interface ClasspathManifestData {
 	buildFilesHash: string;
@@ -25,6 +25,7 @@ export interface PreviewWorkerRequestParams {
 	robotConfigId: '581' | '9991' | '9981';
 	seed?: number;
 	disturbances?: DisturbanceEvent[];
+	align?: AlignOptions;
 }
 
 /** Resolves the Java 21 JDK binary (`java`) for launching the warm preview worker. */

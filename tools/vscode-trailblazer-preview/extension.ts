@@ -12,7 +12,9 @@ import {
 	resolveGitBaselineSource,
 } from './project';
 import {
+	DEFAULT_ALIGN_OPTIONS,
 	parsePreviewResult,
+	type AlignOptions,
 	type DiagnosticEntry,
 	type DisturbanceEvent,
 	type PreviewResult,
@@ -22,6 +24,7 @@ import { renderWebview } from './webview';
 import { WarmPreviewWorkerClient } from './worker';
 
 const DISTURBANCE_STORAGE_KEY = 'trailblazer.preview.disturbancesByFile';
+const ALIGN_OPTIONS_STORAGE_KEY = 'trailblazer.preview.alignOptions';
 const VIDEO_EXPORT_DIR_KEY = 'trailblazer.preview.lastVideoExportDir';
 
 let ffmpegCheckPromise: Promise<boolean> | null = null;
@@ -108,6 +111,8 @@ interface PanelSession {
 	alliance: 'Blue' | 'Red';
 	robotConfigId: '581' | '9991' | '9981';
 	disturbances: DisturbanceEvent[];
+	/** Auto align press and timing settings; only used when the file declares align paths. */
+	align: AlignOptions;
 	segments: SegmentDescriptor[];
 	latestResult: PreviewResult | null;
 	latestResultRevision: number;
@@ -257,6 +262,22 @@ export function activate(context: vscode.ExtensionContext) {
 		void context.workspaceState?.update(DISTURBANCE_STORAGE_KEY, storedDisturbances);
 	}
 
+	function loadAlignOptions(): AlignOptions {
+		return {
+			...DEFAULT_ALIGN_OPTIONS,
+			...context.workspaceState?.get<Partial<AlignOptions>>(ALIGN_OPTIONS_STORAGE_KEY),
+		};
+	}
+
+	/** Robot for a file from its project folder (`comp-bot` → 581, and so on), else the configured default. */
+	function robotForFile(filePath: string): '581' | '9991' | '9981' {
+		const project = filePath.split(path.sep).find((part) => part.endsWith('-bot'));
+		if (project === 'comp-bot') return '581';
+		if (project === 'offseason-bot') return '9991';
+		if (project === 'new-member-bot') return '9981';
+		return vscode.workspace.getConfiguration('trailblazer.preview').get<'581' | '9991' | '9981'>('defaultRobot', '581');
+	}
+
 	function prewarmWorkspaceIfTrusted() {
 		if (!vscode.workspace.isTrusted) return;
 		const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -288,7 +309,7 @@ export function activate(context: vscode.ExtensionContext) {
 			const baseSource = resolveGitBaselineSource(session.workspaceRoot, session.filePath, session.sourceText);
 			if (!baseSource) return { result: null, kind: null };
 
-			const cacheKey = `${session.filePath}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${baseSource.length}`;
+			const cacheKey = `${session.filePath}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${baseSource.length}::${JSON.stringify(session.align)}`;
 			const cached = session.baselineCache.get(cacheKey);
 			if (cached) return { result: cached, kind: 'git' };
 
@@ -303,6 +324,7 @@ export function activate(context: vscode.ExtensionContext) {
 					alliance: session.alliance,
 					robotConfigId: session.robotConfigId,
 					seed: 581,
+					align: session.align,
 				});
 				if (baseResp.ok && baseResp.result) {
 					const parsed = parsePreviewResult(baseResp.result);
@@ -318,7 +340,7 @@ export function activate(context: vscode.ExtensionContext) {
 		const hasEnabledDisturbances = session.disturbances.some((d) => d.enabled);
 		if (!hasEnabledDisturbances) return { result: null, kind: null };
 
-		const nominalKey = `${session.filePath}::${sourceRevision}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}`;
+		const nominalKey = `${session.filePath}::${sourceRevision}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${JSON.stringify(session.align)}`;
 		const cachedNominal = session.nominalCache.get(nominalKey);
 		if (cachedNominal) return { result: cachedNominal, kind: 'disturbance' };
 
@@ -334,6 +356,7 @@ export function activate(context: vscode.ExtensionContext) {
 				robotConfigId: session.robotConfigId,
 				seed: 581,
 				disturbances: [],
+				align: session.align,
 			});
 			if (nomResp.ok && nomResp.result) {
 				const parsed = parsePreviewResult(nomResp.result);
@@ -387,6 +410,7 @@ export function activate(context: vscode.ExtensionContext) {
 				robotConfigId: session.robotConfigId,
 				seed: 581,
 				disturbances: session.disturbances,
+				align: session.align,
 			});
 
 			if (!isCurrent()) return;
@@ -507,7 +531,7 @@ export function activate(context: vscode.ExtensionContext) {
 		const cursorLine = editor && editor.document.uri.fsPath === filePath ? editor.selection.active.line + 1 : 1;
 		const config = vscode.workspace.getConfiguration('trailblazer.preview');
 		const defaultAlliance = config.get<'Blue' | 'Red'>('defaultAlliance', 'Blue');
-		const defaultRobot = config.get<'581' | '9991' | '9981'>('defaultRobot', '581');
+		const defaultRobot = robotForFile(filePath);
 
 		if (activeSession) {
 			if (filePath !== activeSession.filePath) {
@@ -579,6 +603,7 @@ export function activate(context: vscode.ExtensionContext) {
 			alliance: defaultAlliance,
 			robotConfigId: defaultRobot,
 			disturbances: getDisturbancesForFile(filePath),
+			align: loadAlignOptions(),
 			segments: analyzeJavaSourceSpans(docText),
 			latestResult: null,
 			latestResultRevision: -1,
@@ -598,6 +623,7 @@ export function activate(context: vscode.ExtensionContext) {
 				alliance?: 'Blue' | 'Red';
 				robotConfigId?: '581' | '9991' | '9981';
 				disturbances?: DisturbanceEvent[];
+				align?: Partial<AlignOptions>;
 				text?: string;
 				line?: number;
 				sourceRevision?: number;
@@ -616,6 +642,7 @@ export function activate(context: vscode.ExtensionContext) {
 							type: 'disturbancesState',
 							disturbances: session.disturbances,
 						});
+						void session.panel.webview.postMessage({ type: 'alignOptionsState', align: session.align });
 						session.baselineCache.clear();
 						session.nominalCache.clear();
 						void runPreview(session, true);
@@ -650,6 +677,13 @@ export function activate(context: vscode.ExtensionContext) {
 						if (Array.isArray(msg.disturbances)) {
 							session.disturbances = msg.disturbances;
 							saveDisturbancesForFile(session.filePath, session.disturbances);
+							void runPreview(session, true);
+						}
+						break;
+					case 'setAlignOptions':
+						if (msg.align && typeof msg.align === 'object') {
+							session.align = { ...session.align, ...msg.align };
+							void context.workspaceState?.update(ALIGN_OPTIONS_STORAGE_KEY, session.align);
 							void runPreview(session, true);
 						}
 						break;
@@ -755,7 +789,9 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.window.onDidChangeActiveTextEditor((editor) => {
 			if (!editor || !vscode.workspace.isTrusted) return;
 			const autoOpen = vscode.workspace.getConfiguration('trailblazer.preview').get<boolean>('autoOpen', true);
-			if (autoOpen && isTrailblazerAutoFile(editor.document.uri.fsPath, editor.document.getText())) {
+			const fsPath = editor.document.uri.fsPath,
+				text = editor.document.getText();
+			if (autoOpen && isTrailblazerAutoFile(fsPath, text)) {
 				void openPreview(editor.document.uri, true);
 			}
 		}),

@@ -209,6 +209,73 @@ export interface DiagnosticEntry {
 	line: number | null;
 }
 
+/** Auto align preview settings, sent with every request (ignored for autos). Mirrors PreviewSchema.AlignOptions. */
+export interface AlignOptions {
+	/** Where the driver presses align, in the approach frame (+x from the first point toward the final pose). */
+	startXMeters: number;
+	startYMeters: number;
+	/** Robot heading at the press, relative to the final heading. */
+	startHeadingDegrees: number;
+	/** Speed at the press, aimed at the target and turned by `speedAngleDegrees`. */
+	speedMetersPerSec: number;
+	speedAngleDegrees: number;
+	/** When the mechanism (hood) becomes ready, after the press. */
+	mechanismReadyMs: number;
+	/** Extra planning time on top of the planner itself. */
+	extraComputeMs: number;
+	/** Adds the first-press JVM warmup to the first plan. */
+	coldJvm: boolean;
+	/** What the drivetrain does while nothing is planned: command zero, or keep its speed. */
+	hold: 'ZERO' | 'COAST';
+	loopMs: number;
+	/** Also time a grid of start positions. */
+	sweep: boolean;
+}
+
+export const DEFAULT_ALIGN_OPTIONS: AlignOptions = {
+	startXMeters: -1.8,
+	startYMeters: 0.7,
+	startHeadingDegrees: 0,
+	speedMetersPerSec: 0,
+	speedAngleDegrees: 0,
+	mechanismReadyMs: 450,
+	extraComputeMs: 0,
+	coldJvm: false,
+	hold: 'ZERO',
+	loopMs: 20,
+	sweep: false,
+};
+
+export interface SweepCell {
+	/** Start position in the approach frame. */
+	x: number;
+	y: number;
+	/** Seconds from press to aligned, or null if it never aligned from there. */
+	alignedSeconds: number | null;
+}
+
+export interface AlignSummary {
+	target: string;
+	waits: boolean;
+	/** Origin at the final pose; heading is the approach direction. */
+	approachFrame: PoseEntry;
+	start: PoseEntry;
+	mechanismReadySeconds: number;
+	preparations: number;
+	droppedPlans: number;
+	planComputeMs: number;
+	firstActivateSeconds: number | null;
+	waitArrivalSeconds: number | null;
+	alignedSeconds: number | null;
+	sweep: SweepCell[];
+}
+
+export interface StateSpanEntry {
+	state: string;
+	startSeconds: number;
+	endSeconds: number;
+}
+
 export interface PreviewResult {
 	schemaVersion: number;
 	autoClass: string;
@@ -237,6 +304,10 @@ export interface PreviewResult {
 	relatchCount?: number;
 	minClearanceMeters?: number;
 	maxCrossTrackErrorMeters?: number;
+	/** Timeline state lane, such as the auto align states. */
+	stateSpans?: StateSpanEntry[];
+	/** Present when the previewed file is an auto align target. */
+	align?: AlignSummary | null;
 }
 
 export interface WorkerResponse {

@@ -1,5 +1,7 @@
 import {
+	DEFAULT_ALIGN_OPTIONS,
 	FIELD_2026_CONFIG,
+	type AlignOptions,
 	type CameraViewport,
 	type DiagnosticEntry,
 	type DisturbanceEvent,
@@ -21,12 +23,15 @@ import {
 	zoomViewportAtCursor,
 } from '../schema.ts';
 import {
+	ALIGN_STATE_COLORS,
 	CAMERA_TRANSITION_MS,
 	EDIT_ZOOM_HOLD_MS,
 	PATH_REVEAL_MS,
 	type PickPreviewState,
 	type ScreenTransform,
+	fieldToApproach,
 	findNearestTrajectorySample,
+	hitTestAlignPress,
 	hitTestDisturbanceGizmo,
 	hitTestWaypoint,
 	renderFieldCanvas,
@@ -42,6 +47,44 @@ const ZOOM_ACTIVE_MS = 800;
 const PAN_SLOP_PX = 3;
 
 let disturbanceIdSeq = 1;
+
+/** Where and how the driver presses align: start in the approach frame (meters), speed (m/s), angles (degrees). */
+export const ALIGN_PRESS_PRESETS: Record<string, Partial<AlignOptions>> = {
+	Parked: { startXMeters: -1.8, startYMeters: 0.7, speedMetersPerSec: 0, speedAngleDegrees: 0, startHeadingDegrees: 0 },
+	Cruise: {
+		startXMeters: -2.6,
+		startYMeters: 1.0,
+		speedMetersPerSec: 2.5,
+		speedAngleDegrees: 11,
+		startHeadingDegrees: 0,
+	},
+	Sprint: {
+		startXMeters: -2.1,
+		startYMeters: 2.3,
+		speedMetersPerSec: 4.2,
+		speedAngleDegrees: 3,
+		startHeadingDegrees: 0,
+	},
+	Strafe: {
+		startXMeters: -1.9,
+		startYMeters: 2.4,
+		speedMetersPerSec: 3.0,
+		speedAngleDegrees: 77,
+		startHeadingDegrees: 0,
+	},
+	Behind: {
+		startXMeters: 2.6,
+		startYMeters: 2.2,
+		speedMetersPerSec: 1.5,
+		speedAngleDegrees: 34,
+		startHeadingDegrees: 137,
+	},
+};
+
+/** Whether `options` already matches every value in `preset` */
+export function matchesAlignPreset(options: AlignOptions, preset: Partial<AlignOptions>): boolean {
+	return Object.entries(preset).every(([key, value]) => options[key as keyof AlignOptions] === value);
+}
 
 export function createDefaultDisturbance(kind: DisturbanceKind, timestampSeconds: number): DisturbanceEvent {
 	const t = Math.max(0, Math.round(timestampSeconds * 100) / 100);
@@ -95,6 +138,38 @@ export function createDefaultDisturbance(kind: DisturbanceKind, timestampSeconds
 		dOmegaDegreesPerSec: 45,
 		triggerRelatch: false,
 	};
+}
+
+/** Colour each disturbance kind is drawn in, on the field, the timeline and the sidebar */
+export function disturbanceColor(kind: DisturbanceKind): string {
+	return kind === 'PUSH' ? '#f59e0b' : kind === 'VISION_JUMP' ? '#38bdf8' : '#e879f9';
+}
+
+export function disturbanceKindName(kind: DisturbanceKind): string {
+	return kind === 'VISION_JUMP' ? 'Vision jump' : kind === 'START_OFFSET' ? 'Start offset' : 'Push';
+}
+
+/** A push's velocity kick follows its displacement, so dragging the arrow is the only thing to set */
+export function syncPushKick(ev: DisturbanceEvent): void {
+	if (ev.kind !== 'PUSH') return;
+	ev.dvxMetersPerSec = Math.round(ev.dxMeters * 2.5 * 100) / 100;
+	ev.dvyMetersPerSec = Math.round(ev.dyMeters * 2.5 * 100) / 100;
+}
+
+/** Switches a disturbance between a push and a vision jump, keeping where and when it happens */
+export function setDisturbanceKind(ev: DisturbanceEvent, kind: 'PUSH' | 'VISION_JUMP'): void {
+	if (ev.kind === kind || ev.kind === 'START_OFFSET') return;
+	ev.kind = kind;
+	if (kind === 'VISION_JUMP') {
+		ev.durationSeconds = 0;
+		ev.dvxMetersPerSec = 0;
+		ev.dvyMetersPerSec = 0;
+		ev.dOmegaDegreesPerSec = 0;
+	} else {
+		ev.durationSeconds = 0.28;
+		ev.dOmegaDegreesPerSec = 45;
+		syncPushKick(ev);
+	}
 }
 
 export function formatDisturbanceSummary(ev: DisturbanceEvent): string {
@@ -478,7 +553,7 @@ function bootWebview() {
 	const disturbancesBtn = el<HTMLButtonElement>('#btn-disturbances');
 	const disturbanceCountBadge = el<HTMLSpanElement>('#disturbance-count-badge');
 	const disturbanceDrawer = el<HTMLElement>('#disturbance-drawer');
-	const pickEventBtn = el<HTMLButtonElement>('#btn-pick-event');
+	const disturbanceHint = el<HTMLDivElement>('#disturbance-hint');
 	const exportDisturbancesBtn = el<HTMLButtonElement>('#btn-export-disturbances');
 	const clearDisturbancesBtn = el<HTMLButtonElement>('#btn-clear-disturbances');
 	const disturbanceSummary = el<HTMLDivElement>('#disturbance-summary');
@@ -508,6 +583,22 @@ function bootWebview() {
 	const timelineHoverLine = el<HTMLDivElement>('#timeline-hover-line');
 	const timelinePlayhead = el<HTMLDivElement>('#timeline-playhead');
 	const timelineTooltip = el<HTMLDivElement>('#timeline-tooltip');
+	const timelineStates = el<HTMLDivElement>('#timeline-states');
+	const alignSection = el<HTMLElement>('#align-section');
+	const alignTargetLabel = el<HTMLSpanElement>('#align-target');
+	const alignSummary = el<HTMLDivElement>('#align-summary');
+	const alignPressCard = el<HTMLDivElement>('#align-press');
+	const alignTimingCard = el<HTMLDivElement>('#align-timing');
+	const startOffsetHint = el<HTMLDivElement>('#hint-start-offset');
+
+	let alignOptions: AlignOptions = { ...DEFAULT_ALIGN_OPTIONS };
+	let alignSendTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The align panel is rebuilt only when its shape changes, so a slider being dragged is never replaced */
+	let alignPanelWaits: boolean | null = null;
+	let alignControls: Array<() => void> = [];
+	/** The press robot being dragged, then held where it was dropped until the next result arrives */
+	let pressDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
+	let pendingPress: { x: number; y: number } | null = null;
 
 	let timelineDiagnostics: DiagnosticEntry[] = [];
 	let editingCursorTime = false;
@@ -516,7 +607,6 @@ function bootWebview() {
 	let baselineKind: 'git' | 'disturbance' | null = null;
 	let disturbanceDrawerOpen = false;
 	let selectedDisturbanceId: string | null = null;
-	let pickModeKind: DisturbanceKind | null = null;
 	let pickPreview: PickPreviewState | null = null;
 	let preserveTimelineOnNextResult = false;
 	let suppressNextCanvasClick = false;
@@ -531,6 +621,10 @@ function bootWebview() {
 				mode: 'pick';
 				kind: DisturbanceKind;
 				t: number;
+				/** Becomes true once the press travels past PAN_SLOP_PX; a press that doesn't stays a click */
+				armed: boolean;
+				startClientX: number;
+				startClientY: number;
 				anchorX: number;
 				anchorY: number;
 				headingRadians: number;
@@ -542,7 +636,10 @@ function bootWebview() {
 		  }
 		| null = null;
 
-	disturbanceDrawer.hidden = true;
+	// The disturbance sidebar starts open when the panel has room for it beside the field
+	disturbanceDrawerOpen = (window.innerWidth ?? 0) >= 760;
+	disturbanceDrawer.hidden = !disturbanceDrawerOpen;
+	disturbancesBtn.setAttribute('aria-pressed', String(disturbanceDrawerOpen));
 	disturbanceSummary.hidden = true;
 	disturbanceEditor.hidden = true;
 
@@ -551,22 +648,22 @@ function bootWebview() {
 		disturbanceDrawer.hidden = !open;
 		disturbancesBtn.setAttribute('aria-pressed', String(open));
 		if (!open) {
-			pickModeKind = null;
-			pickPreview = null;
-			if (canvasStage.dataset) canvasStage.dataset.picking = 'false';
-			pickEventBtn.setAttribute('aria-pressed', 'false');
+			setPickPreview(null);
+		} else {
 			scheduleFrame();
 		}
 	}
 
-	function setPickModeKind(kind: DisturbanceKind | null) {
-		pickModeKind = kind;
-		if (canvasStage.dataset) canvasStage.dataset.picking = String(kind !== null);
-		pickEventBtn.setAttribute('aria-pressed', String(kind !== null));
-		if (!kind) {
-			pickPreview = null;
-		}
+	function setPickPreview(next: PickPreviewState | null) {
+		pickPreview = next;
+		if (canvasStage.dataset) canvasStage.dataset.picking = String(next !== null);
 		scheduleFrame();
+	}
+
+	function removeDisturbance(id: string) {
+		disturbances = disturbances.filter((d) => d.id !== id);
+		if (selectedDisturbanceId === id) selectedDisturbanceId = null;
+		commitDisturbances(true);
 	}
 
 	function commitDisturbances(immediate = false) {
@@ -641,6 +738,7 @@ function bootWebview() {
 		disturbanceCountBadge.hidden = enabledCount === 0;
 		clearDisturbancesBtn.disabled = disturbances.length === 0;
 		exportDisturbancesBtn.disabled = enabledCount === 0;
+		disturbanceHint.hidden = disturbances.length > 0;
 
 		disturbanceSummary.replaceChildren();
 		if (enabledCount > 0 && currentResult) {
@@ -679,69 +777,69 @@ function bootWebview() {
 
 		disturbanceList.replaceChildren();
 		if (selectedDisturbanceId && !disturbances.some((d) => d.id === selectedDisturbanceId)) {
-			selectedDisturbanceId = disturbances[0]?.id ?? null;
+			selectedDisturbanceId = null;
 		}
-		for (const ev of disturbances) {
+		disturbances.forEach((ev, index) => {
+			const isSelected = ev.id === selectedDisturbanceId;
 			const row = document.createElement('div');
 			row.className = 'disturbance-item';
 			row.setAttribute('role', 'listitem');
-			row.dataset.selected = String(ev.id === selectedDisturbanceId);
+			row.dataset.selected = String(isSelected);
 			row.dataset.enabled = String(ev.enabled);
+			row.title = formatDisturbanceSummary(ev);
 			row.onclick = () => {
-				selectedDisturbanceId = ev.id;
+				selectedDisturbanceId = isSelected ? null : ev.id;
+				if (!isSelected && ev.kind !== 'START_OFFSET') {
+					timeline.seekToTime(ev.timestampSeconds, performance.now());
+					updateTelemetryUI();
+				}
 				renderDisturbanceSuite();
 				scheduleFrame();
 			};
 
-			const cb = document.createElement('input');
-			cb.type = 'checkbox';
-			cb.checked = ev.enabled;
-			cb.setAttribute('aria-label', `Enable ${ev.kind}`);
-			cb.onclick = (e: MouseEvent) => e.stopPropagation();
-			cb.addEventListener('change', () => {
-				ev.enabled = cb.checked;
-				commitDisturbances(true);
-			});
-
-			const tag = document.createElement('span');
-			tag.className = 'disturbance-kind-tag';
-			tag.dataset.kind = ev.kind;
-			tag.textContent = ev.kind === 'VISION_JUMP' ? 'JUMP' : ev.kind === 'START_OFFSET' ? 'START' : 'PUSH';
-
-			const meta = document.createElement('span');
-			meta.className = 'disturbance-item-meta';
-			meta.textContent = formatDisturbanceSummary(ev);
-			meta.title = meta.textContent;
-
-			const seekBtn = document.createElement('button');
-			seekBtn.type = 'button';
-			seekBtn.className = 'disturbance-item-btn';
-			seekBtn.textContent = '→';
-			seekBtn.title = 'Seek playhead to event';
-			seekBtn.onclick = (e: MouseEvent) => {
+			// The numbered dot matches the label on the field; clicking it switches the disturbance on or off
+			const dot = document.createElement('button');
+			dot.type = 'button';
+			dot.className = 'disturbance-dot';
+			dot.dataset.kind = ev.kind;
+			if (dot.style) dot.style.setProperty?.('--dot', disturbanceColor(ev.kind));
+			dot.textContent = String(index + 1);
+			dot.setAttribute('aria-pressed', String(ev.enabled));
+			dot.setAttribute(
+				'aria-label',
+				`${ev.enabled ? 'Turn off' : 'Turn on'} ${disturbanceKindName(ev.kind)} ${index + 1}`,
+			);
+			dot.title = ev.enabled ? 'On · click to turn off' : 'Off · click to turn on';
+			dot.onclick = (e: MouseEvent) => {
 				e.stopPropagation();
-				timeline.seekToTime(ev.timestampSeconds, performance.now());
-				updateTelemetryUI();
-				scheduleFrame();
+				ev.enabled = !ev.enabled;
+				commitDisturbances(true);
 			};
+
+			const name = document.createElement('span');
+			name.className = 'disturbance-item-name';
+			name.textContent = disturbanceKindName(ev.kind);
+
+			const when = document.createElement('span');
+			when.className = 'disturbance-item-meta';
+			const size = Math.hypot(ev.dxMeters, ev.dyMeters);
+			when.textContent = `${ev.kind === 'START_OFFSET' ? 'start' : `${ev.timestampSeconds.toFixed(2)} s`} · ${size.toFixed(2)} m`;
 
 			const delBtn = document.createElement('button');
 			delBtn.type = 'button';
 			delBtn.className = 'disturbance-item-btn';
+			delBtn.setAttribute('aria-label', `Remove ${disturbanceKindName(ev.kind)} ${index + 1}`);
+			delBtn.title = 'Remove (Delete)';
 			delBtn.textContent = '×';
-			delBtn.title = 'Remove disturbance';
 			delBtn.onclick = (e: MouseEvent) => {
 				e.stopPropagation();
-				disturbances = disturbances.filter((d) => d.id !== ev.id);
-				if (selectedDisturbanceId === ev.id) {
-					selectedDisturbanceId = disturbances[0]?.id ?? null;
-				}
-				commitDisturbances(true);
+				removeDisturbance(ev.id);
 			};
 
-			row.append(cb, tag, meta, seekBtn, delBtn);
+			row.append(dot, name, when, delBtn);
 			disturbanceList.append(row);
-		}
+			if (isSelected) disturbanceList.append(disturbanceEditor);
+		});
 
 		disturbanceEditor.replaceChildren();
 		const selected = disturbances.find((d) => d.id === selectedDisturbanceId);
@@ -751,167 +849,256 @@ function bootWebview() {
 		}
 		disturbanceEditor.hidden = false;
 
-		// Row 1: Frame toggle + Time / Now
-		const topRow = document.createElement('div');
-		topRow.className = 'editor-row';
-
-		const frameCtrl = document.createElement('div');
-		frameCtrl.className = 'segmented-control';
-		frameCtrl.setAttribute('role', 'group');
-		frameCtrl.setAttribute('aria-label', 'Coordinate frame');
-		for (const frameVal of ['FIELD', 'ROBOT'] as const) {
-			const b = document.createElement('button');
-			b.type = 'button';
-			b.textContent = frameVal === 'FIELD' ? 'Field' : 'Robot';
-			b.setAttribute('aria-pressed', String(selected.frame === frameVal));
-			b.onclick = () => {
-				selected.frame = frameVal;
-				commitDisturbances(true);
-			};
-			frameCtrl.append(b);
-		}
-
-		const nowBtn = document.createElement('button');
-		nowBtn.type = 'button';
-		nowBtn.className = 'suite-btn';
-		nowBtn.textContent = 'Use Playhead';
-		nowBtn.disabled = selected.kind === 'START_OFFSET';
-		nowBtn.onclick = () => {
-			selected.timestampSeconds = Math.round(timeline.activeTimeSeconds() * 100) / 100;
+		const set = (apply: (v: number) => void) => (v: number) => {
+			apply(v);
 			commitDisturbances(true);
 		};
 
-		topRow.append(frameCtrl, nowBtn);
-		disturbanceEditor.append(topRow);
-
-		// Timing row
+		// Push and vision jump are the same gesture, so the kind is a switch on the disturbance rather than a choice up front
 		if (selected.kind !== 'START_OFFSET') {
-			const timeGrid = document.createElement('div');
-			timeGrid.className = 'editor-grid';
-			timeGrid.append(
-				makeNumberField('t (s)', selected.timestampSeconds, '0.02', (v) => {
-					selected.timestampSeconds = Math.max(0, v);
+			const kindCtrl = document.createElement('div');
+			kindCtrl.className = 'side-seg';
+			kindCtrl.setAttribute('role', 'group');
+			kindCtrl.setAttribute('aria-label', 'Kind');
+			for (const kindVal of ['PUSH', 'VISION_JUMP'] as const) {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.textContent = disturbanceKindName(kindVal);
+				b.setAttribute('aria-pressed', String(selected.kind === kindVal));
+				b.onclick = () => {
+					setDisturbanceKind(selected, kindVal);
 					commitDisturbances(true);
-				}),
-			);
-			if (selected.kind === 'PUSH') {
-				timeGrid.append(
-					makeNumberField('Dur (s)', selected.durationSeconds, '0.02', (v) => {
-						selected.durationSeconds = Math.max(0.02, v);
-						commitDisturbances(true);
-					}),
-				);
+				};
+				kindCtrl.append(b);
 			}
-			disturbanceEditor.append(timeGrid);
+			disturbanceEditor.append(kindCtrl);
 		}
 
-		// Pose displacement grid
-		const dispGrid = document.createElement('div');
-		dispGrid.className = 'editor-grid';
-		dispGrid.append(
-			makeNumberField('Δx (m)', selected.dxMeters, '0.05', (v) => {
-				selected.dxMeters = v;
-				commitDisturbances(true);
-			}),
-			makeNumberField('Δy (m)', selected.dyMeters, '0.05', (v) => {
-				selected.dyMeters = v;
-				commitDisturbances(true);
-			}),
-			makeNumberField('Δθ (°)', selected.dThetaDegrees, '2', (v) => {
-				selected.dThetaDegrees = v;
-				commitDisturbances(true);
-			}),
-		);
-		disturbanceEditor.append(dispGrid);
-
-		// Velocity / friction grid for PUSH and START_OFFSET
-		if (selected.kind === 'PUSH' || selected.kind === 'START_OFFSET') {
-			const velGrid = document.createElement('div');
-			velGrid.className = 'editor-grid';
-			velGrid.append(
-				makeNumberField('Δvx (m/s)', selected.dvxMetersPerSec, '0.2', (v) => {
-					selected.dvxMetersPerSec = v;
-					commitDisturbances(true);
-				}),
-				makeNumberField('Δvy (m/s)', selected.dvyMetersPerSec, '0.2', (v) => {
-					selected.dvyMetersPerSec = v;
-					commitDisturbances(true);
-				}),
-				makeNumberField('Δω (°/s)', selected.dOmegaDegreesPerSec, '10', (v) => {
-					selected.dOmegaDegreesPerSec = v;
-					commitDisturbances(true);
-				}),
+		const grid = document.createElement('div');
+		grid.className = 'editor-grid';
+		if (selected.kind !== 'START_OFFSET') {
+			grid.append(
+				makeNumberField(
+					'At (s)',
+					selected.timestampSeconds,
+					'0.05',
+					set((v) => (selected.timestampSeconds = Math.max(0, v))),
+				),
 			);
-			disturbanceEditor.append(velGrid);
 		}
-
-		// Quick presets
-		const presetRow = document.createElement('div');
-		presetRow.className = 'editor-preset-row';
-		const addPreset = (title: string, apply: () => void) => {
-			const btn = document.createElement('button');
-			btn.type = 'button';
-			btn.className = 'suite-btn';
-			btn.textContent = title;
-			btn.onclick = () => {
-				apply();
-				commitDisturbances(true);
-			};
-			presetRow.append(btn);
-		};
 		if (selected.kind === 'PUSH') {
-			addPreset('Side Shove', () => {
-				selected.frame = 'ROBOT';
-				selected.durationSeconds = 0.25;
-				selected.dxMeters = 0.0;
-				selected.dyMeters = 0.35;
-				selected.dThetaDegrees = 0;
-				selected.dvxMetersPerSec = -0.5;
-				selected.dvyMetersPerSec = 1.5;
-				selected.dOmegaDegreesPerSec = 20;
-			});
-			addPreset('Friction Drag', () => {
-				selected.frame = 'ROBOT';
-				selected.durationSeconds = 0.45;
-				selected.dxMeters = -0.15;
-				selected.dyMeters = 0.0;
-				selected.dThetaDegrees = 0;
-				selected.dvxMetersPerSec = -2.2;
-				selected.dvyMetersPerSec = 0.0;
-				selected.dOmegaDegreesPerSec = 0;
-			});
-			addPreset('Hard Spin', () => {
-				selected.frame = 'ROBOT';
-				selected.durationSeconds = 0.22;
-				selected.dxMeters = 0.1;
-				selected.dyMeters = 0.2;
-				selected.dThetaDegrees = 35;
-				selected.dvxMetersPerSec = -0.4;
-				selected.dvyMetersPerSec = 0.9;
-				selected.dOmegaDegreesPerSec = 140;
-			});
-		} else if (selected.kind === 'VISION_JUMP') {
-			addPreset('+0.3m Lat', () => {
-				selected.frame = 'ROBOT';
-				selected.dxMeters = 0;
-				selected.dyMeters = 0.3;
-				selected.dThetaDegrees = 0;
-			});
-			addPreset('Tag Ambiguity', () => {
-				selected.frame = 'FIELD';
-				selected.dxMeters = -0.35;
-				selected.dyMeters = 0.25;
-				selected.dThetaDegrees = 18;
-			});
-		} else {
-			addPreset('Sloppy Place', () => {
-				selected.frame = 'FIELD';
-				selected.dxMeters = -0.12;
-				selected.dyMeters = 0.14;
-				selected.dThetaDegrees = 10;
-			});
+			grid.append(
+				makeNumberField(
+					'For (s)',
+					selected.durationSeconds,
+					'0.05',
+					set((v) => (selected.durationSeconds = Math.max(0.02, v))),
+				),
+			);
 		}
-		disturbanceEditor.append(presetRow);
+		grid.append(
+			makeNumberField(
+				'Turn (°)',
+				selected.dThetaDegrees,
+				'5',
+				set((v) => (selected.dThetaDegrees = v)),
+			),
+		);
+		disturbanceEditor.append(grid);
+	}
+
+	function commitAlign(patch: Partial<AlignOptions>, delayMs = 0) {
+		alignOptions = { ...alignOptions, ...patch };
+		syncAlignPanel();
+		scheduleFrame();
+		if (alignSendTimer !== null) clearTimeout(alignSendTimer);
+		alignSendTimer = null;
+		const send = () => {
+			alignSendTimer = null;
+			preserveTimelineOnNextResult = true;
+			vscode?.postMessage({ type: 'setAlignOptions', align: alignOptions });
+		};
+		if (delayMs > 0) alignSendTimer = setTimeout(send, delayMs);
+		else send();
+	}
+
+	function alignRow(label: string, ...controls: HTMLElement[]): HTMLDivElement {
+		const row = document.createElement('div');
+		row.className = 'side-row';
+		const name = document.createElement('span');
+		name.className = 'side-row-label';
+		name.textContent = label;
+		row.append(name, ...controls);
+		return row;
+	}
+
+	function alignRange(
+		label: string,
+		key: 'mechanismReadyMs' | 'extraComputeMs',
+		max: number,
+		step: number,
+	): HTMLDivElement {
+		const input = document.createElement('input');
+		input.type = 'range';
+		input.min = '0';
+		input.max = String(max);
+		input.step = String(step);
+		input.setAttribute('aria-label', label);
+		const value = document.createElement('span');
+		value.className = 'val';
+		input.addEventListener('input', () => commitAlign({ [key]: Number(input.value) }, 150));
+		alignControls.push(() => {
+			if (document.activeElement !== input) input.value = String(alignOptions[key]);
+			value.textContent = `${Math.round(alignOptions[key])} ms`;
+		});
+		return alignRow(label, input, value);
+	}
+
+	function alignCheck(label: string, key: 'coldJvm' | 'sweep', detail: string): HTMLDivElement {
+		const input = document.createElement('input');
+		input.type = 'checkbox';
+		input.setAttribute('aria-label', label);
+		input.addEventListener('change', () => commitAlign({ [key]: input.checked }));
+		const text = document.createElement('span');
+		text.className = 'align-hint';
+		text.textContent = detail;
+		alignControls.push(() => (input.checked = alignOptions[key]));
+		return alignRow(label, input, text);
+	}
+
+	function alignSeg<K extends 'loopMs' | 'hold'>(
+		label: string,
+		key: K,
+		choices: ReadonlyArray<[AlignOptions[K], string]>,
+	): HTMLDivElement {
+		const seg = document.createElement('div');
+		seg.className = 'side-seg';
+		seg.setAttribute('role', 'group');
+		seg.setAttribute('aria-label', label);
+		for (const [choice, text] of choices) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = text;
+			b.onclick = () => commitAlign({ [key]: choice } as Partial<AlignOptions>);
+			alignControls.push(() => b.setAttribute('aria-pressed', String(alignOptions[key] === choice)));
+			seg.append(b);
+		}
+		return alignRow(label, seg);
+	}
+
+	function alignNumber(
+		label: string,
+		key: 'startXMeters' | 'startYMeters' | 'startHeadingDegrees' | 'speedMetersPerSec' | 'speedAngleDegrees',
+		step: string,
+	): HTMLLabelElement {
+		const field = makeNumberField(label, alignOptions[key], step, (v) => commitAlign({ [key]: v }));
+		const input = field.querySelector('input')!;
+		alignControls.push(() => {
+			if (document.activeElement !== input) input.value = String(Math.round(alignOptions[key] * 1000) / 1000);
+		});
+		return field;
+	}
+
+	function buildAlignPanel(waits: boolean) {
+		alignControls = [];
+		const presets = document.createElement('div');
+		presets.className = 'side-seg align-presets';
+		presets.setAttribute('role', 'group');
+		presets.setAttribute('aria-label', 'Press presets');
+		for (const [name, preset] of Object.entries(ALIGN_PRESS_PRESETS)) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = name;
+			b.onclick = () => commitAlign(preset);
+			alignControls.push(() => b.setAttribute('aria-pressed', String(matchesAlignPreset(alignOptions, preset))));
+			presets.append(b);
+		}
+		const grid = document.createElement('div');
+		grid.className = 'editor-grid';
+		grid.append(
+			alignNumber('Back (m)', 'startXMeters', '0.1'),
+			alignNumber('Side (m)', 'startYMeters', '0.1'),
+			alignNumber('Heading (°)', 'startHeadingDegrees', '5'),
+			alignNumber('Speed (m/s)', 'speedMetersPerSec', '0.1'),
+			alignNumber('Aim (°)', 'speedAngleDegrees', '5'),
+		);
+		const hint = document.createElement('div');
+		hint.className = 'align-hint';
+		hint.textContent = 'Where align is pressed. Drag the dashed robot on the field to move it.';
+		alignPressCard.replaceChildren(presets, grid, hint);
+
+		alignTimingCard.replaceChildren(
+			...(waits ? [alignRange('Hood ready', 'mechanismReadyMs', 2500, 10)] : []),
+			alignRange('Extra plan', 'extraComputeMs', 200, 1),
+			alignCheck('Cold JVM', 'coldJvm', '+38 ms on the first plan'),
+			alignSeg('Loop (ms)', 'loopMs', [
+				[20, '20'],
+				[25, '25'],
+				[30, '30'],
+				[40, '40'],
+			]),
+			alignSeg('Planning', 'hold', [
+				['ZERO', 'Hold zero'],
+				['COAST', 'Coast'],
+			]),
+			alignCheck('Sweep', 'sweep', 'Time align from every start'),
+		);
+	}
+
+	/** Shows the auto align panel for align targets, with the latest result's timings */
+	function syncAlignPanel() {
+		const align = currentResult?.align ?? null;
+		alignSection.hidden = !align;
+		modeWholeBtn.hidden = Boolean(align);
+		startOffsetHint.hidden = Boolean(align);
+		if (!align) {
+			alignPanelWaits = null;
+			return;
+		}
+		if (alignPanelWaits !== align.waits) {
+			alignPanelWaits = align.waits;
+			buildAlignPanel(align.waits);
+		}
+		for (const sync of alignControls) sync();
+		alignTargetLabel.textContent = align.target;
+		const seconds = (t: number | null) => (t === null ? '-' : `${t.toFixed(2)} s`);
+		alignSummary.replaceChildren(
+			makeSummaryChip(
+				'Aligned',
+				align.alignedSeconds === null ? 'never' : seconds(align.alignedSeconds),
+				align.alignedSeconds === null ? 'error' : 'ok',
+			),
+			makeSummaryChip('Moving', seconds(align.firstActivateSeconds)),
+			makeSummaryChip(
+				align.droppedPlans > 0 ? 'Plans · dropped' : 'Plans',
+				align.droppedPlans > 0 ? `${align.preparations} · ${align.droppedPlans}` : String(align.preparations),
+				align.droppedPlans > 0 ? 'warn' : 'neutral',
+			),
+		);
+	}
+
+	/** Draws the auto align states as a lane above the timeline track */
+	function renderStateLane() {
+		timelineStates.replaceChildren();
+		const spans = currentResult?.stateSpans ?? [];
+		const total = currentResult?.totalDurationSeconds ?? 0;
+		const show = spans.length > 0 && total > 0;
+		timelineScrubber.dataset.hasStates = String(show);
+		if (!show) return;
+		for (const span of spans) {
+			const lane = document.createElement('div');
+			lane.className = 'timeline-state';
+			const left = Math.max(0, Math.min(1, span.startSeconds / total)) * 100;
+			const right = Math.max(0, Math.min(1, span.endSeconds / total)) * 100;
+			if (lane.style) {
+				lane.style.left = `${left.toFixed(3)}%`;
+				lane.style.width = `${Math.max(0, right - left).toFixed(3)}%`;
+				lane.style.setProperty?.('--state', ALIGN_STATE_COLORS[span.state] ?? 'var(--muted)');
+			}
+			lane.textContent = span.state.charAt(0) + span.state.slice(1).toLowerCase();
+			lane.title = `${lane.textContent} ${span.startSeconds.toFixed(2)}–${span.endSeconds.toFixed(2)} s`;
+			timelineStates.append(lane);
+		}
 	}
 
 	function renderTimelineEvents() {
@@ -1090,6 +1277,8 @@ function bootWebview() {
 
 		renderDisturbanceSuite();
 		renderTimelineEvents();
+		syncAlignPanel();
+		renderStateLane();
 
 		segGroup.replaceChildren();
 		segPopover.replaceChildren();
@@ -1407,6 +1596,10 @@ function bootWebview() {
 			disturbances,
 			selectedDisturbanceId,
 			pickPreview,
+			showStartGrab: disturbanceDrawerOpen,
+			align: currentResult?.align
+				? { summary: currentResult.align, options: alignOptions, pressDrag: pressDrag ?? pendingPress }
+				: null,
 			viewport: vp,
 			revealProgress,
 			activeTimeSeconds: timeline.activeTimeSeconds(),
@@ -1529,18 +1722,9 @@ function bootWebview() {
 	disturbancesBtn.onclick = () => {
 		setDisturbanceDrawerOpen(!disturbanceDrawerOpen);
 	};
-	pickEventBtn.onclick = () => {
-		if (pickModeKind !== null) {
-			setPickModeKind(null);
-		} else {
-			const selected = disturbances.find((d) => d.id === selectedDisturbanceId);
-			setPickModeKind(selected ? selected.kind : 'PUSH');
-		}
-	};
 	clearDisturbancesBtn.onclick = () => {
 		disturbances = [];
 		selectedDisturbanceId = null;
-		setPickModeKind(null);
 		commitDisturbances(true);
 	};
 	exportDisturbancesBtn.onclick = () => {
@@ -1550,28 +1734,13 @@ function bootWebview() {
 			disturbances,
 		);
 		vscode?.postMessage({ type: 'copyText', text: snippet });
-		const orig = exportDisturbancesBtn.textContent;
-		exportDisturbancesBtn.textContent = 'Copied';
+		exportDisturbancesBtn.title = 'Copied';
+		exportDisturbancesBtn.dataset.done = 'true';
 		setTimeout(() => {
-			exportDisturbancesBtn.textContent = orig ?? 'Export';
+			exportDisturbancesBtn.title = 'Copy as JUnit test';
+			exportDisturbancesBtn.dataset.done = 'false';
 		}, 1200);
 	};
-	for (const addBtn of document.querySelectorAll<HTMLButtonElement>('[data-add-kind]')) {
-		addBtn.onclick = () => {
-			const kind = (addBtn.dataset.addKind as DisturbanceKind) ?? 'PUSH';
-			const defaultTime =
-				kind === 'START_OFFSET'
-					? 0
-					: timeline.isPinned()
-						? timeline.activeTimeSeconds()
-						: (currentResult?.totalDurationSeconds ?? 1.0) * 0.4;
-			const created = createDefaultDisturbance(kind, defaultTime);
-			disturbances = [...disturbances, created];
-			selectedDisturbanceId = created.id;
-			setDisturbanceDrawerOpen(true);
-			commitDisturbances(true);
-		};
-	}
 	playBtn.onclick = () => {
 		timeline.togglePlay(performance.now());
 		updateTelemetryUI();
@@ -1582,7 +1751,10 @@ function bootWebview() {
 		setSegmentPopoverOpen(Boolean(segPopover.hidden));
 	};
 	if (typeof ResizeObserver === 'function') {
-		const hudObserver = new ResizeObserver(() => fitSegmentSelector());
+		const hudObserver = new ResizeObserver(() => {
+			fitSegmentSelector();
+			scheduleFrame();
+		});
 		hudObserver.observe(canvasStage);
 		hudObserver.observe(hudTopRight);
 	}
@@ -1708,53 +1880,53 @@ function bootWebview() {
 		};
 	};
 
+	/** How close (px) a press must land to the path or the start robot to drag a disturbance off it */
+	const PICK_RADIUS_PX = 12;
+
+	/**
+	 * What a press at this point would grab while the disturbance panel is open: the start robot (a start offset), or
+	 * the nearest point on the path (a push, or a vision jump with Shift). Null when the press is on open field.
+	 */
+	const findPickTarget = (px: number, py: number, fieldX: number, fieldY: number, shift: boolean) => {
+		if (!disturbanceDrawerOpen || !currentResult || !lastTransform) return null;
+		const refResult = baselineResult ?? currentResult;
+		const tf = lastTransform;
+		const start = refResult.startPose;
+		const startRadius = Math.max(PICK_RADIUS_PX, 0.35 * tf.scalePxPerMeter);
+		if (!currentResult.align && Math.hypot(px - tf.toScreenX(start.x), py - tf.toScreenY(start.y)) <= startRadius) {
+			return {
+				kind: 'START_OFFSET' as DisturbanceKind,
+				t: 0,
+				x: start.x,
+				y: start.y,
+				headingRadians: start.headingRadians,
+			};
+		}
+		const nearest = findNearestTrajectorySample(refResult, fieldX, fieldY);
+		if (!nearest || nearest.distMeters * tf.scalePxPerMeter > PICK_RADIUS_PX) return null;
+		return {
+			kind: (shift ? 'VISION_JUMP' : 'PUSH') as DisturbanceKind,
+			t: nearest.sample.timestampSeconds,
+			x: nearest.sample.x,
+			y: nearest.sample.y,
+			headingRadians: nearest.sample.headingRadians,
+		};
+	};
+
 	fieldCanvas.addEventListener('pointerdown', (ev: PointerEvent) => {
 		if (ev.button !== 0 || !currentResult || !lastTransform) return;
 		const { px, py, fieldX, fieldY } = canvasCoords(ev);
-		const refResult = baselineResult ?? currentResult;
 
-		const activePickKind = pickModeKind ?? (ev.altKey ? (ev.shiftKey ? 'VISION_JUMP' : 'PUSH') : null);
-		if (activePickKind) {
+		// The dashed press robot moves where auto align is pressed
+		if (currentResult.align && hitTestAlignPress(currentResult.align, lastTransform, px, py)) {
 			ev.preventDefault();
 			fieldCanvas.setPointerCapture?.(ev.pointerId);
-			if (activePickKind === 'START_OFFSET') {
-				canvasDragState = {
-					mode: 'pick',
-					kind: 'START_OFFSET',
-					t: 0,
-					anchorX: refResult.startPose.x,
-					anchorY: refResult.startPose.y,
-					headingRadians: refResult.startPose.headingRadians,
-				};
-				pickPreview = {
-					kind: 'START_OFFSET',
-					x: refResult.startPose.x,
-					y: refResult.startPose.y,
-					headingRadians: refResult.startPose.headingRadians,
-					targetX: fieldX,
-					targetY: fieldY,
-				};
-			} else {
-				const nearest = findNearestTrajectorySample(refResult, fieldX, fieldY);
-				if (!nearest) return;
-				canvasDragState = {
-					mode: 'pick',
-					kind: activePickKind,
-					t: nearest.sample.timestampSeconds,
-					anchorX: nearest.sample.x,
-					anchorY: nearest.sample.y,
-					headingRadians: nearest.sample.headingRadians,
-				};
-				pickPreview = {
-					kind: activePickKind,
-					x: nearest.sample.x,
-					y: nearest.sample.y,
-					headingRadians: nearest.sample.headingRadians,
-					targetX: nearest.sample.x,
-					targetY: nearest.sample.y,
-				};
-			}
-			scheduleFrame();
+			pressDrag = {
+				pointerId: ev.pointerId,
+				x: currentResult.align.start.x,
+				y: currentResult.align.start.y,
+				moved: false,
+			};
 			return;
 		}
 
@@ -1770,6 +1942,26 @@ function bootWebview() {
 			return;
 		}
 
+		// On the path or the start robot, dragging pulls a disturbance off it; a press that barely moves stays a click
+		const target = findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
+		if (target) {
+			ev.preventDefault();
+			fieldCanvas.setPointerCapture?.(ev.pointerId);
+			canvasDragState = {
+				mode: 'pick',
+				kind: target.kind,
+				t: target.t,
+				armed: false,
+				startClientX: ev.clientX,
+				startClientY: ev.clientY,
+				anchorX: target.x,
+				anchorY: target.y,
+				headingRadians: target.headingRadians,
+			};
+			setPickPreview({ kind: target.kind, x: target.x, y: target.y, headingRadians: target.headingRadians });
+			return;
+		}
+
 		// Anywhere else, pressing and dragging pans; a press that barely moves stays a click
 		fieldCanvas.setPointerCapture?.(ev.pointerId);
 		panDrag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: 0, active: false };
@@ -1781,6 +1973,15 @@ function bootWebview() {
 		const pointerFraction = (ev.clientX - stageRect.left) / Math.max(1, stageRect.width);
 		if (pointerFraction > 0.6) minimap.dataset.side = 'left';
 		else if (pointerFraction < 0.4) minimap.dataset.side = 'right';
+
+		if (pressDrag && pressDrag.pointerId === ev.pointerId) {
+			const { fieldX, fieldY } = canvasCoords(ev);
+			pressDrag.x = fieldX;
+			pressDrag.y = fieldY;
+			pressDrag.moved = true;
+			scheduleFrame();
+			return;
+		}
 
 		if (panDrag && panDrag.pointerId === ev.pointerId && lastTransform) {
 			const dx = ev.clientX - panDrag.x;
@@ -1803,15 +2004,29 @@ function bootWebview() {
 		}
 
 		if (!currentResult || !lastTransform) return;
-		const { fieldX, fieldY } = canvasCoords(ev);
+		const { px, py, fieldX, fieldY } = canvasCoords(ev);
 		const refResult = baselineResult ?? currentResult;
+		if (fieldCanvas.style) {
+			const onPress = currentResult.align && hitTestAlignPress(currentResult.align, lastTransform, px, py);
+			fieldCanvas.style.cursor = onPress ? 'grab' : '';
+		}
 
 		if (canvasDragState?.mode === 'pick') {
-			if (pickPreview) {
-				pickPreview.targetX = fieldX;
-				pickPreview.targetY = fieldY;
-				scheduleFrame();
+			const drag = canvasDragState;
+			if (!drag.armed) {
+				if (Math.hypot(ev.clientX - drag.startClientX, ev.clientY - drag.startClientY) <= PAN_SLOP_PX) return;
+				drag.armed = true;
 			}
+			// Shift can be pressed or let go mid-drag to switch between a push and a vision jump
+			if (drag.kind !== 'START_OFFSET') drag.kind = ev.shiftKey ? 'VISION_JUMP' : 'PUSH';
+			setPickPreview({
+				kind: drag.kind,
+				x: drag.anchorX,
+				y: drag.anchorY,
+				headingRadians: drag.headingRadians,
+				targetX: fieldX,
+				targetY: fieldY,
+			});
 			return;
 		}
 
@@ -1839,32 +2054,32 @@ function bootWebview() {
 					targetEv.dxMeters = worldDx;
 					targetEv.dyMeters = worldDy;
 				}
+				syncPushKick(targetEv);
 				commitDisturbances(false);
 			}
 			return;
 		}
 
-		if (pickModeKind !== null) {
-			if (pickModeKind === 'START_OFFSET') {
-				pickPreview = {
-					kind: 'START_OFFSET',
-					x: refResult.startPose.x,
-					y: refResult.startPose.y,
-					headingRadians: refResult.startPose.headingRadians,
-				};
-			} else {
-				const nearest = findNearestTrajectorySample(refResult, fieldX, fieldY);
-				pickPreview = nearest
-					? {
-							kind: pickModeKind,
-							x: nearest.sample.x,
-							y: nearest.sample.y,
-							headingRadians: nearest.sample.headingRadians,
-						}
-					: null;
+		// Hovering the path (or the start robot) with the panel open shows the ghost robot a drag would push from there
+		const target = canvasDragState ? null : findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
+		const onGizmo = hitTestDisturbanceGizmo(currentResult, lastTransform, px, py) !== null;
+		if (target && !onGizmo) {
+			if (
+				!pickPreview ||
+				pickPreview.kind !== target.kind ||
+				pickPreview.x !== target.x ||
+				pickPreview.y !== target.y ||
+				pickPreview.targetX !== undefined
+			) {
+				setPickPreview({ kind: target.kind, x: target.x, y: target.y, headingRadians: target.headingRadians });
 			}
-			scheduleFrame();
+		} else if (pickPreview) {
+			setPickPreview(null);
 		}
+	});
+
+	fieldCanvas.addEventListener('pointerleave', () => {
+		if (!canvasDragState && pickPreview) setPickPreview(null);
 	});
 
 	const endPan = (ev: PointerEvent) => {
@@ -1876,37 +2091,73 @@ function bootWebview() {
 	};
 	fieldCanvas.addEventListener('pointercancel', (ev: PointerEvent) => {
 		endPan(ev);
+		if (pressDrag?.pointerId === ev.pointerId) {
+			pressDrag = null;
+			scheduleFrame();
+		}
+		if (canvasDragState?.mode === 'pick') {
+			canvasDragState = null;
+			setPickPreview(null);
+		}
 	});
 	fieldCanvas.addEventListener('pointerup', (ev: PointerEvent) => {
 		if (endPan(ev)) return;
+		if (pressDrag && pressDrag.pointerId === ev.pointerId) {
+			const drag = pressDrag;
+			pressDrag = null;
+			const align = currentResult?.align;
+			if (drag.moved && align) {
+				suppressNextCanvasClick = true;
+				pendingPress = { x: drag.x, y: drag.y };
+				const local = fieldToApproach(align.approachFrame, drag.x, drag.y);
+				commitAlign({
+					startXMeters: Math.round(local.x * 20) / 20,
+					startYMeters: Math.round(local.y * 20) / 20,
+				});
+			}
+			scheduleFrame();
+			return;
+		}
 		if (!canvasDragState) return;
 		const state = canvasDragState;
 		canvasDragState = null;
-		suppressNextCanvasClick = true;
 		const { fieldX, fieldY } = canvasCoords(ev);
 
 		if (state.mode === 'pick') {
-			const dxWorld = fieldX - state.anchorX;
-			const dyWorld = fieldY - state.anchorY;
-			const dragDist = Math.hypot(dxWorld, dyWorld);
+			setPickPreview(null);
+			// A press on the path that never moved is an ordinary click (waypoint focus), not a disturbance
+			if (!state.armed) return;
+			suppressNextCanvasClick = true;
+			const dxWorld = Math.round((fieldX - state.anchorX) * 100) / 100;
+			const dyWorld = Math.round((fieldY - state.anchorY) * 100) / 100;
+			if (Math.hypot(dxWorld, dyWorld) < 0.05) return;
 			const created = createDefaultDisturbance(state.kind, state.t);
-			if (dragDist >= 0.05) {
-				created.frame = 'FIELD';
-				created.dxMeters = Math.round(dxWorld * 100) / 100;
-				created.dyMeters = Math.round(dyWorld * 100) / 100;
-				if (created.kind === 'PUSH') {
-					created.dvxMetersPerSec = Math.round(dxWorld * 2.5 * 100) / 100;
-					created.dvyMetersPerSec = Math.round(dyWorld * 2.5 * 100) / 100;
-				}
-			}
+			created.frame = 'FIELD';
+			created.dxMeters = dxWorld;
+			created.dyMeters = dyWorld;
+			syncPushKick(created);
 			disturbances = [...disturbances, created];
 			selectedDisturbanceId = created.id;
-			setDisturbanceDrawerOpen(true);
-			setPickModeKind(null);
+			if (state.kind !== 'START_OFFSET') {
+				timeline.seekToTime(state.t, performance.now());
+				updateTelemetryUI();
+			}
 			commitDisturbances(true);
 		} else {
+			suppressNextCanvasClick = true;
 			commitDisturbances(true);
 		}
+	});
+
+	// Delete or Backspace removes the selected disturbance, so trying a handful is drag, look, delete
+	window.addEventListener('keydown', (ev: KeyboardEvent) => {
+		if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
+		if (!selectedDisturbanceId || !disturbanceDrawerOpen) return;
+		const active = document.activeElement as HTMLElement | null;
+		const tag = active?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || active?.isContentEditable) return;
+		ev.preventDefault();
+		removeDisturbance(selectedDisturbanceId);
 	});
 
 	// Click on waypoint on field canvas -> bring cursor to it + zoom into that point
@@ -1915,7 +2166,7 @@ function bootWebview() {
 			suppressNextCanvasClick = false;
 			return;
 		}
-		if (!currentResult || !lastTransform || pickModeKind !== null) return;
+		if (!currentResult || !lastTransform) return;
 		const rect = fieldCanvas.getBoundingClientRect();
 		const clickX = ev.clientX - rect.left;
 		const clickY = ev.clientY - rect.top;
@@ -2057,8 +2308,9 @@ function bootWebview() {
 	});
 	window.addEventListener('keydown', (ev: KeyboardEvent) => {
 		if (ev.key === 'Escape') {
-			if (pickModeKind !== null) {
-				setPickModeKind(null);
+			if (canvasDragState?.mode === 'pick') {
+				canvasDragState = null;
+				setPickPreview(null);
 				return;
 			}
 			if (!segPopover.hidden) {
@@ -2101,6 +2353,7 @@ function bootWebview() {
 				diagnostics?: DiagnosticEntry[];
 				segments?: SegmentDescriptor[];
 				lastResult?: unknown;
+				align?: Partial<AlignOptions>;
 				exportRequestId?: number;
 				targetFormat?: 'mp4' | 'webm';
 			}>,
@@ -2176,6 +2429,13 @@ function bootWebview() {
 				return;
 			}
 
+			if (msg.type === 'alignOptionsState' && msg.align) {
+				alignOptions = { ...DEFAULT_ALIGN_OPTIONS, ...msg.align };
+				syncAlignPanel();
+				scheduleFrame();
+				return;
+			}
+
 			if (msg.type === 'disturbancesState' && Array.isArray(msg.disturbances)) {
 				disturbances = msg.disturbances;
 				selectedDisturbanceId = disturbances[0]?.id ?? null;
@@ -2246,6 +2506,7 @@ function bootWebview() {
 				sourceRevision = resultRevision = msg.sourceRevision;
 				const parsed = parsePreviewResult(msg.result);
 				currentResult = parsed;
+				pendingPress = null;
 				baselineResult = msg.baselineResult ? parsePreviewResult(msg.baselineResult) : null;
 				baselineKind = msg.baselineKind ?? (diffMode && baselineResult ? 'git' : null);
 				if (Array.isArray(msg.disturbances)) {

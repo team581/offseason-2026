@@ -61,3 +61,31 @@ void test('resolves cursor line to active segment and resolves Git branch baseli
 	const baseline = resolveGitBaselineSource(repoRoot, rightTrenchPath, source);
 	assert.ok(typeof baseline === 'string' && baseline.includes('class RightTrenchAuto'));
 });
+
+void test('previews auto align targets like autos, one segment chip per enum constant', () => {
+	const {
+		isAutoAlignTargetFile,
+		isTrailblazerAutoFile,
+		analyzeJavaSourceSpans,
+		resolveCursorTarget,
+	} = require('../project.ts');
+	const alignPath = path.join(repoRoot, 'comp-bot/src/main/java/frc/robot/auto_align/AutoAlignTarget.java');
+	const source = fs.readFileSync(alignPath, 'utf8');
+	assert.equal(isAutoAlignTargetFile(alignPath, source), true);
+	assert.equal(isTrailblazerAutoFile(alignPath, source), true);
+	assert.equal(isAutoAlignTargetFile(rightTrenchPath), false);
+
+	const spans = analyzeJavaSourceSpans(source);
+	assert.deepEqual(
+		spans.map((s) => s.id),
+		['HUB_FRONT', 'RIGHT_TRENCH', 'RIGHT_CLIMB_TOWER'],
+	);
+	const lines = source.split(/\r?\n/);
+	const lineOf = (re) => lines.findIndex((l) => re.test(l)) + 1;
+	const at = (line) => resolveCursorTarget(spans, line, false).segmentId;
+	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/)), 'HUB_FRONT');
+	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/) + 2), 'HUB_FRONT');
+	assert.equal(at(lineOf(/^\s*RIGHT_TRENCH\(/)), 'RIGHT_TRENCH');
+	assert.equal(at(lineOf(/^\s*RIGHT_CLIMB_TOWER\(/) + 3), 'RIGHT_CLIMB_TOWER');
+	assert.equal(at(lineOf(/public static AutoAlignTarget closest/)), null);
+});

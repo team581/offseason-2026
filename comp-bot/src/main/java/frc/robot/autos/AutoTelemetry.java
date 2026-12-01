@@ -62,6 +62,9 @@ final class AutoTelemetry {
     DogLog.log("Scheduler/Autos/StateMachine", 0.0);
     DogLog.log("Scheduler/Autos/FollowerUpdate", 0.0);
     DogLog.log("Scheduler/Autos/Telemetry", 0.0);
+    DogLog.log("Scheduler/AutoAlign/StateMachine", 0.0);
+    DogLog.log("Scheduler/AutoAlign/FollowerUpdate", 0.0);
+    DogLog.log("Scheduler/AutoAlign/Telemetry", 0.0);
   }
 
   void endRun() {
@@ -72,29 +75,14 @@ final class AutoTelemetry {
     lastLoggedInfeasible = false;
   }
 
-  void logActive(
-      AutoSelection state,
-      TrailblazerAuto<?> auto,
-      TickResult result,
-      ChassisSpeeds command,
-      ChassisSpeeds measuredSpeeds,
-      boolean firstTick) {
+  /** Logs the shared {@code Trailblazer3/*} follower keys; used in autonomous and teleop. */
+  void logFollower(
+      TickResult result, ChassisSpeeds command, ChassisSpeeds measuredSpeeds, boolean firstTick) {
     if (firstTick) {
-      lastLoggedStep = "";
       lastLoggedStatus = null;
       lastLoggedLimitingFactor = null;
       lastLoggedDiagnostic = "";
       lastLoggedInfeasible = false;
-    }
-    if (firstTick || lastLoggedSelection != state) {
-      DogLog.log("Autos/SelectedAutoName", state.toString());
-      lastLoggedSelection = state;
-    }
-
-    var step = auto.currentStepName();
-    if (!step.equals(lastLoggedStep)) {
-      DogLog.log("Autos/Step", step);
-      lastLoggedStep = step;
     }
 
     if (result.status() != lastLoggedStatus) {
@@ -148,6 +136,23 @@ final class AutoTelemetry {
       lastLoggedGeneration = generation;
       DogLog.log(
           "Trailblazer3/PlannedPath", trailblazer.sampledPathPoses(Trailblazer.PATH_LOG_SPACING));
+    }
+  }
+
+  /** Logs the auto routine's selection and step; autonomous only. */
+  void logStep(AutoSelection state, TrailblazerAuto<?> auto, boolean firstTick) {
+    if (firstTick) {
+      lastLoggedStep = "";
+    }
+    if (firstTick || lastLoggedSelection != state) {
+      DogLog.log("Autos/SelectedAutoName", state.toString());
+      lastLoggedSelection = state;
+    }
+
+    var step = auto.currentStepName();
+    if (!step.equals(lastLoggedStep)) {
+      DogLog.log("Autos/Step", step);
+      lastLoggedStep = step;
     }
   }
 }

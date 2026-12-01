@@ -5,7 +5,6 @@ import static java.util.Objects.requireNonNull;
 import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.config.Field2026;
 import com.team581.trailblazer3.config.TrailblazerConfig;
-import com.team581.trailblazer3.math.DrivetrainLimits;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.model.AutoSegment;
 import com.team581.trailblazer3.model.EmpiricalDriveCalibration;
@@ -16,25 +15,18 @@ import com.team581.trailblazer3.model.HeadingPlan;
 import com.team581.trailblazer3.model.RobotDrivetrainSpec;
 import com.team581.trailblazer3.model.TickResult;
 import com.team581.trailblazer3.model.TickResult.LimitingFactor;
-import com.team581.trailblazer3.preview.PreviewSchema.AppliedDisturbanceEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DisturbanceEvent;
-import com.team581.trailblazer3.preview.PreviewSchema.HeadingArrivalEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.KeepoutPolygon;
 import com.team581.trailblazer3.preview.PreviewSchema.KeepoutSet;
 import com.team581.trailblazer3.preview.PreviewSchema.MathPathEntry;
-import com.team581.trailblazer3.preview.PreviewSchema.MathPieceEntry;
-import com.team581.trailblazer3.preview.PreviewSchema.PassedMarkerEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.PhaseTimings;
 import com.team581.trailblazer3.preview.PreviewSchema.PointEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.PoseEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.PreviewResult;
-import com.team581.trailblazer3.preview.PreviewSchema.ReplannedPathEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.RobotFootprint;
-import com.team581.trailblazer3.preview.PreviewSchema.SampledMathPose;
 import com.team581.trailblazer3.preview.PreviewSchema.SegmentDescriptor;
-import com.team581.trailblazer3.preview.PreviewSchema.TrajectorySample;
 import com.team581.trailblazer3.preview.PreviewSchema.WaypointEntry;
 import com.team581.trailblazer3.preview.SourceSpanAnalyzer.WaypointSpan;
 import com.team581.trailblazer3.runtime.Trailblazer;
@@ -43,7 +35,6 @@ import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.util.Units;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
@@ -52,7 +43,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -62,7 +52,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.DoubleSupplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -85,7 +74,37 @@ public final class PreviewRunner {
       String sourceText,
       double compileMs,
       BuildIdentity buildIdentity,
-      List<DisturbanceEvent> disturbances) {
+      List<DisturbanceEvent> disturbances,
+      PreviewSchema.AlignOptions align) {
+    public PreviewRequest(
+        String autoClassName,
+        String scope,
+        @Nullable String segmentId,
+        int cursorLine,
+        @Nullable String previousSegmentId,
+        String alliance,
+        String robotConfigId,
+        long seed,
+        String sourceText,
+        double compileMs,
+        BuildIdentity buildIdentity,
+        List<DisturbanceEvent> disturbances) {
+      this(
+          autoClassName,
+          scope,
+          segmentId,
+          cursorLine,
+          previousSegmentId,
+          alliance,
+          robotConfigId,
+          seed,
+          sourceText,
+          compileMs,
+          buildIdentity,
+          disturbances,
+          PreviewSchema.AlignOptions.DEFAULT);
+    }
+
     public PreviewRequest(
         String autoClassName,
         String scope,
@@ -121,6 +140,7 @@ public final class PreviewRunner {
       requireNonNull(sourceText);
       requireNonNull(buildIdentity);
       disturbances = disturbances == null ? ImmutableList.of() : List.copyOf(disturbances);
+      align = align == null ? PreviewSchema.AlignOptions.DEFAULT : align;
     }
   }
 
@@ -150,7 +170,7 @@ public final class PreviewRunner {
 
   public static final FieldGeometry FIELD_2026 = Field2026.FIELD_2026;
 
-  private static final double DT_SECONDS = 0.020;
+  static final double DT_SECONDS = 0.020;
   private static final double MAX_SEGMENT_SIM_SECONDS = 25.0;
   private static final List<String> KEEPOUT_NAMES =
       List.of(
@@ -283,6 +303,13 @@ public final class PreviewRunner {
     FieldClearance clearance = buildClearance(profile, alliance);
 
     var capturedLines = new IdentityHashMap<AutoSegment, List<Integer>>();
+    var alignTargets =
+        AutoSegment.Builder.captureGoalSources(
+            autoClass.getName(), capturedLines::put, () -> AlignPreview.extractTargets(autoClass));
+    if (!alignTargets.isEmpty()) {
+      return AlignPreview.run(
+          autoClass, request, checkCancelled, alignTargets, capturedLines, startNs);
+    }
     ExtractedAuto extracted =
         AutoSegment.Builder.captureGoalSources(
             autoClass.getName(), capturedLines::put, () -> extractAuto(autoClass, profile));
@@ -302,8 +329,6 @@ public final class PreviewRunner {
         waypointLinesByField.put(rawSeg.fieldName(), rawSeg.waypointLines());
       }
     }
-
-    var waypointSpans = SourceSpanAnalyzer.waypointSpans(request.sourceText());
 
     String requestedScope = request.scope().toUpperCase(Locale.ROOT);
     String targetSegmentId = request.segmentId();
@@ -371,100 +396,33 @@ public final class PreviewRunner {
       }
     }
 
-    List<DisturbanceEvent> activeDisturbances =
-        request.disturbances().stream().filter(DisturbanceEvent::enabled).toList();
-    List<AppliedDisturbanceEntry> appliedDisturbances = new ArrayList<>();
-    List<ReplannedPathEntry> replannedPaths = new ArrayList<>();
-    int relatchCount = 0;
-    double minClearanceMeters = Double.POSITIVE_INFINITY;
-    double maxCrossTrackErrorMeters = 0.0;
-
-    boolean[] eventStarted = new boolean[activeDisturbances.size()];
-    boolean[] eventFinished = new boolean[activeDisturbances.size()];
-    Pose2d[] eventBeforePose = new Pose2d[activeDisturbances.size()];
-    double[] pushFieldDx = new double[activeDisturbances.size()];
-    double[] pushFieldDy = new double[activeDisturbances.size()];
-    double[] pushFieldDThetaDeg = new double[activeDisturbances.size()];
-    double[] pushFieldDvx = new double[activeDisturbances.size()];
-    double[] pushFieldDvy = new double[activeDisturbances.size()];
-    double[] pushFieldDOmegaDeg = new double[activeDisturbances.size()];
-
-    List<MathPieceEntry> mathPieces = new ArrayList<>();
-    List<Double> mathAnchors = new ArrayList<>();
-    List<SampledMathPose> sampledMathPoses = new ArrayList<>();
-    List<WaypointEntry> waypoints = new ArrayList<>();
-    List<TrajectorySample> trajectory = new ArrayList<>();
-    List<PassedMarkerEntry> passedMarkers = new ArrayList<>();
-    List<HeadingArrivalEntry> headingArrivals = new ArrayList<>();
-    EnumMap<LimitingFactor, Integer> limiterCounts = new EnumMap<>(LimitingFactor.class);
-    double minSlowdownRatio = 1.0;
-
-    double cumulativeLength = 0.0;
-    double simTime = 0.0;
-    Pose2d currentPose = entryPose;
+    var sim =
+        new PreviewSim(
+            profile,
+            clearance,
+            DT_SECONDS,
+            entryPose,
+            request.disturbances(),
+            diagnostics,
+            request.sourceText(),
+            true,
+            checkCancelled);
+    sim.applyStartOffsets();
     Pose2d nominalSegStart = entryPose;
-    ChassisSpeeds currentSpeeds = new ChassisSpeeds();
-    boolean hadStartOffset = false;
-
-    for (int d = 0; d < activeDisturbances.size(); d++) {
-      DisturbanceEvent ev = activeDisturbances.get(d);
-      if (!"START_OFFSET".equalsIgnoreCase(ev.kind())) {
-        continue;
-      }
-      eventStarted[d] = true;
-      eventFinished[d] = true;
-      hadStartOffset = true;
-      Pose2d before = currentPose;
-      Translation2d deltaPos =
-          resolveVector(ev.dxMeters(), ev.dyMeters(), ev.frame(), before.getRotation());
-      Translation2d deltaVel =
-          resolveVector(
-              ev.dvxMetersPerSec(), ev.dvyMetersPerSec(), ev.frame(), before.getRotation());
-      currentPose =
-          new Pose2d(
-              before.getX() + deltaPos.getX(),
-              before.getY() + deltaPos.getY(),
-              before.getRotation().plus(Rotation2d.fromDegrees(ev.dThetaDegrees())));
-      currentSpeeds =
-          new ChassisSpeeds(
-              currentSpeeds.vxMetersPerSecond + deltaVel.getX(),
-              currentSpeeds.vyMetersPerSecond + deltaVel.getY(),
-              currentSpeeds.omegaRadiansPerSecond + Math.toRadians(ev.dOmegaDegreesPerSec()));
-      appliedDisturbances.add(
-          new AppliedDisturbanceEntry(
-              ev.id(),
-              "START_OFFSET",
-              0.0,
-              0.0,
-              toPoseEntry(before),
-              toPoseEntry(currentPose),
-              PreviewSchema.round6(deltaPos.getX()),
-              PreviewSchema.round6(deltaPos.getY()),
-              PreviewSchema.round6(ev.dThetaDegrees()),
-              PreviewSchema.round6(deltaVel.getX()),
-              PreviewSchema.round6(deltaVel.getY()),
-              PreviewSchema.round6(ev.dOmegaDegreesPerSec())));
-    }
-
-    double planMsAccum = 0.0;
-    double simMsAccum = 0.0;
-    int globalWaypointIndex = 0;
 
     for (int segIdx = firstSegIdx; segIdx <= lastSegIdx; segIdx++) {
       checkCancelled.run();
       if (segIdx > firstSegIdx) {
-        nominalSegStart = currentPose;
+        nominalSegStart = sim.pose;
       }
       NamedSegment namedSeg = extracted.segments().get(segIdx);
       AutoSegment segment = namedSeg.segment().forAlliance(alliance, FIELD_2026);
-      String segId = segment.id();
-      List<Goal> goals = segment.goals();
       var captured = capturedLines.get(namedSeg.authoredSegment());
       List<Integer> wpLines =
           captured != null
               ? captured
               : waypointLinesByField.getOrDefault(namedSeg.fieldName(), ImmutableList.of());
-      if (wpLines.size() != goals.size()) {
+      if (wpLines.size() != segment.goals().size()) {
         wpLines = ImmutableList.of();
       }
       Integer segDeclLine =
@@ -473,516 +431,44 @@ public final class PreviewRunner {
               ? segmentDescriptors.get(segIdx).declarationStartLine()
               : null;
 
-      long segPlanStart = System.nanoTime();
-      PathBuilder.Path builtPath;
-      try {
-        builtPath =
-            PathBuilder.build(
-                nominalSegStart.getTranslation(),
-                goals,
-                profile.calibration().maxBrakingDeceleration(),
-                clearance);
-      } catch (RuntimeException ex) {
-        diagnostics.add(
-            new DiagnosticEntry(
-                "ERROR",
-                "PATH_BUILD_ERROR",
-                ex.getMessage() != null ? ex.getMessage() : "PathBuilder failed",
-                segId,
-                null,
-                null,
-                segDeclLine));
-        break;
-      }
-
-      for (String warning : builtPath.warnings()) {
-        String code = warning;
-        String targetGoal = null;
-        int spaceIdx = warning.indexOf(' ');
-        if (spaceIdx > 0) {
-          code = warning.substring(0, spaceIdx);
-          targetGoal = warning.substring(spaceIdx + 1).trim();
-        }
-        Integer line = segDeclLine;
-        if (targetGoal != null && targetGoal.startsWith("goal-")) {
-          try {
-            int gIdx = Integer.parseInt(targetGoal.substring("goal-".length()));
-            if (gIdx >= 0 && gIdx < wpLines.size()) {
-              line = wpLines.get(gIdx) > 0 ? wpLines.get(gIdx) : segDeclLine;
-            }
-          } catch (NumberFormatException ignored) {
-
-          }
-        }
-        diagnostics.add(
-            new DiagnosticEntry("WARNING", code, warning, segId, targetGoal, null, line));
-      }
-
-      for (PathBuilder.Piece piece : builtPath.pieces()) {
-        mathPieces.add(
-            new MathPieceEntry(
-                segId,
-                Math.abs(piece.curvature()) < 1e-9 ? "LINE" : "ARC",
-                PreviewSchema.round6(cumulativeLength + piece.start()),
-                PreviewSchema.round6(piece.length()),
-                PreviewSchema.round6(piece.entry().getX()),
-                PreviewSchema.round6(piece.entry().getY()),
-                PreviewSchema.round6(piece.direction().getX()),
-                PreviewSchema.round6(piece.direction().getY()),
-                PreviewSchema.round6(piece.curvature())));
-      }
-      for (Double anchor : builtPath.anchors()) {
-        mathAnchors.add(PreviewSchema.round6(cumulativeLength + anchor));
-      }
-
-      Pose2d[] sampled = Trailblazer.sampleSegmentPoses(nominalSegStart, builtPath, goals, 0.05);
-      int sampleCount = sampled.length;
-      for (int i = 0; i < sampleCount; i++) {
-        if (segIdx > firstSegIdx && i == 0 && !sampledMathPoses.isEmpty()) {
-          continue;
-        }
-        double localS = sampleCount > 1 ? (builtPath.length() * i) / (sampleCount - 1) : 0.0;
-        Pose2d p = sampled[i];
-        sampledMathPoses.add(
-            new SampledMathPose(
-                segId,
-                PreviewSchema.round6(cumulativeLength + localS),
-                PreviewSchema.round6(p.getX()),
-                PreviewSchema.round6(p.getY()),
-                PreviewSchema.round6(p.getRotation().getRadians()),
-                PreviewSchema.round6(p.getRotation().getDegrees()),
-                PreviewSchema.round6(builtPath.curvatureAt(localS))));
-      }
-      planMsAccum += (System.nanoTime() - segPlanStart) / 1_000_000.0;
-
-      long segSimStart = System.nanoTime();
-      double[] clock = {simTime};
-      DoubleSupplier clockSupplier = () -> clock[0];
       Trailblazer follower =
           new Trailblazer(
-              clockSupplier,
+              () -> sim.simTime,
               profile.spec(),
               profile.calibration(),
               DT_SECONDS,
               Optional.of(clearance));
       follower.activate(segment, clearance);
-
-      DrivetrainLimits derivedLimits =
-          DrivetrainLimits.derive(
-              profile.spec(), profile.calibration(), DT_SECONDS, segment.limits());
-      double maxSpeed = Math.max(0.1, derivedLimits.maxSpeed());
-
-      double[] closestPass = new double[goals.size()];
-      for (int g = 0; g < goals.size(); g++) {
-        closestPass[g] =
-            currentPose.getTranslation().getDistance(goals.get(g).pose().getTranslation());
+      if (!sim.beginSegment(
+          segment,
+          segIdx,
+          new PreviewSim.SegmentSource(wpLines, segDeclLine),
+          nominalSegStart,
+          follower)) {
+        break;
       }
-      Set<Enum<?>> recordedMarkers = new LinkedHashSet<>();
-      Set<String> seenDiagnosticsInSeg = new LinkedHashSet<>();
-
-      double segElapsed = 0.0;
-      double responseAlpha =
-          -Math.expm1(-DT_SECONDS / profile.calibration().driveResponseLagSeconds());
-      long lastRecordedGen = follower.pathGeneration();
-
-      while (segElapsed <= MAX_SEGMENT_SIM_SECONDS) {
-        checkCancelled.run();
-        clock[0] = simTime;
-
-        for (int d = 0; d < activeDisturbances.size(); d++) {
-          DisturbanceEvent ev = activeDisturbances.get(d);
-          if (!"VISION_JUMP".equalsIgnoreCase(ev.kind()) || eventFinished[d]) {
-            continue;
-          }
-          if (simTime + 1e-9 >= ev.timestampSeconds()) {
-            eventStarted[d] = true;
-            eventFinished[d] = true;
-            Pose2d before = currentPose;
-            Translation2d deltaPos =
-                resolveVector(ev.dxMeters(), ev.dyMeters(), ev.frame(), before.getRotation());
-            Rotation2d dTheta = Rotation2d.fromDegrees(ev.dThetaDegrees());
-            currentPose =
-                new Pose2d(
-                    before.getX() + deltaPos.getX(),
-                    before.getY() + deltaPos.getY(),
-                    before.getRotation().plus(dTheta));
-            // Physical swerve modules keep their robot-relative wheel vectors across a pose snap,
-            // so their field-relative velocity rotates with the new estimated heading until lagged
-            // closed-loop commands steer them back.
-            if (Math.abs(ev.dThetaDegrees()) > 1e-9) {
-              Translation2d rotatedVel =
-                  new Translation2d(
-                          currentSpeeds.vxMetersPerSecond, currentSpeeds.vyMetersPerSecond)
-                      .rotateBy(dTheta);
-              currentSpeeds =
-                  new ChassisSpeeds(
-                      rotatedVel.getX(), rotatedVel.getY(), currentSpeeds.omegaRadiansPerSecond);
-            }
-            appliedDisturbances.add(
-                new AppliedDisturbanceEntry(
-                    ev.id(),
-                    "VISION_JUMP",
-                    PreviewSchema.round6(simTime),
-                    PreviewSchema.round6(simTime),
-                    toPoseEntry(before),
-                    toPoseEntry(currentPose),
-                    PreviewSchema.round6(deltaPos.getX()),
-                    PreviewSchema.round6(deltaPos.getY()),
-                    PreviewSchema.round6(ev.dThetaDegrees()),
-                    0.0,
-                    0.0,
-                    0.0));
-          }
-        }
-
-        TickResult tick = follower.update(simTime, currentPose, currentSpeeds);
-        long gen = tick.geometryGeneration();
-        if (gen > lastRecordedGen) {
-          if (lastRecordedGen >= 1
-              || (lastRecordedGen <= 0 && segIdx == firstSegIdx && hadStartOffset)) {
-            if (lastRecordedGen >= 1) {
-              relatchCount++;
-            }
-            Pose2d[] replanSamples = follower.sampledPathPoses(0.10);
-            List<PoseEntry> replanPoseEntries = new ArrayList<>(replanSamples.length);
-            for (Pose2d rp : replanSamples) {
-              replanPoseEntries.add(toPoseEntry(rp));
-            }
-            replannedPaths.add(
-                new ReplannedPathEntry(
-                    segId, gen, PreviewSchema.round6(simTime), replanPoseEntries));
-          }
-          lastRecordedGen = gen;
-        }
-
-        double clearanceMeters = clearance.clearance(currentPose);
-        if (Double.isFinite(clearanceMeters)) {
-          minClearanceMeters = Math.min(minClearanceMeters, clearanceMeters);
-        }
-        double crossTrack =
-            builtPath.project(currentPose.getTranslation(), 0.0, builtPath.length()).distance();
-        if (Double.isFinite(crossTrack)) {
-          maxCrossTrackErrorMeters = Math.max(maxCrossTrackErrorMeters, crossTrack);
-        }
-
-        var cmd = tick.commandedFieldSpeeds();
-        double cmdSpeed = Math.hypot(cmd.vxMetersPerSecond, cmd.vyMetersPerSecond);
-        double achSpeed =
-            Math.hypot(currentSpeeds.vxMetersPerSecond, currentSpeeds.vyMetersPerSecond);
-        double slowdownRatio = MathUtil.clamp(cmdSpeed / maxSpeed, 0.0, 1.0);
-        if (tick.status() == TickResult.RuntimeStatus.RUNNING && cmdSpeed > 0.05) {
-          minSlowdownRatio = Math.min(minSlowdownRatio, slowdownRatio);
-        }
-        if (tick.limitingFactor() != LimitingFactor.NONE
-            && tick.limitingFactor() != LimitingFactor.TOP_SPEED) {
-          limiterCounts.merge(tick.limitingFactor(), 1, Integer::sum);
-        }
-
-        double pace = 1.0 / Math.max(0.15, achSpeed);
-        double heatmapNorm = MathUtil.clamp(achSpeed / maxSpeed, 0.0, 1.0);
-
-        trajectory.add(
-            new TrajectorySample(
-                PreviewSchema.round6(simTime),
-                segId,
-                segIdx,
-                PreviewSchema.round6(currentPose.getX()),
-                PreviewSchema.round6(currentPose.getY()),
-                PreviewSchema.round6(currentPose.getRotation().getRadians()),
-                PreviewSchema.round6(currentPose.getRotation().getDegrees()),
-                PreviewSchema.round6(currentSpeeds.vxMetersPerSecond),
-                PreviewSchema.round6(currentSpeeds.vyMetersPerSecond),
-                PreviewSchema.round6(currentSpeeds.omegaRadiansPerSecond),
-                PreviewSchema.round6(cmdSpeed),
-                PreviewSchema.round6(achSpeed),
-                PreviewSchema.round6(maxSpeed),
-                PreviewSchema.round6(slowdownRatio),
-                PreviewSchema.round6(pace),
-                PreviewSchema.round6(heatmapNorm),
-                PreviewSchema.round6(cumulativeLength + tick.progress()),
-                tick.limitingFactor().name(),
-                tick.status().name(),
-                tick.diagnostic(),
-                gen,
-                PreviewSchema.round6(clearanceMeters)));
-
-        for (int g = 0; g < goals.size(); g++) {
-          Goal goal = goals.get(g);
-          double d = currentPose.getTranslation().getDistance(goal.pose().getTranslation());
-          if (d < closestPass[g]) {
-            closestPass[g] = d;
-          }
-          if (goal.marker() != null
-              && !recordedMarkers.contains(goal.marker())
-              && follower.passedMarker(goal.marker())) {
-            recordedMarkers.add(goal.marker());
-            passedMarkers.add(
-                new PassedMarkerEntry(
-                    goal.marker().name(),
-                    segId,
-                    PreviewSchema.round6(simTime),
-                    PreviewSchema.round6(cumulativeLength + tick.progress()),
-                    PreviewSchema.round6(currentPose.getX()),
-                    PreviewSchema.round6(currentPose.getY())));
-          }
-        }
-
-        if (!tick.diagnostic().isEmpty() && seenDiagnosticsInSeg.add(tick.diagnostic())) {
-          String diagCode = tick.diagnostic();
-          String sev =
-              "KEEPOUT_VIOLATION".equals(diagCode) || "NONFINITE_STATE".equals(diagCode)
-                  ? "ERROR"
-                  : "WARNING";
-          diagnostics.add(
-              new DiagnosticEntry(
-                  sev,
-                  diagCode,
-                  diagCode + " @ " + "%.2fs".formatted(simTime),
-                  segId,
-                  null,
-                  PreviewSchema.round6(simTime),
-                  segDeclLine));
-        }
-        if (tick.infeasible() && seenDiagnosticsInSeg.add("INFEASIBLE")) {
-          diagnostics.add(
-              new DiagnosticEntry(
-                  "WARNING",
-                  "INFEASIBLE",
-                  "INFEASIBLE @ " + "%.2fs".formatted(simTime),
-                  segId,
-                  null,
-                  PreviewSchema.round6(simTime),
-                  segDeclLine));
-        }
-
+      while (sim.segmentElapsed() <= MAX_SEGMENT_SIM_SECONDS) {
+        TickResult tick = sim.tick(segment.id(), segIdx);
         if (follower.atGoal()) {
           break;
         }
-
-        currentSpeeds =
-            new ChassisSpeeds(
-                currentSpeeds.vxMetersPerSecond
-                    + responseAlpha * (cmd.vxMetersPerSecond - currentSpeeds.vxMetersPerSecond),
-                currentSpeeds.vyMetersPerSecond
-                    + responseAlpha * (cmd.vyMetersPerSecond - currentSpeeds.vyMetersPerSecond),
-                currentSpeeds.omegaRadiansPerSecond
-                    + responseAlpha
-                        * (cmd.omegaRadiansPerSecond - currentSpeeds.omegaRadiansPerSecond));
-        currentPose =
-            new Pose2d(
-                currentPose.getX() + currentSpeeds.vxMetersPerSecond * DT_SECONDS,
-                currentPose.getY() + currentSpeeds.vyMetersPerSecond * DT_SECONDS,
-                currentPose
-                    .getRotation()
-                    .plus(
-                        Rotation2d.fromRadians(currentSpeeds.omegaRadiansPerSecond * DT_SECONDS)));
-
-        double tickStart = simTime;
-        double tickEnd = simTime + DT_SECONDS;
-        for (int d = 0; d < activeDisturbances.size(); d++) {
-          DisturbanceEvent ev = activeDisturbances.get(d);
-          if (!"PUSH".equalsIgnoreCase(ev.kind()) || eventFinished[d]) {
-            continue;
-          }
-          double pushStart = Math.max(0.0, ev.timestampSeconds());
-          double pushDuration = Math.max(DT_SECONDS, ev.durationSeconds());
-          double pushEnd = pushStart + pushDuration;
-          double overlap =
-              Math.max(0.0, Math.min(tickEnd, pushEnd) - Math.max(tickStart, pushStart));
-          if (overlap <= 1e-9) {
-            continue;
-          }
-          if (!eventStarted[d]) {
-            eventStarted[d] = true;
-            eventBeforePose[d] = currentPose;
-            Translation2d deltaPos =
-                resolveVector(ev.dxMeters(), ev.dyMeters(), ev.frame(), currentPose.getRotation());
-            Translation2d deltaVel =
-                resolveVector(
-                    ev.dvxMetersPerSec(),
-                    ev.dvyMetersPerSec(),
-                    ev.frame(),
-                    currentPose.getRotation());
-            pushFieldDx[d] = deltaPos.getX();
-            pushFieldDy[d] = deltaPos.getY();
-            pushFieldDThetaDeg[d] = ev.dThetaDegrees();
-            pushFieldDvx[d] = deltaVel.getX();
-            pushFieldDvy[d] = deltaVel.getY();
-            pushFieldDOmegaDeg[d] = ev.dOmegaDegreesPerSec();
-          }
-          double frac = overlap / pushDuration;
-          currentSpeeds =
-              new ChassisSpeeds(
-                  currentSpeeds.vxMetersPerSecond + frac * pushFieldDvx[d],
-                  currentSpeeds.vyMetersPerSecond + frac * pushFieldDvy[d],
-                  currentSpeeds.omegaRadiansPerSecond
-                      + frac * Math.toRadians(pushFieldDOmegaDeg[d]));
-          currentPose =
-              new Pose2d(
-                  currentPose.getX() + frac * pushFieldDx[d],
-                  currentPose.getY() + frac * pushFieldDy[d],
-                  currentPose
-                      .getRotation()
-                      .plus(Rotation2d.fromDegrees(frac * pushFieldDThetaDeg[d])));
-          if (tickEnd >= pushEnd - 1e-9) {
-            eventFinished[d] = true;
-            appliedDisturbances.add(
-                new AppliedDisturbanceEntry(
-                    ev.id(),
-                    "PUSH",
-                    PreviewSchema.round6(pushStart),
-                    PreviewSchema.round6(pushEnd),
-                    toPoseEntry(eventBeforePose[d]),
-                    toPoseEntry(currentPose),
-                    PreviewSchema.round6(pushFieldDx[d]),
-                    PreviewSchema.round6(pushFieldDy[d]),
-                    PreviewSchema.round6(pushFieldDThetaDeg[d]),
-                    PreviewSchema.round6(pushFieldDvx[d]),
-                    PreviewSchema.round6(pushFieldDvy[d]),
-                    PreviewSchema.round6(pushFieldDOmegaDeg[d])));
-          }
-        }
-
-        simTime += DT_SECONDS;
-        segElapsed += DT_SECONDS;
+        sim.advance(tick.commandedFieldSpeeds());
       }
-
-      if (!activeDisturbances.isEmpty() && !follower.atGoal()) {
-        diagnostics.add(
-            new DiagnosticEntry(
-                "WARNING",
-                "SEGMENT_TIMEOUT",
-                "SEGMENT_TIMEOUT @ " + "%.2fs".formatted(simTime),
-                segId,
-                null,
-                PreviewSchema.round6(simTime),
-                segDeclLine));
-      }
-      for (int d = 0; d < activeDisturbances.size(); d++) {
-        if (eventStarted[d] && !eventFinished[d]) {
-          DisturbanceEvent ev = activeDisturbances.get(d);
-          eventFinished[d] = true;
-          appliedDisturbances.add(
-              new AppliedDisturbanceEntry(
-                  ev.id(),
-                  "PUSH",
-                  PreviewSchema.round6(Math.max(0.0, ev.timestampSeconds())),
-                  PreviewSchema.round6(simTime),
-                  toPoseEntry(eventBeforePose[d]),
-                  toPoseEntry(currentPose),
-                  PreviewSchema.round6(pushFieldDx[d]),
-                  PreviewSchema.round6(pushFieldDy[d]),
-                  PreviewSchema.round6(pushFieldDThetaDeg[d]),
-                  PreviewSchema.round6(pushFieldDvx[d]),
-                  PreviewSchema.round6(pushFieldDvy[d]),
-                  PreviewSchema.round6(pushFieldDOmegaDeg[d])));
-        }
-      }
-
-      for (Trailblazer.HeadingArrival arrival : follower.headingArrivals()) {
-        headingArrivals.add(
-            new HeadingArrivalEntry(
-                segId,
-                arrival.goalIndex(),
-                PreviewSchema.round6(arrival.errorRadians()),
-                PreviewSchema.round6(Math.toDegrees(arrival.errorRadians())),
-                arrival.withinTolerance()));
-        if (!arrival.withinTolerance()) {
-          String goalRef = "goal-" + arrival.goalIndex();
-          Integer line =
-              arrival.goalIndex() >= 0
-                      && arrival.goalIndex() < wpLines.size()
-                      && wpLines.get(arrival.goalIndex()) > 0
-                  ? wpLines.get(arrival.goalIndex())
-                  : segDeclLine;
-          diagnostics.add(
-              new DiagnosticEntry(
-                  "WARNING",
-                  "HEADING_TOLERANCE_MISS",
-                  "HEADING_TOLERANCE_MISS " + goalRef,
-                  segId,
-                  goalRef,
-                  null,
-                  line));
-        }
-      }
-
-      for (int g = 0; g < goals.size(); g++) {
-        Goal goal = goals.get(g);
-        int line = g < wpLines.size() ? wpLines.get(g) : -1;
-        var sourceSpan = SourceSpanAnalyzer.findWaypointSpan(waypointSpans, line);
-        waypoints.add(
-            buildWaypointEntry(
-                globalWaypointIndex++,
-                segId,
-                segIdx,
-                g,
-                goal,
-                builtPath,
-                closestPass[g],
-                sourceSpan));
-      }
-
-      cumulativeLength += builtPath.length();
-      simMsAccum += (System.nanoTime() - segSimStart) / 1_000_000.0;
+      sim.endSegment();
     }
 
-    String dominantLimiter = "TOP_SPEED";
-    int bestCount = 0;
-    for (Map.Entry<LimitingFactor, Integer> e : limiterCounts.entrySet()) {
-      if (e.getValue() > bestCount) {
-        bestCount = e.getValue();
-        dominantLimiter = e.getKey().name();
-      }
-    }
-
-    KeepoutSet keepoutSet = buildKeepoutSet(clearance);
-    double resolvedMinClearance =
-        Double.isFinite(minClearanceMeters) ? minClearanceMeters : clearance.clearance(entryPose);
-    double totalMs = request.compileMs() + (System.nanoTime() - startNs) / 1_000_000.0;
-
-    return new PreviewResult(
-        PreviewSchema.SCHEMA_VERSION,
-        autoClass.getName(),
+    return buildResult(
+        autoClass,
+        request,
+        profile,
+        allianceName,
         effectiveScope,
         activeSegmentId,
         segmentDescriptors,
-        profile.id(),
-        allianceName,
-        request.seed(),
-        PreviewSchema.round6(simTime),
-        new PhaseTimings(
-            PreviewSchema.round6(request.compileMs()),
-            PreviewSchema.round6(planMsAccum),
-            PreviewSchema.round6(simMsAccum),
-            PreviewSchema.round6(totalMs)),
-        request.buildIdentity(),
-        new RobotFootprint(
-            PreviewSchema.round6(profile.wheelBaseMeters()),
-            PreviewSchema.round6(profile.trackWidthMeters()),
-            PreviewSchema.round6(profile.bumperHalfLengthMeters()),
-            PreviewSchema.round6(profile.bumperHalfWidthMeters()),
-            PreviewSchema.round6(profile.bumperHalfLengthMeters() * 2.0),
-            PreviewSchema.round6(profile.bumperHalfWidthMeters() * 2.0),
-            PreviewSchema.round6(profile.intakeExtensionMeters()),
-            PreviewSchema.round6(
-                profile.bumperHalfLengthMeters() + profile.intakeExtensionMeters())),
-        toPoseEntry(entryPose),
-        waypoints,
-        new MathPathEntry(
-            PreviewSchema.round6(cumulativeLength), mathPieces, mathAnchors, sampledMathPoses),
-        keepoutSet,
-        trajectory,
-        passedMarkers,
-        headingArrivals,
-        dominantLimiter,
-        PreviewSchema.round6(minSlowdownRatio),
-        diagnostics,
-        appliedDisturbances,
-        replannedPaths,
-        relatchCount,
-        PreviewSchema.round6(resolvedMinClearance),
-        PreviewSchema.round6(maxCrossTrackErrorMeters));
+        entryPose,
+        sim,
+        startNs,
+        null);
   }
 
   private static Object allocateWithoutConstructor(Class<?> clazz) throws Exception {
@@ -1037,86 +523,6 @@ public final class PreviewRunner {
       marginPolygons.add(new KeepoutPolygon(id + "-margin", marginPts));
     }
     return new KeepoutSet(PreviewSchema.round6(margin), hardPolygons, marginPolygons);
-  }
-
-  private static WaypointEntry buildWaypointEntry(
-      int globalIndex,
-      String segmentId,
-      int segmentIndex,
-      int goalIndexInSeg,
-      Goal goal,
-      PathBuilder.Path builtPath,
-      double closestPassMeters,
-      @Nullable WaypointSpan sourceSpan) {
-    double withinMeters =
-        goal.passType() == Goal.PassType.STOP
-            ? goal.finishTolerance().positionMeters()
-            : goal.withinMeters();
-
-    boolean hasHeadingTarget = false;
-    Double targetHeadingRadians = null;
-    Double targetHeadingDegrees = null;
-    Double headingToleranceRadians = null;
-    Double headingToleranceDegrees = null;
-    boolean explicitHeadingTolerance = false;
-    String gatePolicy = "NONE";
-    String turnDirection = "NONE";
-    double anchorOffsetMeters = 0.0;
-
-    HeadingPlan hp = goal.heading();
-    if (hp != null) {
-      hasHeadingTarget = true;
-      gatePolicy = hp.gate().name();
-      turnDirection = hp.direction().name();
-      anchorOffsetMeters = hp.offsetMeters();
-      explicitHeadingTolerance = hp.explicitTolerance();
-
-      Rotation2d targetRot = resolveHeadingTarget(hp, goal, builtPath, goalIndexInSeg);
-      targetHeadingRadians = PreviewSchema.round6(targetRot.getRadians());
-      targetHeadingDegrees = PreviewSchema.round6(targetRot.getDegrees());
-
-      if (hp.explicitTolerance() || hp.gate() == HeadingPlan.GatePolicy.HARD) {
-        headingToleranceRadians = PreviewSchema.round6(hp.toleranceRadians());
-        headingToleranceDegrees = PreviewSchema.round6(Math.toDegrees(hp.toleranceRadians()));
-      } else if (goal.passType() == Goal.PassType.STOP) {
-        headingToleranceRadians = PreviewSchema.round6(goal.finishTolerance().headingRadians());
-        headingToleranceDegrees =
-            PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
-      }
-    } else if (goal.passType() == Goal.PassType.STOP) {
-      hasHeadingTarget = true;
-      gatePolicy = "SOFT";
-      turnDirection = "SHORTEST";
-      Rotation2d stopRot = goal.pose().getRotation();
-      targetHeadingRadians = PreviewSchema.round6(stopRot.getRadians());
-      targetHeadingDegrees = PreviewSchema.round6(stopRot.getDegrees());
-      headingToleranceRadians = PreviewSchema.round6(goal.finishTolerance().headingRadians());
-      headingToleranceDegrees =
-          PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
-    }
-
-    return new WaypointEntry(
-        globalIndex,
-        segmentId,
-        segmentIndex,
-        "goal-" + goalIndexInSeg,
-        goal.passType().name(),
-        PreviewSchema.round6(goal.pose().getX()),
-        PreviewSchema.round6(goal.pose().getY()),
-        PreviewSchema.round6(withinMeters),
-        hasHeadingTarget,
-        targetHeadingRadians,
-        targetHeadingDegrees,
-        headingToleranceRadians,
-        headingToleranceDegrees,
-        explicitHeadingTolerance,
-        gatePolicy,
-        turnDirection,
-        PreviewSchema.round6(anchorOffsetMeters),
-        goal.marker() != null ? goal.marker().name() : null,
-        PreviewSchema.round6(closestPassMeters),
-        sourceSpan != null ? sourceSpan.startLine() : null,
-        sourceSpan != null ? sourceSpan.endLine() : null);
   }
 
   private static ExtractedAuto extractAuto(Class<?> autoClass, RobotProfile profile) {
@@ -1285,14 +691,6 @@ public final class PreviewRunner {
     return goal.pose().getRotation();
   }
 
-  private static Translation2d resolveVector(double x, double y, String frame, Rotation2d heading) {
-    var vec = new Translation2d(x, y);
-    if ("ROBOT".equalsIgnoreCase(frame)) {
-      return vec.rotateBy(heading);
-    }
-    return vec;
-  }
-
   private static Pose2d terminalGoalPose(Goal terminal) {
     if (terminal.heading() != null) {
       if (terminal.heading().target() instanceof HeadingPlan.Target.Fixed fixed) {
@@ -1312,7 +710,166 @@ public final class PreviewRunner {
     return terminal.pose();
   }
 
-  private static PoseEntry toPoseEntry(Pose2d pose) {
+  /** Packages a finished simulation as a {@link PreviewResult}. */
+  static PreviewResult buildResult(
+      Class<?> autoClass,
+      PreviewRequest request,
+      RobotProfile profile,
+      String allianceName,
+      String scope,
+      String activeSegmentId,
+      List<SegmentDescriptor> segmentDescriptors,
+      Pose2d startPose,
+      PreviewSim sim,
+      long startNs,
+      PreviewSchema.@Nullable AlignSummary align) {
+    sim.finish();
+    String dominantLimiter = "TOP_SPEED";
+    int bestCount = 0;
+    for (Map.Entry<LimitingFactor, Integer> e : sim.limiterCounts.entrySet()) {
+      if (e.getValue() > bestCount) {
+        bestCount = e.getValue();
+        dominantLimiter = e.getKey().name();
+      }
+    }
+
+    KeepoutSet keepoutSet = buildKeepoutSet(sim.clearance);
+    double resolvedMinClearance =
+        Double.isFinite(sim.minClearanceMeters)
+            ? sim.minClearanceMeters
+            : sim.clearance.clearance(startPose);
+    double totalMs = request.compileMs() + (System.nanoTime() - startNs) / 1_000_000.0;
+
+    return new PreviewResult(
+        PreviewSchema.SCHEMA_VERSION,
+        autoClass.getName(),
+        scope,
+        activeSegmentId,
+        segmentDescriptors,
+        profile.id(),
+        allianceName,
+        request.seed(),
+        PreviewSchema.round6(sim.simTime),
+        new PhaseTimings(
+            PreviewSchema.round6(request.compileMs()),
+            PreviewSchema.round6(sim.planMs),
+            PreviewSchema.round6(sim.simMs),
+            PreviewSchema.round6(totalMs)),
+        request.buildIdentity(),
+        new RobotFootprint(
+            PreviewSchema.round6(profile.wheelBaseMeters()),
+            PreviewSchema.round6(profile.trackWidthMeters()),
+            PreviewSchema.round6(profile.bumperHalfLengthMeters()),
+            PreviewSchema.round6(profile.bumperHalfWidthMeters()),
+            PreviewSchema.round6(profile.bumperHalfLengthMeters() * 2.0),
+            PreviewSchema.round6(profile.bumperHalfWidthMeters() * 2.0),
+            PreviewSchema.round6(profile.intakeExtensionMeters()),
+            PreviewSchema.round6(
+                profile.bumperHalfLengthMeters() + profile.intakeExtensionMeters())),
+        toPoseEntry(startPose),
+        sim.waypoints,
+        new MathPathEntry(
+            PreviewSchema.round6(sim.cumulativeLength),
+            sim.mathPieces,
+            sim.mathAnchors,
+            sim.sampledMathPoses),
+        keepoutSet,
+        sim.trajectory,
+        sim.passedMarkers,
+        sim.headingArrivals,
+        dominantLimiter,
+        PreviewSchema.round6(sim.minSlowdownRatio),
+        sim.diagnostics,
+        sim.appliedDisturbances,
+        sim.replannedPaths,
+        sim.relatchCount,
+        PreviewSchema.round6(resolvedMinClearance),
+        PreviewSchema.round6(sim.maxCrossTrackErrorMeters),
+        sim.stateSpans,
+        align);
+  }
+
+  static WaypointEntry buildWaypointEntry(
+      int globalIndex,
+      String segmentId,
+      int segmentIndex,
+      int goalIndexInSeg,
+      Goal goal,
+      PathBuilder.Path builtPath,
+      double closestPassMeters,
+      @Nullable WaypointSpan sourceSpan) {
+    double withinMeters =
+        goal.passType() == Goal.PassType.STOP
+            ? goal.finishTolerance().positionMeters()
+            : goal.withinMeters();
+
+    boolean hasHeadingTarget = false;
+    Double targetHeadingRadians = null;
+    Double targetHeadingDegrees = null;
+    Double headingToleranceRadians = null;
+    Double headingToleranceDegrees = null;
+    boolean explicitHeadingTolerance = false;
+    String gatePolicy = "NONE";
+    String turnDirection = "NONE";
+    double anchorOffsetMeters = 0.0;
+
+    HeadingPlan hp = goal.heading();
+    if (hp != null) {
+      hasHeadingTarget = true;
+      gatePolicy = hp.gate().name();
+      turnDirection = hp.direction().name();
+      anchorOffsetMeters = hp.offsetMeters();
+      explicitHeadingTolerance = hp.explicitTolerance();
+
+      Rotation2d targetRot = resolveHeadingTarget(hp, goal, builtPath, goalIndexInSeg);
+      targetHeadingRadians = PreviewSchema.round6(targetRot.getRadians());
+      targetHeadingDegrees = PreviewSchema.round6(targetRot.getDegrees());
+
+      if (hp.explicitTolerance() || hp.gate() == HeadingPlan.GatePolicy.HARD) {
+        headingToleranceRadians = PreviewSchema.round6(hp.toleranceRadians());
+        headingToleranceDegrees = PreviewSchema.round6(Math.toDegrees(hp.toleranceRadians()));
+      } else if (goal.passType() == Goal.PassType.STOP) {
+        headingToleranceRadians = PreviewSchema.round6(goal.finishTolerance().headingRadians());
+        headingToleranceDegrees =
+            PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
+      }
+    } else if (goal.passType() == Goal.PassType.STOP) {
+      hasHeadingTarget = true;
+      gatePolicy = "SOFT";
+      turnDirection = "SHORTEST";
+      Rotation2d stopRot = goal.pose().getRotation();
+      targetHeadingRadians = PreviewSchema.round6(stopRot.getRadians());
+      targetHeadingDegrees = PreviewSchema.round6(stopRot.getDegrees());
+      headingToleranceRadians = PreviewSchema.round6(goal.finishTolerance().headingRadians());
+      headingToleranceDegrees =
+          PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
+    }
+
+    return new WaypointEntry(
+        globalIndex,
+        segmentId,
+        segmentIndex,
+        "goal-" + goalIndexInSeg,
+        goal.passType().name(),
+        PreviewSchema.round6(goal.pose().getX()),
+        PreviewSchema.round6(goal.pose().getY()),
+        PreviewSchema.round6(withinMeters),
+        hasHeadingTarget,
+        targetHeadingRadians,
+        targetHeadingDegrees,
+        headingToleranceRadians,
+        headingToleranceDegrees,
+        explicitHeadingTolerance,
+        gatePolicy,
+        turnDirection,
+        PreviewSchema.round6(anchorOffsetMeters),
+        goal.marker() != null ? goal.marker().name() : null,
+        PreviewSchema.round6(closestPassMeters),
+        sourceSpan != null ? sourceSpan.startLine() : null,
+        sourceSpan != null ? sourceSpan.endLine() : null);
+  }
+
+  static PoseEntry toPoseEntry(Pose2d pose) {
     return new PoseEntry(
         PreviewSchema.round6(pose.getX()),
         PreviewSchema.round6(pose.getY()),

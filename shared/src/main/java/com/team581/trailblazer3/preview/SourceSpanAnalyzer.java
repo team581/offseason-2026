@@ -47,7 +47,11 @@ public final class SourceSpanAnalyzer {
       Pattern.compile("(?m)^\\s*package\\s+([a-zA-Z0-9_.]+)\\s*;");
   private static final Pattern CLASS_PATTERN =
       Pattern.compile(
-          "(?m)^\\s*(?:public\\s+|final\\s+|abstract\\s+)*class\\s+([A-Za-z_][A-Za-z0-9_]*)");
+          "(?m)^\\s*(?:public\\s+|final\\s+|abstract\\s+)*(?:class|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)");
+  private static final Pattern ENUM_START =
+      Pattern.compile("\\benum\\s+[A-Za-z_][A-Za-z0-9_]*[^{]*\\{");
+  private static final Pattern ENUM_CONSTANT_START =
+      Pattern.compile("^\\s*([A-Z][A-Z0-9_]*)\\s*\\(");
   private static final Pattern SEGMENT_FIELD_START =
       Pattern.compile(
           "^\\s*(?:(?:private|protected|public|static|final)\\s+)*AutoSegment\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=");
@@ -76,6 +80,7 @@ public final class SourceSpanAnalyzer {
     requireNonNull(knownSegments);
     String[] lines = source.isEmpty() ? new String[0] : source.split("\\R", -1);
     Map<String, RawSegmentSpan> rawByField = parseSegmentDeclarations(lines);
+    parseEnumConstants(lines).forEach(rawByField::putIfAbsent);
     List<HelperMethodSpan> helpers = parseHelperMethods(lines);
     List<SwitchCaseSpan> cases = parseSwitchCases(lines);
 
@@ -242,6 +247,62 @@ public final class SourceSpanAnalyzer {
       }
     }
     return Optional.empty();
+  }
+
+  /** Finds enum constant declarations, such as {@code RIGHT_TRENCH(p -> p.through(...))}. */
+  private static Map<String, RawSegmentSpan> parseEnumConstants(String[] lines) {
+    Map<String, RawSegmentSpan> result = new LinkedHashMap<>();
+    int i = 0;
+    while (i < lines.length && !ENUM_START.matcher(stripLineComment(lines[i])).find()) {
+      i++;
+    }
+    for (i++; i < lines.length; i++) {
+      String first = stripLineComment(lines[i]);
+      if (first.trim().startsWith(";") || first.trim().startsWith("}")) {
+        break;
+      }
+      Matcher m = ENUM_CONSTANT_START.matcher(first);
+      if (!m.find()) {
+        continue;
+      }
+      int depth = 0;
+      StringBuilder body = new StringBuilder();
+      List<Integer> waypointLines = new ArrayList<>();
+      int j = i;
+      for (; j < lines.length; j++) {
+        String line = stripLineComment(lines[j]);
+        body.append(line).append('\n');
+        Matcher wp = WAYPOINT_CALL.matcher(line);
+        while (wp.find()) {
+          waypointLines.add(j + 1);
+        }
+        for (int c = 0; c < line.length(); c++) {
+          char ch = line.charAt(c);
+          if (ch == '(') {
+            depth++;
+          } else if (ch == ')') {
+            depth--;
+          }
+        }
+        if (depth <= 0) {
+          break;
+        }
+      }
+      result.put(
+          m.group(1),
+          new RawSegmentSpan(
+              m.group(1),
+              null,
+              i + 1,
+              Math.min(j, lines.length - 1) + 1,
+              body.toString(),
+              List.copyOf(waypointLines)));
+      if (body.toString().trim().endsWith(";")) {
+        break;
+      }
+      i = j;
+    }
+    return result;
   }
 
   private static List<HelperMethodSpan> parseHelperMethods(String[] lines) {

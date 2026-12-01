@@ -1,6 +1,6 @@
 # Runtime integration
 
-- Implementation: `runtime/Trailblazer`; robot wrapper: `frc.robot.autos.TrailblazerAuto`.
+- Implementation: `runtime/Trailblazer`; robot wrappers: `frc.robot.autos.TrailblazerAuto` (autonomous), `frc.robot.autos.TrailblazerDriver` (shared follower tick) and `frc.robot.autos.SegmentPreparer` (off-loop preparation).
 - Supply an injected seconds clock, robot spec, calibration, period, and optional field clearance.
 - Supported nominal period: 4–20 ms.
 - Measurements and output speeds are field-relative.
@@ -12,6 +12,8 @@
 | `activate(segment)` | Start with default clearance |
 | `activate(segment, clearance)` | Start with explicit clearance |
 | `activateWithoutClearance(segment)` | Start without keepout checks |
+| `activate(prepared)` | Install a prepared path; continues the previous command |
+| `activateFromMeasured(prepared)` | Install a prepared path mid-motion; first update seeds from measured speeds |
 | `update(time, pose, speeds)` | Compute and store the next command |
 | `passedMarker(marker)` | Read recorded passage |
 | `atGoal()` | Read terminal completion |
@@ -32,4 +34,17 @@
 - Use the injected follower clock for auto timeouts.
 - Run the auto state machine before the follower update, as in `Autos`.
 - Keep bump tracker arming, cancellation, and shooting readiness in the auto.
-- The current runtime supports static auto segments; teleop assist and dynamic-target APIs are not implemented here.
+
+## Shared follower tick
+
+- `TrailblazerDriver.drive` is the only place a TB3 command reaches swerve: `update` → command selection (first-tick direct command, bump override, velocity step) → `Swerve.setTrajectoryCommand` → `Trailblazer3/*` telemetry.
+- `Autos` and teleop features both call it once per loop, after their own state machine, on one shared `Trailblazer` instance and path executor.
+- Loop timing is split by caller: `Scheduler/Autos/*` for autonomous, `Scheduler/AutoAlign/*` for teleop auto align.
+
+## Teleop use
+
+- Teleop features take the drivetrain with `Swerve.trajectoryRequest()` (`SwerveState.TRAJECTORY`) and give it back with `normalDriveRequest()`.
+- In `TRAJECTORY`, swerve applies commands exactly as autonomous does: `InterpolatedTrajectoryRequest` with wheel force feedforwards when a velocity step is present, the direct field-centric request otherwise. Autonomous branch conditions are unchanged.
+- Segments are prepared on demand from the current pose with `SegmentPreparer` (no disabled precompute). A preparation that no longer `acceptsStart` the pose is not activated; a new one is prepared from the current pose.
+- Dynamic goals are cancel + prepare + `activateFromMeasured`; callers log each retarget so in-place goal updates can be measured later.
+- Example: `frc.robot.auto_align.AutoAlign` (operator A, hold-to-align).

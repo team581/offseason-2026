@@ -17,6 +17,56 @@ import org.jspecify.annotations.Nullable;
  * preview runner ({@code ./gradlew previewAuto}).
  */
 public final class PreviewSchema {
+  /**
+   * Auto align preview settings: where the driver presses align (in the target's approach frame,
+   * whose +x points from the first point toward the final pose), and how the robot behaves while it
+   * plans and waits.
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record AlignOptions(
+      double startXMeters,
+      double startYMeters,
+      double startHeadingDegrees,
+      double speedMetersPerSec,
+      double speedAngleDegrees,
+      double mechanismReadyMs,
+      double extraComputeMs,
+      boolean coldJvm,
+      String hold,
+      double loopMs,
+      boolean sweep) {
+    public static final AlignOptions DEFAULT =
+        new AlignOptions(-1.8, 0.7, 0.0, 0.0, 0.0, 450.0, 0.0, false, "ZERO", 20.0, false);
+
+    public AlignOptions {
+      hold = "COAST".equalsIgnoreCase(hold) ? "COAST" : "ZERO";
+      loopMs = Double.isFinite(loopMs) && loopMs >= 5.0 ? loopMs : 20.0;
+    }
+  }
+
+  /** What the auto align preview found for one target. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record AlignSummary(
+      String target,
+      boolean waits,
+      PoseEntry approachFrame,
+      PoseEntry start,
+      double mechanismReadySeconds,
+      int preparations,
+      int droppedPlans,
+      double planComputeMs,
+      @Nullable Double firstActivateSeconds,
+      @Nullable Double waitArrivalSeconds,
+      @Nullable Double alignedSeconds,
+      List<SweepCell> sweep) {
+    public AlignSummary {
+      requireNonNull(target);
+      requireNonNull(approachFrame);
+      requireNonNull(start);
+      sweep = List.copyOf(sweep);
+    }
+  }
+
   /** Recorded field-space footprint of an applied disturbance event during preview simulation. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AppliedDisturbanceEntry(
@@ -209,7 +259,9 @@ public final class PreviewSchema {
       List<ReplannedPathEntry> replannedPaths,
       int relatchCount,
       double minClearanceMeters,
-      double maxCrossTrackErrorMeters) {
+      double maxCrossTrackErrorMeters,
+      List<StateSpanEntry> stateSpans,
+      @Nullable AlignSummary align) {
     public PreviewResult {
       checkArgument(
           schemaVersion == SCHEMA_VERSION,
@@ -237,6 +289,7 @@ public final class PreviewSchema {
       appliedDisturbances =
           appliedDisturbances == null ? ImmutableList.of() : List.copyOf(appliedDisturbances);
       replannedPaths = replannedPaths == null ? ImmutableList.of() : List.copyOf(replannedPaths);
+      stateSpans = stateSpans == null ? ImmutableList.of() : List.copyOf(stateSpans);
     }
   }
 
@@ -303,6 +356,18 @@ public final class PreviewSchema {
       requireNonNull(name);
     }
   }
+
+  /** A stretch of the timeline spent in one state, such as an auto align state. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record StateSpanEntry(String state, double startSeconds, double endSeconds) {
+    public StateSpanEntry {
+      requireNonNull(state);
+    }
+  }
+
+  /** Time to align from one start position in the approach frame, or null if it never aligned. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record SweepCell(double x, double y, @Nullable Double alignedSeconds) {}
 
   /** Timestamped closed-loop simulation sample with speeds, pace heatmap, and slowdown factor. */
   @JsonIgnoreProperties(ignoreUnknown = true)

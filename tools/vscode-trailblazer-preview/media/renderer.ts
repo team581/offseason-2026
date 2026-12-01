@@ -1,5 +1,7 @@
 import {
 	FIELD_2026_CONFIG,
+	type AlignOptions,
+	type AlignSummary,
 	type AppliedDisturbanceEntry,
 	type CameraViewport,
 	type DisturbanceEvent,
@@ -170,6 +172,118 @@ export interface PickPreviewState {
 	targetY?: number;
 }
 
+/** Where the driver presses auto align, and the start-position sweep, drawn on the field. */
+export interface AlignOverlay {
+	summary: AlignSummary;
+	options: AlignOptions;
+	/** Field position of the press while it is being dragged */
+	pressDrag: { x: number; y: number } | null;
+}
+
+/** Color of each auto align state, on the timeline lane and the sidebar */
+export const ALIGN_STATE_COLORS: Record<string, string> = {
+	PLANNING: '#a78bfa',
+	WAITING: '#f59e0b',
+	ALIGNING: '#38bdf8',
+	ALIGNED: '#22c55e',
+};
+
+/** Sweep cell size in meters, matching AlignPreview's grid */
+const SWEEP_STEP_METERS = 0.3;
+const PRESS_COLOR = '#f59e0b';
+
+/** Converts a point in an approach frame (origin at the final pose, +x along the approach) to field meters. */
+export function approachToField(frame: { x: number; y: number; headingRadians: number }, lx: number, ly: number) {
+	const c = Math.cos(frame.headingRadians);
+	const s = Math.sin(frame.headingRadians);
+	return { x: frame.x + lx * c - ly * s, y: frame.y + lx * s + ly * c };
+}
+
+/** Converts field meters to a point in an approach frame. */
+export function fieldToApproach(frame: { x: number; y: number; headingRadians: number }, x: number, y: number) {
+	const c = Math.cos(frame.headingRadians);
+	const s = Math.sin(frame.headingRadians);
+	const dx = x - frame.x;
+	const dy = y - frame.y;
+	return { x: dx * c + dy * s, y: -dx * s + dy * c };
+}
+
+/** Draws the sweep heatmap (time to align from each start cell) and the press robot with its entry speed. */
+export function drawAlignOverlay(
+	ctx: CanvasRenderingContext2D,
+	transform: ScreenTransform,
+	overlay: AlignOverlay,
+	footprint: RobotFootprint,
+) {
+	const { summary, options, pressDrag } = overlay;
+	const frame = summary.approachFrame;
+	const timed = summary.sweep.filter((c) => c.alignedSeconds !== null).map((c) => c.alignedSeconds!);
+	if (summary.sweep.length > 0) {
+		const lo = Math.min(...timed);
+		const hi = Math.max(...timed);
+		const half = SWEEP_STEP_METERS / 2;
+		ctx.save();
+		for (const cell of summary.sweep) {
+			const corners = [
+				[cell.x - half, cell.y - half],
+				[cell.x + half, cell.y - half],
+				[cell.x + half, cell.y + half],
+				[cell.x - half, cell.y + half],
+			].map(([lx, ly]) => approachToField(frame, lx, ly));
+			ctx.beginPath();
+			corners.forEach((p, i) => {
+				const sx = transform.toScreenX(p.x);
+				const sy = transform.toScreenY(p.y);
+				if (i === 0) ctx.moveTo(sx, sy);
+				else ctx.lineTo(sx, sy);
+			});
+			ctx.closePath();
+			if (cell.alignedSeconds === null) {
+				ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+			} else {
+				ctx.globalAlpha = 0.34;
+				ctx.fillStyle = heatmapColor(hi > lo ? 1 - (cell.alignedSeconds - lo) / (hi - lo) : 1);
+			}
+			ctx.fill();
+			ctx.globalAlpha = 1;
+		}
+		ctx.restore();
+	}
+
+	const start = pressDrag
+		? { x: pressDrag.x, y: pressDrag.y, headingRadians: summary.start.headingRadians }
+		: summary.start;
+	ctx.save();
+	ctx.strokeStyle = PRESS_COLOR;
+	ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+	ctx.lineWidth = 1.6;
+	ctx.setLineDash([4, 3]);
+	drawRobotFootprintWithIntake(ctx, transform, start.x, start.y, start.headingRadians, footprint, false);
+	ctx.restore();
+
+	if (options.speedMetersPerSec > 0.05) {
+		const toTarget = Math.atan2(frame.y - start.y, frame.x - start.x);
+		const angle = toTarget + (options.speedAngleDegrees * Math.PI) / 180;
+		const len = options.speedMetersPerSec * 0.35;
+		drawScreenArrow(
+			ctx,
+			transform.toScreenX(start.x),
+			transform.toScreenY(start.y),
+			transform.toScreenX(start.x + Math.cos(angle) * len),
+			transform.toScreenY(start.y + Math.sin(angle) * len),
+			PRESS_COLOR,
+			2,
+			8,
+		);
+	}
+}
+
+/** Hit-tests the press robot, which can be dragged to move where align is pressed. */
+export function hitTestAlignPress(summary: AlignSummary, transform: ScreenTransform, px: number, py: number): boolean {
+	const radius = Math.max(12, 0.4 * transform.scalePxPerMeter);
+	return Math.hypot(px - transform.toScreenX(summary.start.x), py - transform.toScreenY(summary.start.y)) <= radius;
+}
+
 export interface RenderFieldOptions {
 	result: PreviewResult | null;
 	baselineResult?: PreviewResult | null;
@@ -177,6 +291,10 @@ export interface RenderFieldOptions {
 	disturbances?: readonly DisturbanceEvent[];
 	selectedDisturbanceId?: string | null;
 	pickPreview?: PickPreviewState | null;
+	/** Outline the start pose, which is what a start offset is dragged from */
+	showStartGrab?: boolean;
+	/** Auto align press and sweep, when the file is an align target */
+	align?: AlignOverlay | null;
 	viewport: CameraViewport;
 	revealProgress: number;
 	activeTimeSeconds: number | null;
@@ -306,6 +424,11 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 	// 2. Keepout Polygons (K_margin dashed + K_hard solid)
 	drawKeepoutPolygons(ctx, transform, result.keepouts);
 
+	// 2b. Auto align sweep heatmap and press robot, under the path
+	if (options.align) {
+		drawAlignOverlay(ctx, transform, options.align, result.robotFootprint);
+	}
+
 	// 3. Git Branch Diff / Undisturbed Baseline Overlay
 	if (options.baselineResult && (options.diffMode || (result.appliedDisturbances?.length ?? 0) > 0)) {
 		drawBaselineDiffOverlay(ctx, transform, options.baselineResult);
@@ -346,7 +469,20 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 			footprint,
 			options.selectedDisturbanceId ?? null,
 			maxRevealTime,
+			options.disturbances,
 		);
+	}
+
+	// 8c. Start pose outline, the handle for dragging out a start offset (the press robot replaces it for align)
+	if (options.showStartGrab && !options.align) {
+		const start = (options.baselineResult ?? result).startPose;
+		ctx.save();
+		ctx.strokeStyle = 'rgba(232, 121, 249, 0.9)';
+		ctx.fillStyle = 'rgba(232, 121, 249, 0.1)';
+		ctx.lineWidth = 1.4;
+		ctx.setLineDash([3, 3]);
+		drawRobotFootprintWithIntake(ctx, transform, start.x, start.y, start.headingRadians, footprint, false);
+		ctx.restore();
 	}
 
 	// 9. Active Robot Bumper + 2026 Max Intake Extension Footprint at current timeline timestamp
@@ -665,9 +801,12 @@ export function drawDisturbanceOverlays(
 	footprint: RobotFootprint,
 	selectedId: string | null,
 	maxRevealTime: number,
+	authored?: readonly DisturbanceEvent[],
 ) {
 	ctx.save();
 	for (const applied of appliedList) {
+		/** The same number the sidebar shows beside this disturbance */
+		const number = authored ? authored.findIndex((d) => d.id === applied.id) + 1 : 0;
 		if (applied.startTimeSeconds > maxRevealTime + 1e-6) continue;
 		const isSelected = applied.id === selectedId;
 		const color = applied.kind === 'PUSH' ? '#f59e0b' : applied.kind === 'VISION_JUMP' ? '#38bdf8' : '#e879f9';
@@ -738,6 +877,29 @@ export function drawDisturbanceOverlays(
 		ctx.fill();
 		ctx.stroke();
 		ctx.restore();
+
+		if (number > 0) {
+			// Tag sits past the arrow tip, away from the path, so it never covers the handle
+			const len = Math.hypot(hx - ax, hy - ay) || 1;
+			const ux = len >= 4 ? (hx - ax) / len : 0.7;
+			const uy = len >= 4 ? (hy - ay) / len : -0.7;
+			const tx = hx + ux * 14;
+			const ty = hy + uy * 14;
+			ctx.save();
+			ctx.beginPath();
+			ctx.arc(tx, ty, 8, 0, Math.PI * 2);
+			ctx.fillStyle = color;
+			ctx.fill();
+			ctx.lineWidth = isSelected ? 2 : 1.2;
+			ctx.strokeStyle = isSelected ? '#ffffff' : '#110d0d';
+			ctx.stroke();
+			ctx.fillStyle = '#110d0d';
+			ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			ctx.fillText(String(number), tx, ty + 0.5);
+			ctx.restore();
+		}
 	}
 	ctx.restore();
 }

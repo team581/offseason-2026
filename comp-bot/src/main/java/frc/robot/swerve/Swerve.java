@@ -92,6 +92,8 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
   private boolean useLooseTolerance = false;
 
+  private @Nullable SwerveRequest lastAppliedRequest;
+
   private final CircularFilter lastDriveDirectionFilter = new CircularFilter(1);
 
   private final SlewRateLimiter maxLinearVelocityRateLimiter =
@@ -359,7 +361,9 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
   }
 
   public ChassisSpeeds getRequestedSpeeds() {
-    if (DriverStation.isAutonomous() || (DriverStation.isDisabled() && hasTrajectoryCommand)) {
+    if (DriverStation.isAutonomous()
+        || (DriverStation.isDisabled() && hasTrajectoryCommand)
+        || getState() == SwerveState.TRAJECTORY) {
       return trajectoryCommand;
     }
     return teleopDriveSource.getRequestedSpeeds();
@@ -378,6 +382,11 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
   public boolean isNear(double angle, double tolerance) {
     return MathUtil.isNear(
         drivetrainState.Pose.getRotation().getDegrees(), angle, tolerance, -180.0, 180.0);
+  }
+
+  /** Returns the request most recently sent to the drivetrain, for tests and diagnostics. */
+  public @Nullable SwerveRequest lastAppliedRequest() {
+    return lastAppliedRequest;
   }
 
   public void normalDriveRequest() {
@@ -422,6 +431,15 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     useLooseTolerance = value;
   }
 
+  /**
+   * Hands the drivetrain to Trailblazer 3 commands while teleop-enabled. Commands still arrive
+   * through {@link #setTrajectoryCommand(ChassisSpeeds, VelocityStep)}; release with {@link
+   * #normalDriveRequest()}.
+   */
+  public void trajectoryRequest() {
+    setStateFromRequest(SwerveState.TRAJECTORY);
+  }
+
   public void warmupFeedRequest(AimingParameters feedingParameters) {
     setFeedingAngle(feedingParameters.goalAngle());
     feedingTolerance =
@@ -448,19 +466,19 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     if (DriverStation.isAutonomous() || (DriverStation.isDisabled() && hasTrajectoryCommand)) {
       var speeds = getRequestedSpeeds();
       if (aligningTrajectoryModules) {
-        drivetrain.setControl(trajectoryAlignment.withModuleDirection(trajectoryModuleDirection));
+        setControl(trajectoryAlignment.withModuleDirection(trajectoryModuleDirection));
       } else if (DriverStation.isAutonomousEnabled() && currentState != SwerveState.MANUAL) {
         if (interpolatedTrajectory.hasStep()) {
           interpolatedTrajectory.setDirect(speeds);
         }
         if (ableToXSwerve) {
           DogLog.timestamp("Swerve/XSwerveActive");
-          drivetrain.setControl(xRequest);
+          setControl(xRequest);
         } else {
           DogLog.timestamp("Swerve/TryingToAim");
           boolean scoring =
               currentState == SwerveState.WARMUP_SCORE || currentState == SwerveState.SCORE;
-          drivetrain.setControl(
+          setControl(
               fieldCentricSnaps
                   .withVelocityX(speeds.vxMetersPerSecond)
                   .withVelocityY(speeds.vyMetersPerSecond)
@@ -473,23 +491,39 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
           || (DriverStation.isDisabled()
               && hasTrajectoryCommand
               && trajectoryOwner == TrajectoryOwner.STAGED)) {
-        drivetrain.setControl(interpolatedTrajectory);
+        setControl(interpolatedTrajectory);
       } else {
-        drivetrain.setControl(
+        setControl(
             trajectory
                 .withVelocityX(speeds.vxMetersPerSecond)
                 .withVelocityY(speeds.vyMetersPerSecond)
                 .withRotationalRate(speeds.omegaRadiansPerSecond));
       }
     } else {
-      if (interpolatedTrajectory.hasStep()) {
+      if (currentState != SwerveState.TRAJECTORY && interpolatedTrajectory.hasStep()) {
         interpolatedTrajectory.setDirect(new ChassisSpeeds());
       }
       switch (currentState) {
+        case TRAJECTORY -> {
+          // Same requests autonomous uses: interpolated steps with wheel force feedforwards.
+          var speeds = getRequestedSpeeds();
+          if (aligningTrajectoryModules) {
+            setControl(trajectoryAlignment.withModuleDirection(trajectoryModuleDirection));
+          } else if (interpolatedTrajectory.hasStep()
+              || trajectoryOwner == TrajectoryOwner.FIRST_ENABLED) {
+            setControl(interpolatedTrajectory);
+          } else {
+            setControl(
+                trajectory
+                    .withVelocityX(speeds.vxMetersPerSecond)
+                    .withVelocityY(speeds.vyMetersPerSecond)
+                    .withRotationalRate(speeds.omegaRadiansPerSecond));
+          }
+        }
         case MANUAL -> {
           var speeds = getRequestedSpeeds();
           if (ableToBumpAssist) {
-            drivetrain.setControl(
+            setControl(
                 withFieldRelativeTargetDirection(
                     drivePerspectiveSnaps
                         .withVelocityX(speeds.vxMetersPerSecond)
@@ -497,7 +531,7 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
                     SwerveAssist.getRoundedSnapAngle(
                         drivetrainState.Pose.getRotation(), SwerveAssist.BUMP_SNAP_ROUND_ANGLE)));
           } else {
-            drivetrain.setControl(
+            setControl(
                 driverPerspective
                     .withVelocityX(speeds.vxMetersPerSecond)
                     .withVelocityY(speeds.vyMetersPerSecond)
@@ -509,18 +543,18 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
           if (ableToXSwerve) {
             DogLog.timestamp("Swerve/XSwerveActive");
-            drivetrain.setControl(xRequest);
+            setControl(xRequest);
           } else {
             if (!MathUtil.isNear(0, speeds.omegaRadiansPerSecond, 1e-5)) {
               DogLog.timestamp("Swerve/DriverOverridingRotation");
-              drivetrain.setControl(
+              setControl(
                   driverPerspective
                       .withVelocityX(speeds.vxMetersPerSecond)
                       .withVelocityY(speeds.vyMetersPerSecond)
                       .withRotationalRate(speeds.omegaRadiansPerSecond));
             } else {
               DogLog.timestamp("Swerve/TryingToAim");
-              drivetrain.setControl(
+              setControl(
                   withFieldRelativeTargetDirection(
                           drivePerspectiveSnaps
                               .withVelocityX(speeds.vxMetersPerSecond)
@@ -535,18 +569,18 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
           if (ableToXSwerve) {
             DogLog.timestamp("Swerve/XSwerveActive");
-            drivetrain.setControl(xRequest);
+            setControl(xRequest);
           } else {
             if (!MathUtil.isNear(0, speeds.omegaRadiansPerSecond, 1e-5)) {
               DogLog.timestamp("Swerve/DriverOverridingRotation");
-              drivetrain.setControl(
+              setControl(
                   driverPerspective
                       .withVelocityX(speeds.vxMetersPerSecond)
                       .withVelocityY(speeds.vyMetersPerSecond)
                       .withRotationalRate(speeds.omegaRadiansPerSecond));
             } else {
               DogLog.timestamp("Swerve/TryingToAim");
-              drivetrain.setControl(
+              setControl(
                   withFieldRelativeTargetDirection(
                           drivePerspectiveSnaps
                               .withVelocityX(speeds.vxMetersPerSecond)
@@ -623,6 +657,11 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
       case WARMUP_FEED, FEED -> useLooseTolerance ? LOOSE_TOLERANCE : feedingTolerance;
       default -> 0.0;
     };
+  }
+
+  private void setControl(SwerveRequest request) {
+    lastAppliedRequest = request;
+    drivetrain.setControl(request);
   }
 
   private void setFeedingAngle(double angleDegrees) {

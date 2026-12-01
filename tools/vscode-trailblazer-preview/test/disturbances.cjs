@@ -8,6 +8,7 @@ const {
 	createDefaultDisturbance,
 	formatDisturbanceJunitSnippet,
 	formatDisturbanceSummary,
+	setDisturbanceKind,
 } = require('../media/preview.ts');
 const { createScreenTransform, findNearestTrajectorySample, hitTestDisturbanceGizmo } = require('../media/renderer.ts');
 
@@ -27,6 +28,22 @@ void test('disturbance helpers create defaults, summaries, JUnit snippets, and g
 	assert.equal(start.kind, 'START_OFFSET');
 	assert.equal(start.timestampSeconds, 0);
 	assert.match(formatDisturbanceSummary(start), /0\.00s/);
+
+	// Push and vision jump are one gesture; switching keeps where and when, and resets what only one of them has
+	const flip = createDefaultDisturbance('PUSH', 1.0);
+	flip.dxMeters = 0.4;
+	flip.dyMeters = -0.2;
+	setDisturbanceKind(flip, 'VISION_JUMP');
+	assert.equal(flip.kind, 'VISION_JUMP');
+	assert.equal(flip.durationSeconds, 0);
+	assert.equal(flip.dvxMetersPerSec, 0);
+	assert.equal(flip.timestampSeconds, 1.0);
+	setDisturbanceKind(flip, 'PUSH');
+	assert.ok(flip.durationSeconds > 0);
+	assert.equal(flip.dvxMetersPerSec, 1);
+	assert.equal(flip.dvyMetersPerSec, -0.5);
+	setDisturbanceKind(start, 'PUSH');
+	assert.equal(start.kind, 'START_OFFSET', 'a start offset stays a start offset');
 
 	const snippet = formatDisturbanceJunitSnippet('RightTrenchAuto', 'cycle-1', [push, jump]);
 	assert.match(snippet, /RightTrenchAuto/);
@@ -70,11 +87,6 @@ void test('disturbance suite webview drawer adds events, posts setDisturbances, 
 	const elements = new Map();
 	const listeners = new Map();
 	const postedMessages = [];
-	const addButtons = ['PUSH', 'VISION_JUMP', 'START_OFFSET'].map((kind) => {
-		const b = makeElement(`add-${kind}`);
-		b.dataset.addKind = kind;
-		return b;
-	});
 
 	function makeElement(name) {
 		const attrs = new Map();
@@ -149,7 +161,6 @@ void test('disturbance suite webview drawer adds events, posts setDisturbances, 
 			addEventListener() {},
 			querySelector,
 			querySelectorAll(sel) {
-				if (sel === '[data-add-kind]') return addButtons;
 				return [];
 			},
 			createElement(tag) {
@@ -181,16 +192,7 @@ void test('disturbance suite webview drawer adds events, posts setDisturbances, 
 	querySelector('#btn-disturbances').onclick();
 	assert.equal(querySelector('#disturbance-drawer').hidden, false);
 
-	// Click + Push button
-	addButtons[0].onclick();
-	const setMsg = postedMessages.find((m) => m.type === 'setDisturbances');
-	assert.ok(setMsg);
-	assert.equal(setMsg.disturbances.length, 1);
-	assert.equal(setMsg.disturbances[0].kind, 'PUSH');
-	assert.equal(querySelector('#disturbance-count-badge').textContent, '1');
-	assert.equal(querySelector('#disturbance-count-badge').hidden, false);
-
-	// Deliver disturbed preview result + nominal baseline
+	// A plain preview first, so there is a path on the field to drag from
 	const baseResult = {
 		schemaVersion: 1,
 		autoClass: 'TestAuto',
@@ -269,6 +271,83 @@ void test('disturbance suite webview drawer adds events, posts setDisturbances, 
 		minSlowdownRatio: 0.5,
 		diagnostics: [],
 	};
+	for (const cb of listeners.get('win:message') ?? []) {
+		cb({ data: { type: 'previewResult', sourceRevision: 0, result: baseResult, diffMode: false } });
+	}
+	assert.ok(nextFrame, 'a frame is scheduled once a result arrives');
+	nextFrame(1000);
+	assert.equal(querySelector('#disturbance-hint').hidden, false, 'the empty state explains the drag');
+
+	const canvas = (type, x, y, extra = {}) =>
+		listeners.get(`#field-canvas:${type}`)?.({
+			button: 0,
+			pointerId: 1,
+			clientX: x,
+			clientY: y,
+			shiftKey: false,
+			preventDefault() {},
+			...extra,
+		});
+	const posted = () => postedMessages.filter((m) => m.type === 'setDisturbances');
+
+	// Hovering the path shows the ghost robot a drag would push from there; the far end of the path is away from the start robot
+	const isPicking = () => querySelector('.canvas-stage').dataset.picking === 'true';
+	let pathX = null;
+	let pathY = null;
+	for (let y = 0; y <= 300; y += 2) {
+		for (let x = 0; x <= 600; x += 3) {
+			canvas('pointermove', x, y);
+			if (isPicking() && (pathX === null || x > pathX)) {
+				pathX = x;
+				pathY = y;
+			}
+		}
+	}
+	assert.notEqual(pathX, null, 'hovering the path offers to grab it');
+	pathX -= 6;
+	canvas('pointermove', 10_000, 10_000);
+	assert.equal(isPicking(), false, 'off the path there is nothing to grab');
+
+	// A press on the path that never moves adds nothing (it stays a click)
+	canvas('pointerdown', pathX, pathY);
+	canvas('pointerup', pathX, pathY);
+	assert.equal(posted().length, 0);
+
+	// Dragging off the path drops a push there, in the direction of the drag
+	canvas('pointerdown', pathX, pathY);
+	canvas('pointermove', pathX, pathY - 40);
+	canvas('pointerup', pathX, pathY - 40);
+	const setMsg = posted().at(-1);
+	assert.ok(setMsg);
+	assert.equal(setMsg.disturbances.length, 1);
+	assert.equal(setMsg.disturbances[0].kind, 'PUSH');
+	assert.equal(setMsg.disturbances[0].frame, 'FIELD');
+	assert.ok(setMsg.disturbances[0].dyMeters > 0.1, 'dragging up the screen pushes towards +y');
+	assert.ok(setMsg.disturbances[0].dyMeters > Math.abs(setMsg.disturbances[0].dxMeters));
+	assert.ok(setMsg.disturbances[0].dvyMetersPerSec > 0, 'the kick follows the drag');
+	assert.equal(querySelector('#disturbance-count-badge').textContent, '1');
+	assert.equal(querySelector('#disturbance-count-badge').hidden, false);
+	assert.equal(querySelector('#disturbance-hint').hidden, true);
+
+	// Holding Shift while dragging makes it a vision jump instead
+	canvas('pointerdown', pathX, pathY, { shiftKey: true });
+	canvas('pointermove', pathX + 30, pathY + 30, { shiftKey: true });
+	canvas('pointerup', pathX + 30, pathY + 30, { shiftKey: true });
+	const withJump = posted().at(-1).disturbances;
+	assert.equal(withJump.length, 2);
+	assert.equal(withJump[1].kind, 'VISION_JUMP');
+	assert.equal(withJump[1].durationSeconds, 0);
+
+	// Delete removes the selected one (the jump just added)
+	for (const cb of listeners.get('win:keydown') ?? []) cb({ key: 'Delete', preventDefault() {} });
+	assert.equal(
+		posted()
+			.at(-1)
+			.disturbances.map((d) => d.kind)
+			.join(','),
+		'PUSH',
+	);
+
 	const disturbedResult = {
 		...baseResult,
 		totalDurationSeconds: 2.45,

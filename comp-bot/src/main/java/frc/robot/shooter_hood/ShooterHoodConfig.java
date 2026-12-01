@@ -31,6 +31,14 @@ public class ShooterHoodConfig {
   public static final double HOMING_END_POSITION = ANGLE_FROM_HORIZONTAL;
 
   public static final double TOLERANCE = 3;
+
+  /** Auto align demo position; reached with a deliberately slow profile (about 1.5 s from idle). */
+  public static final double ALIGN_DEMO_ANGLE = ANGLE_FROM_HORIZONTAL + 29.0;
+
+  // Mechanism rotations per second (per second squared), carried by the ALIGN_DEMO request itself
+  // so MOTOR_CONFIG (and SimKit's model of scoring and feeding moves) stays unchanged.
+  public static final double ALIGN_DEMO_CRUISE_VELOCITY = 0.05;
+  public static final double ALIGN_DEMO_ACCELERATION = 0.1;
   public static final double FEEDING_TOLERANCE = 5;
 
   public static final TalonFXConfiguration MOTOR_CONFIG =

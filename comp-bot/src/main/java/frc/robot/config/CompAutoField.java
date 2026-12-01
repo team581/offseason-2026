@@ -19,6 +19,18 @@ public final class CompAutoField {
 
   public static final Pose2d RIGHT_TRENCH_EXIT = offset(RIGHT_TRENCH_START, -3.0, 0.0);
 
+  public static final Pose2d HUB_FRONT_SHOT =
+      pose(
+          FieldUtil.BLUE_HUB_TRANSLATION.getX() - FieldUtil.HUB_RADIUS_METERS - 0.85,
+          FieldUtil.BLUE_HUB_TRANSLATION.getY(),
+          0.0);
+
+  public static final Pose2d RIGHT_CLIMB_POSE =
+      pose(
+          FieldUtil.FIELD_LENGTH_X - Units.inchesToMeters(608.375814) + 0.6,
+          FieldUtil.FIELD_WIDTH_Y - Units.inchesToMeters(193.71875) + 0.25,
+          180.0);
+
   public static final Pose2d LEFT_TRENCH_START =
       new Pose2d(
           RIGHT_TRENCH_START.getX(),

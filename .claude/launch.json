@@ -1,0 +1,17 @@
+{
+  "configurations": [
+    {
+      "runtimeArgs": ["/private/tmp/claude-501/-Users-simonparker--claude-spares-spare-pT3jH8/768843af-2328-4265-808d-26ae1d066b1c/scratchpad/harness/serve.cjs"],
+      "port": 5181,
+      "name": "trailblazer-preview-harness",
+      "runtimeExecutable": "node"
+    },
+    {
+      "runtimeArgs": ["/private/tmp/claude-501/-Users-simonparker--claude-spares-spare-jvUicr/7b664c4a-ba72-4946-97ad-dfe31b805f4d/scratchpad/harness/serve.cjs"],
+      "port": 5182,
+      "name": "trailblazer-sidebar-harness",
+      "runtimeExecutable": "node"
+    }
+  ],
+  "version": "0.0.1"
+}
