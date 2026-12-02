@@ -1,5 +1,6 @@
 package frc.robot.shooter;
 
+import static edu.wpi.first.units.Units.Amps;
 import static frc.robot.Hardware.SUPPLY_CURRENT_LIMIT_SCALE;
 
 import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
@@ -43,6 +44,7 @@ public class ShooterConfig {
   public static final InterpolatingDoubleTreeMap FEEDER_CURRENT_TO_SHOOTER_FEED_FORWARD =
       TunableInterpolatingDoubleTreeMap.ofEntries(
           "Shooter/FeederCurrentToShooterFeedForward",
+          Amps,
           Map.entry(0.0, 0.0),
           Map.entry(50.0, 27.0),
           Map.entry(20.0, 10.0),
@@ -91,30 +93,26 @@ public class ShooterConfig {
       PolynomialRegression.quadratic("Shooter/FeedingToFRegression", DISTANCE_TO_FEED_TOF);
   public static final TalonFXConfiguration TOP_LEFT_MOTOR_CONFIGS =
       createMotorConfig()
-          .withMotorOutput(new MotorOutputConfigs().withInverted(InvertedValue.Clockwise_Positive))
-          .withSlot0(new Slot0Configs().withKP(0.0).withKV(0.0));
+          .withMotorOutput(new MotorOutputConfigs().withInverted(InvertedValue.Clockwise_Positive));
   public static final TalonFXConfiguration TOP_RIGHT_MOTOR_CONFIG =
       createMotorConfig()
           .withMotorOutput(
-              new MotorOutputConfigs().withInverted(InvertedValue.CounterClockwise_Positive))
-          .withSlot0(new Slot0Configs().withKP(14.0).withKS(6.4).withKV(0.13));
+              new MotorOutputConfigs().withInverted(InvertedValue.CounterClockwise_Positive));
   public static final TalonFXConfiguration BOTTOM_LEFT_MOTOR_CONFIG =
       createMotorConfig()
-          .withMotorOutput(new MotorOutputConfigs().withInverted(InvertedValue.Clockwise_Positive))
-          .withSlot0(new Slot0Configs().withKP(0.0).withKV(0.0));
+          .withMotorOutput(new MotorOutputConfigs().withInverted(InvertedValue.Clockwise_Positive));
   public static final TalonFXConfiguration BOTTOM_RIGHT_MOTOR_CONFIG =
       createMotorConfig()
           .withMotorOutput(
-              new MotorOutputConfigs().withInverted(InvertedValue.CounterClockwise_Positive))
-          .withSlot0(new Slot0Configs().withKP(0.0).withKV(0.0));
+              new MotorOutputConfigs().withInverted(InvertedValue.CounterClockwise_Positive));
 
   public static DoubleSubscriber FULL_HOPPER_INITIAL_FF =
-      DogLog.tunable("Shooter/FullHopperInitialFF", 20.0);
+      DogLog.tunable("Shooter/FullHopperInitialFF", 20.0, Amps);
   public static DoubleSubscriber LOW_HOPPER_INITIAL_FFF =
-      DogLog.tunable("Shooter/LowHopperInitialFF", 15.0);
+      DogLog.tunable("Shooter/LowHopperInitialFF", 15.0, Amps);
 
   public static DoubleSubscriber TURBO_MODE_FF_CURRENT =
-      DogLog.tunable("Shooter/TurboShotFFCurrent", 30.0);
+      DogLog.tunable("Shooter/TurboShotFFCurrent", 30.0, Amps);
 
   public static Rotation2d calculateAimingAngle(
       Translation2d shooterTranslation, Translation2d goalTranslation) {
@@ -135,6 +133,7 @@ public class ShooterConfig {
 
   private static TalonFXConfiguration createMotorConfig() {
     return new TalonFXConfiguration()
+        .withSlot0(new Slot0Configs().withKP(14.0).withKS(6.4).withKV(0.13))
         .withFeedback(new FeedbackConfigs().withSensorToMechanismRatio(1.0 / 1.0))
         .withMotionMagic(
             new MotionMagicConfigs()

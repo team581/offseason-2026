@@ -5,9 +5,10 @@ public enum LimelightState {
   TAGS(1),
   HUB_TAGS(1);
 
-  final int pipelineIndex;
+  // final int pipelineIndex;
 
-  LimelightState(int index) {
-    this.pipelineIndex = index;
-  }
+  // LimelightState(int index) {
+  // this.pipelineIndex = index;
+  // }
+  // }{
 }
