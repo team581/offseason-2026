@@ -1,5 +1,6 @@
 package com.team581.trailblazer3;
 
+import static com.google.common.base.Preconditions.checkState;
 import static java.util.Objects.requireNonNull;
 
 import com.team581.math.MathHelpers;
@@ -58,7 +59,7 @@ public final class Trailblazer {
    * assuming it keeps its speed.
    */
   public static Pose2d predict(Pose2d pose, ChassisSpeeds fieldSpeeds, double seconds) {
-    if (!(seconds > 0.0)
+    if (seconds <= 0.0
         || !Double.isFinite(fieldSpeeds.vxMetersPerSecond)
         || !Double.isFinite(fieldSpeeds.vyMetersPerSecond)
         || !Double.isFinite(fieldSpeeds.omegaRadiansPerSecond)) {
@@ -168,9 +169,8 @@ public final class Trailblazer {
    * measured speed instead.
    */
   public void drive(AutoSegment blue, Alliance alliance) {
-    if (!(finished(blue, alliance) instanceof Ready ready)) {
-      throw new IllegalStateException(blue.id() + " is not planned yet");
-    }
+    checkState(
+        (finished(blue, alliance) instanceof Ready ready), blue.id() + " is not planned yet");
     if (!follower.isStaged(ready.path())) {
       follower.activate(ready.path());
     }
@@ -440,7 +440,7 @@ public final class Trailblazer {
 
   /** Learns how many loops plans take from the first time a finished one is seen. */
   private void timePlan(Planning planning) {
-    if (!planning.live() || planning == timedPlanning) {
+    if (!planning.live() || planning.equals(timedPlanning)) {
       return;
     }
     timedPlanning = planning;

@@ -358,7 +358,7 @@ public final class PreviewSchema {
 
   /** Metadata and source spans for one segment in an auto class. */
   @JsonIgnoreProperties(ignoreUnknown = true)
-  /**
+  /*
    * A segment in the previewed file. {@code limits} is "robot maximum" or the speed limits the
    * segment sets, so autos show which segments drive slower on purpose.
    */

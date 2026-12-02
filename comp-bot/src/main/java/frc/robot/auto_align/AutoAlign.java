@@ -1,5 +1,6 @@
 package frc.robot.auto_align;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FmsUtil;
@@ -12,7 +13,6 @@ import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import frc.robot.robot_manager.RobotManager;
 import frc.robot.robot_manager.RobotState;
 import frc.robot.util.scheduling.SubsystemPriority;
-import java.util.List;
 import java.util.function.BooleanSupplier;
 import org.jspecify.annotations.Nullable;
 
@@ -78,7 +78,7 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
 
   private void forgetPlans() {
     var path = target.path;
-    trailblazer.forget(List.of(path.direct(), path.toWait(), path.fromWait()));
+    trailblazer.forget(ImmutableList.of(path.direct(), path.toWait(), path.fromWait()));
   }
 
   private boolean isDriving(AutoSegment segment) {

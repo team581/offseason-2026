@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
@@ -464,7 +465,7 @@ final class AlignPreview {
         placements.stream()
             .filter(p -> p.name().equals(options.instance()))
             .findFirst()
-            .orElse(placements.get(0));
+            .orElseGet(() -> placements.get(0));
     Integer declarationLine =
         descriptors.stream()
             .filter(d -> d.fieldName().equals(selected))
@@ -494,7 +495,7 @@ final class AlignPreview {
     List<AlignRun> others = new ArrayList<>();
     if (options.others()) {
       for (AlignPath other : placements) {
-        if (other == path) {
+        if (Objects.equals(other, path)) {
           continue;
         }
         var run =

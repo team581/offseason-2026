@@ -2,6 +2,7 @@ package com.team581.trailblazer3.demo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.preview.PreviewRunner;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
 import com.team581.trailblazer3.preview.PreviewSchema.AlignInstance;
@@ -9,7 +10,6 @@ import com.team581.trailblazer3.preview.PreviewSchema.AlignOptions;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
 import com.team581.trailblazer3.preview.PreviewSchema.PreviewResult;
 import com.team581.trailblazer3.preview.PreviewSchema.StateSpanEntry;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 final class ReefAlignDemo2025Test {
@@ -43,7 +43,7 @@ final class ReefAlignDemo2025Test {
             "",
             0.0,
             new BuildIdentity("src", "cp", 1L),
-            List.of(),
+            ImmutableList.of(),
             options);
     return PreviewRunner.run(ReefAlignDemo2025.class, request, () -> {});
   }

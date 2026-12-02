@@ -52,7 +52,7 @@ public final class Field2025 {
             new Translation2d(0, width - CORAL_STATION_Y_METERS),
             new Translation2d(CORAL_STATION_X_METERS, width),
             new Translation2d(0, width));
-    var keepouts = List.<List<Translation2d>>of(blueReef, blueRightStation, blueLeftStation);
+    var keepouts = ImmutableList.of(blueReef, blueRightStation, blueLeftStation);
     var all = new ArrayList<List<Translation2d>>(keepouts);
     for (var blue : keepouts) {
       all.add(blue.stream().map(FIELD_2025::flipPoint).toList());
