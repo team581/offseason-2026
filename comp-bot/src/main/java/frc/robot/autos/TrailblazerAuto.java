@@ -1,257 +1,233 @@
 package frc.robot.autos;
 
-import static java.util.Objects.requireNonNull;
-
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
+import com.team581.util.FmsUtil;
 import com.team581.util.state_machines.StateMachine;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
-import frc.robot.autos.SegmentPreparer.Failed;
-import frc.robot.autos.SegmentPreparer.Ready;
 import frc.robot.config.CompAutoField;
 import frc.robot.robot_manager.RobotManager;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
-/** Auto state machine with alliance conversion and asynchronous path preparation. */
+/**
+ * An auto: a state machine that drives {@link AutoSegment}s. Write it on the Blue side; it is
+ * mirrored when the robot is on Red.
+ *
+ * <p>Pass every segment the auto drives to the constructor, in order. Trailblazer plans them while
+ * the robot is disabled, so the auto never waits for a path.
+ */
 public abstract class TrailblazerAuto<S extends Enum<S>> extends StateMachine<S> {
-  private enum Drive implements DriveState {
-    IDLE,
-    FAILED
-  }
-
-  private sealed interface DriveState {}
-
-  private record Waiting(AutoSegment segment) implements DriveState {}
-
-  private static final double ADVISORY_START_POS_TOLERANCE_METERS = 0.25;
-  private static final double ADVISORY_START_HEADING_TOLERANCE_DEGREES = 15.0;
-
-  private static void logAuthoredWaypoints(AutoSegment segment) {
-    DogLog.log(
-        "Trailblazer3/AuthoredWaypoints/" + segment.id(),
-        segment.goals().stream().map(goal -> goal.pose()).toArray(Pose2d[]::new));
-  }
+  private static final double START_POSITION_TOLERANCE_METERS = 0.25;
+  private static final double START_HEADING_TOLERANCE_DEGREES = 15.0;
 
   protected final RobotManager robot;
   protected final Trailblazer trailblazer;
   protected final Alliance alliance;
-  private final Pose2d allianceStartPose;
-  private final List<AutoSegment> authoredSegments;
-  private final SegmentPreparer preparer;
-  private DriveState driveState = Drive.IDLE;
-  private boolean preparationQueued;
-  private boolean startedRunning;
-  private S trackedState;
+  private final Pose2d startPose;
+  private final List<AutoSegment> segments;
+
+  /** A segment {@link #drive} started whose plan isn't ready yet; the auto pauses until it is. */
+  private @Nullable AutoSegment waitingFor;
+
+  private boolean planFailed;
+  private boolean plannedAhead;
+  private boolean started;
+  private S timedState;
   private double stateStartSeconds;
-  private String lastWaitingForPath = "";
+  private String loggedWaitingFor = "";
 
   protected TrailblazerAuto(
-      S initialState, Pose2d blueStartPose, AutoContext context, AutoSegment... blueSegments) {
-    super(requireNonNull(initialState));
-    requireNonNull(context);
-    this.trackedState = initialState;
-    this.robot = requireNonNull(context.robot());
-    this.trailblazer = requireNonNull(context.trailblazer());
-    this.alliance = requireNonNull(context.alliance());
-    this.allianceStartPose = fieldPose(requireNonNull(blueStartPose));
-    this.authoredSegments = List.of(blueSegments);
-    this.preparer =
-        new SegmentPreparer(
-            trailblazer,
-            alliance,
-            requireNonNull(context.pathExecutor()),
-            authoredSegments.isEmpty() ? null : authoredSegments.get(0));
+      S initialState,
+      Pose2d blueStartPose,
+      RobotManager robot,
+      Trailblazer trailblazer,
+      AutoSegment... blueSegments) {
+    super(initialState);
+    this.robot = robot;
+    this.trailblazer = trailblazer;
+    alliance = FmsUtil.isRedAlliance() ? Alliance.Red : Alliance.Blue;
+    startPose = fieldPose(blueStartPose);
+    segments = List.of(blueSegments);
+    timedState = initialState;
   }
 
-  /** Returns the current state name for dashboard telemetry. */
-  public final String currentStepName() {
-    return getState().name();
-  }
-
-  /** Returns whether the enabled loop has started executing on this routine. */
-  public final boolean hasStartedRunning() {
-    return startedRunning;
-  }
-
-  /** Advisory check used for dashboard diagnostics before enabling; never aborts autonomous. */
-  public final boolean isNearStartPose(Pose2d actualPose) {
-    var expected = allianceStartPose;
-    return actualPose.getTranslation().getDistance(expected.getTranslation())
-            <= ADVISORY_START_POS_TOLERANCE_METERS
-        && MathUtil.isNear(
-            0,
-            actualPose.getRotation().minus(expected.getRotation()).getDegrees(),
-            ADVISORY_START_HEADING_TOLERANCE_DEGREES);
-  }
+  // ----- For autos -----
 
   @Override
   public final void periodic() {
-    if (!startedRunning) {
-      startedRunning = true;
-      trackedState = getState();
+    if (!started) {
+      started = true;
+      timedState = getState();
       stateStartSeconds = trailblazer.nowSeconds();
     }
-    if (driveState instanceof Waiting waiting) {
-      continueDrive(waiting.segment(), robot.localization.getPose());
-      if (driveState == Drive.FAILED) {
+    if (waitingFor != null) {
+      continueDrive(robot.localization.getPose());
+      if (planFailed) {
         robot.idleRequest();
       }
     }
-    if (driveState != Drive.IDLE) {
+    if (!canDrive()) {
       return;
     }
     double now = trailblazer.nowSeconds();
     collectInputs();
     super.periodic();
-    if (driveState == Drive.FAILED) {
+    if (planFailed) {
       robot.idleRequest();
     }
-    if (getState() != trackedState) {
-      trackedState = getState();
+    if (getState() != timedState) {
+      timedState = getState();
       stateStartSeconds = now;
     }
   }
 
-  /** Returns the alliance-adjusted expected starting pose. */
-  public final Pose2d startPose() {
-    return allianceStartPose;
-  }
-
-  private void continueDrive(AutoSegment segment, Pose2d pose) {
-    preparer.request(segment, pose);
-    var completed = preparer.poll(segment);
-    if (completed instanceof Ready ready && ready.segment().acceptsStart(pose)) {
-      if (!trailblazer.isStaged(ready.segment())) {
-        trailblazer.activate(ready.segment());
-      }
-      driveState = Drive.IDLE;
-    } else if (completed instanceof Failed failed) {
-      trailblazer.cancel();
-      driveState = Drive.FAILED;
-      DogLog.log("Trailblazer3/PathPreparationFailure", failed.reason());
+  private void continueDrive(Pose2d pose) {
+    var segment = waitingFor;
+    trailblazer.plan(segment, alliance, pose);
+    if (trailblazer.isReady(segment, alliance, pose)) {
+      trailblazer.drive(segment, alliance);
+      waitingFor = null;
     } else {
-      trailblazer.cancel();
-      logWaitingForPath(segment.id());
-      return;
+      trailblazer.stop();
+      var failure = trailblazer.planFailure(segment, alliance);
+      if (failure == null) {
+        logWaitingFor(segment.id());
+        return;
+      }
+      waitingFor = null;
+      planFailed = true;
+      DogLog.log("Trailblazer3/PathPreparationFailure", failure);
     }
-    logWaitingForPath("");
+    logWaitingFor("");
   }
 
-  private void logWaitingForPath(String segmentId) {
-    if (!segmentId.equals(lastWaitingForPath)) {
+  private void logWaitingFor(String segmentId) {
+    if (!segmentId.equals(loggedWaitingFor)) {
       DogLog.log("Trailblazer3/WaitingForPath", segmentId);
-      lastWaitingForPath = segmentId;
+      loggedWaitingFor = segmentId;
     }
   }
 
-  /** Returns whether Trailblazer has completed the currently active segment. */
+  /** Whether the robot finished the segment it is driving. */
   protected final boolean atGoal() {
     return trailblazer.atGoal();
   }
 
-  /** Activates a Blue-alliance {@link AutoSegment} with default alliance bumper clearance. */
+  /** Starts driving {@code blueSegment}. */
   protected final void drive(AutoSegment blueSegment) {
-    var segment = CompAutoField.segment(requireNonNull(blueSegment), alliance);
-    driveState = Drive.IDLE;
-    if (authoredSegments.contains(blueSegment)) {
-      driveState = new Waiting(blueSegment);
-      if (startedRunning) {
-        continueDrive(blueSegment, robot.localization.getPose());
+    waitingFor = null;
+    planFailed = false;
+    if (segments.contains(blueSegment)) {
+      waitingFor = blueSegment;
+      if (started) {
+        continueDrive(robot.localization.getPose());
       }
     } else {
-      trailblazer.activate(segment, CompAutoField.clearance(alliance));
+      trailblazer.driveNow(blueSegment, alliance);
     }
-    logAuthoredWaypoints(segment);
+    DogLog.log(
+        "Trailblazer3/AuthoredWaypoints/" + blueSegment.id(),
+        blueSegment.goals().stream().map(goal -> fieldPose(goal.pose())).toArray(Pose2d[]::new));
   }
 
-  /** Activates a Blue-alliance {@link AutoSegment} without keepout clearance checking. */
-  protected final void driveWithoutClearance(AutoSegment blueSegment) {
-    driveState = Drive.IDLE;
-    var segment = CompAutoField.segment(requireNonNull(blueSegment), alliance);
-    trailblazer.activateWithoutClearance(segment);
-    logAuthoredWaypoints(segment);
-  }
-
+  /** {@code bluePose} on this auto's alliance. */
   protected final Pose2d fieldPose(Pose2d bluePose) {
     return CompAutoField.pose(bluePose, alliance);
   }
 
-  /** Returns whether the robot has passed {@code marker} in the active segment. */
+  /** Whether the robot passed the point marked with {@code marker}. */
   protected final boolean passedMarker(Enum<?> marker) {
-    return trailblazer.passedMarker(requireNonNull(marker));
+    return trailblazer.passedMarker(marker);
   }
 
-  /** Refreshes an upcoming segment from the current pose while the auto is scoring. */
+  // ----- For Autos -----
+
+  /** Re-plans {@code blueSegment} from where the robot is now if it moved since it was planned. */
   protected final void prepareNext(AutoSegment blueSegment) {
-    preparer.request(blueSegment, robot.localization.getPose());
+    trailblazer.plan(blueSegment, alliance, robot.localization.getPose());
   }
 
-  /** Stops the path follower and clears the active segment (for stationary shooting/waiting). */
+  /** Stops driving and holds still, for shooting or waiting. */
   protected final void stopDriving() {
-    driveState = Drive.IDLE;
-    trailblazer.cancel();
+    waitingFor = null;
+    planFailed = false;
+    trailblazer.stop();
   }
 
   @Override
   protected final boolean timeout(double durationSeconds) {
     double now = trailblazer.nowSeconds();
-    if (getState() != trackedState) {
-      trackedState = getState();
+    if (getState() != timedState) {
+      timedState = getState();
       stateStartSeconds = now;
     }
     return (now - stateStartSeconds) > durationSeconds;
   }
 
+  /** Whether the auto is driving (not waiting for a plan or stopped by a failed one). */
   final boolean canDrive() {
-    return driveState == Drive.IDLE;
+    return waitingFor == null && !planFailed;
   }
 
-  final void discardPreparation() {
-    preparer.discard();
+  final void forgetPlans() {
+    trailblazer.forget(segments);
   }
 
-  final boolean hasPendingPathCalculations() {
-    return preparer.hasPending();
+  final boolean hasPlannedAhead() {
+    return plannedAhead;
   }
 
-  final boolean hasQueuedPreparation() {
-    return preparationQueued;
+  /** Whether the robot is close enough to {@link #startPose} for the planned paths to fit. */
+  final boolean isNearStartPose(Pose2d pose) {
+    return pose.getTranslation().getDistance(startPose.getTranslation())
+            <= START_POSITION_TOLERANCE_METERS
+        && MathUtil.isNear(
+            0,
+            pose.getRotation().minus(startPose.getRotation()).getDegrees(),
+            START_HEADING_TOLERANCE_DEGREES);
   }
 
+  final boolean isPlanning() {
+    return trailblazer.isPlanning(segments);
+  }
+
+  /** Plans every segment while disabled; in autonomous, also sets up the first state. */
   final void prepareWhileDisabled(Pose2d pose, boolean autonomous, boolean stageLaunch) {
-    if (!preparationQueued) {
-      preparer.queueChain(
-          authoredSegments, stageLaunch && isNearStartPose(pose) ? pose : allianceStartPose);
-      preparationQueued = true;
+    if (!plannedAhead) {
+      trailblazer.planInOrder(
+          segments, alliance, stageLaunch && isNearStartPose(pose) ? pose : startPose);
+      plannedAhead = true;
     }
     if (!autonomous) {
       return;
     }
     initializeState();
-    if (!(driveState instanceof Waiting waiting)) {
+    if (waitingFor == null) {
       return;
     }
-    var segment = waiting.segment();
     if (stageLaunch && isNearStartPose(pose)) {
-      preparer.request(segment, pose);
+      trailblazer.plan(waitingFor, alliance, pose);
     }
-    if (preparer.poll(segment) instanceof Ready ready && !trailblazer.isStaged(ready.segment())) {
-      // Install geometry for telemetry while the live follower and auto state machine are paused.
-      trailblazer.activate(ready.segment());
+    if (trailblazer.hasPlan(waitingFor, alliance)) {
+      // Shows the first path in telemetry before autonomous starts.
+      trailblazer.drive(waitingFor, alliance);
     }
   }
 
+  /** The first command of the first segment, so swerve can point its wheels while disabled. */
   final ChassisSpeeds stagedLaunch(Pose2d pose) {
-    if (driveState instanceof Waiting waiting
-        && isNearStartPose(pose)
-        && preparer.poll(waiting.segment()) instanceof Ready ready
-        && ready.segment().acceptsStart(pose)) {
-      return ready.launch();
-    }
-    return new ChassisSpeeds();
+    return waitingFor != null && isNearStartPose(pose)
+        ? trailblazer.launchCommand(waitingFor, alliance, pose)
+        : new ChassisSpeeds();
+  }
+
+  /** Where the auto expects the robot to start, on this auto's alliance. */
+  final Pose2d startPose() {
+    return startPose;
   }
 }

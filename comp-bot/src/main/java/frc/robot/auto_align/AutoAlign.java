@@ -1,28 +1,27 @@
 package frc.robot.auto_align;
 
-import static java.util.Objects.requireNonNull;
-
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FmsUtil;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
-import frc.robot.autos.SegmentPreparer;
-import frc.robot.autos.TrailblazerDriver;
+import frc.robot.robot_manager.RobotManager;
 import frc.robot.robot_manager.RobotState;
 import frc.robot.util.scheduling.SubsystemPriority;
-import java.util.Optional;
+import java.util.List;
 import java.util.function.BooleanSupplier;
+import org.jspecify.annotations.Nullable;
 
 /**
- * Hold-to-align: picks the closest {@link AutoAlignTarget} on press and drives its points. If the
- * mechanism is not ready yet, the robot stops at the target's wait point until it is.
+ * Hold-to-align: on press, picks the closest {@link AutoAlignTarget} and drives its path. If the
+ * mechanism isn't ready yet, the robot waits at the target's wait point until it is.
  */
 public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
-  private final TrailblazerDriver driver;
+  private final RobotManager robot;
   private final Trailblazer trailblazer;
   private final BooleanSupplier alignRequested;
   private final BooleanSupplier mechanismReady;
@@ -30,26 +29,29 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
   private boolean requested;
   private boolean ready;
   private Pose2d pose = Pose2d.kZero;
+  private ChassisSpeeds speeds = new ChassisSpeeds();
   private AutoAlignTarget target = AutoAlignTarget.HUB_FRONT;
   private Alliance alliance = Alliance.Blue;
-  private SegmentPreparer preparer;
-  private Optional<AutoSegment> active = Optional.empty();
+  private @Nullable AutoSegment driving;
 
-  public AutoAlign(TrailblazerDriver driver) {
+  public AutoAlign(RobotManager robot, Trailblazer trailblazer) {
     this(
-        driver,
-        () -> driver.robot().getState() == RobotState.AUTO_ALIGN && DriverStation.isTeleopEnabled(),
-        () -> driver.robot().isAutoAlignMechanismReady());
+        robot,
+        trailblazer,
+        () -> robot.getState() == RobotState.AUTO_ALIGN && DriverStation.isTeleopEnabled(),
+        robot::isAutoAlignMechanismReady);
   }
 
   AutoAlign(
-      TrailblazerDriver driver, BooleanSupplier alignRequested, BooleanSupplier mechanismReady) {
+      RobotManager robot,
+      Trailblazer trailblazer,
+      BooleanSupplier alignRequested,
+      BooleanSupplier mechanismReady) {
     super(SubsystemPriority.AUTO_ALIGN, AutoAlignState.IDLE);
-    this.driver = requireNonNull(driver);
-    this.trailblazer = driver.trailblazer();
-    this.alignRequested = requireNonNull(alignRequested);
-    this.mechanismReady = requireNonNull(mechanismReady);
-    this.preparer = new SegmentPreparer(trailblazer, alliance, driver.pathExecutor());
+    this.robot = robot;
+    this.trailblazer = trailblazer;
+    this.alignRequested = alignRequested;
+    this.mechanismReady = mechanismReady;
     DogLog.log("AutoAlign/Target", "NONE");
   }
 
@@ -57,39 +59,49 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
     return target;
   }
 
-  /** Prepares {@code segment} from the current pose and starts it once its path is ready. */
+  /**
+   * Plans {@code segment} from where the robot will be when the plan is ready, and starts it once
+   * it is. The robot may still be moving when align is pressed.
+   */
   private void drive(AutoSegment segment) {
-    if (isActive(segment)) {
+    if (isDriving(segment)) {
       return;
     }
-    preparer.request(segment, pose);
-    preparer
-        .readyFrom(segment, pose)
-        .ifPresent(plan -> {
-          trailblazer.activateFromMeasured(plan.segment());
-          active = Optional.of(segment);
-        });
+    trailblazer.plan(segment, alliance, pose, speeds);
+    if (trailblazer.isReady(segment, alliance, pose)) {
+      // Start from the robot's measured speed, not the last command.
+      trailblazer.stop();
+      trailblazer.drive(segment, alliance);
+      driving = segment;
+    }
   }
 
-  private boolean isActive(AutoSegment segment) {
-    return active.filter(segment::equals).isPresent();
+  private void forgetPlans() {
+    var path = target.path;
+    trailblazer.forget(List.of(path.direct(), path.toWait(), path.fromWait()));
+  }
+
+  private boolean isDriving(AutoSegment segment) {
+    return segment.equals(driving);
   }
 
   @Override
   protected void afterTransition(AutoAlignState newState) {
-    if (newState == AutoAlignState.IDLE) {
-      preparer.discard();
-      trailblazer.cancel();
-      driver.robot().swerve.clearTrajectoryCommand();
-      active = Optional.empty();
-    } else if (newState == AutoAlignState.PLANNING) {
-      alliance = FmsUtil.isRedAlliance() ? Alliance.Red : Alliance.Blue;
-      target = AutoAlignTarget.closest(pose, alliance);
-      preparer = new SegmentPreparer(trailblazer, alliance, driver.pathExecutor());
-      active = Optional.empty();
-      // Hold position while planning: with no segment the follower commands zero.
-      trailblazer.cancel();
-      driver.startRun();
+    switch (newState) {
+      case IDLE -> {
+        forgetPlans();
+        trailblazer.stop();
+        robot.swerve.clearTrajectoryCommand();
+        driving = null;
+      }
+      case PLANNING -> {
+        alliance = FmsUtil.isRedAlliance() ? Alliance.Red : Alliance.Blue;
+        target = AutoAlignTarget.closest(pose, alliance);
+        driving = null;
+        // Hold still while planning: with no path, Trailblazer commands zero.
+        trailblazer.stop();
+      }
+      default -> {}
     }
     DogLog.log("AutoAlign/Target", newState == AutoAlignState.IDLE ? "NONE" : target.name());
   }
@@ -98,7 +110,8 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
   protected void collectInputs() {
     requested = alignRequested.getAsBoolean();
     ready = mechanismReady.getAsBoolean();
-    pose = driver.robot().localization.getPose();
+    pose = robot.localization.getPose();
+    speeds = robot.swerve.getFieldRelativeSpeeds();
   }
 
   @Override
@@ -106,15 +119,16 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
     if (!requested) {
       return AutoAlignState.IDLE;
     }
+    var path = target.path;
     return switch (currentState) {
       case IDLE -> AutoAlignState.PLANNING;
       case PLANNING -> {
-        if (isActive(target.path.direct())) {
+        if (isDriving(path.direct())) {
           yield AutoAlignState.ALIGNING;
         }
-        yield isActive(target.path.toWait()) ? AutoAlignState.WAITING : currentState;
+        yield isDriving(path.toWait()) ? AutoAlignState.WAITING : currentState;
       }
-      case WAITING -> isActive(target.path.fromWait()) ? AutoAlignState.ALIGNING : currentState;
+      case WAITING -> isDriving(path.fromWait()) ? AutoAlignState.ALIGNING : currentState;
       case ALIGNING -> trailblazer.atGoal() ? AutoAlignState.ALIGNED : currentState;
       case ALIGNED -> currentState;
     };
@@ -134,6 +148,9 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
       }
       default -> {}
     }
-    driver.drive(TrailblazerDriver.AUTO_ALIGN, false, true, alliance);
+    var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
+    var result = trailblazer.update(robot.localization.getPose(), measuredSpeeds);
+    robot.swerve.setTrajectoryCommand(result.commandedFieldSpeeds(), result.velocityStep());
+    trailblazer.log(result.commandedFieldSpeeds(), measuredSpeeds);
   }
 }

@@ -1,9 +1,9 @@
 package com.team581.trailblazer3.math;
 
-import com.team581.trailblazer3.model.FieldClearance;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.HeadingPlan;
-import com.team581.trailblazer3.model.HeadingPlan.TurnDirection;
+import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.HeadingPlan;
+import com.team581.trailblazer3.HeadingPlan.TurnDirection;
+import com.team581.trailblazer3.field.FieldClearance;
 import edu.wpi.first.math.MathUtil;
 import java.util.ArrayList;
 import java.util.List;

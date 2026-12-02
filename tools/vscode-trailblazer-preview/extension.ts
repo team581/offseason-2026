@@ -585,6 +585,7 @@ export function activate(context: vscode.ExtensionContext) {
 			stylesheet: asset('preview.css'),
 			script: asset('preview.bundle.js'),
 			fieldImage: asset('Field2d_2026FRCFieldV2/image.png'),
+			fieldImage2025: asset('Field2d_2025FRCFieldWeldedV3/image.png'),
 		});
 
 		const session: PanelSession = {

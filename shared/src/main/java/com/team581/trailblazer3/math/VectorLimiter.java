@@ -1,6 +1,6 @@
 package com.team581.trailblazer3.math;
 
-import com.team581.trailblazer3.model.TickResult.LimitingFactor;
+import com.team581.trailblazer3.TickResult.LimitingFactor;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 

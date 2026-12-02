@@ -2,38 +2,29 @@ package frc.robot.autos;
 
 import com.team581.autos.AutoChooser;
 import com.team581.math.MathHelpers;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FmsUtil;
 import com.team581.util.profiling.LoopTiming;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.MathUtil;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.Alert.AlertType;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.RobotBase;
 import frc.robot.config.CompAutoField;
-import frc.robot.config.CompDriveConfig;
 import frc.robot.config.DSOptions;
 import frc.robot.robot_manager.RobotManager;
-import frc.robot.swerve.Swerve;
 import frc.robot.swerve.Swerve.TrajectoryOwner;
 import frc.robot.util.scheduling.SubsystemPriority;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import org.jspecify.annotations.Nullable;
 
+/**
+ * Runs the auto picked on the dashboard. While disabled it plans the auto's paths and points the
+ * wheels; in autonomous it runs the auto and sends Trailblazer's speeds to swerve.
+ */
 public class Autos extends StateMachineSubsystem<AutoSelection> {
-  private record SelectedAuto(
-      AutoSelection selection, Alliance alliance, TrailblazerAuto<?> auto) {}
-
   private static final String WARMUP_RUNNING_FAULT = "Trailblazer warmup still running";
-
   private static final String PATH_CALCULATION_RUNNING_FAULT =
       "Trailblazer path calculation still running";
 
@@ -41,200 +32,143 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     return FmsUtil.isRedAlliance() ? Alliance.Red : Alliance.Blue;
   }
 
-  private static boolean isStationaryForLaunch(ChassisSpeeds speeds) {
+  private static boolean isStationary(ChassisSpeeds speeds) {
     return MathHelpers.getLinearVelocity(speeds) <= 0.10
         && MathUtil.isNear(0, speeds.omegaRadiansPerSecond, Math.toRadians(10.0));
   }
 
-  // Pre-warms Trailblazer classloading and JIT paths off the main loop.
-  private static void warmUpTrailblazer() {
-    double dt = CompDriveConfig.FOLLOWER_PERIOD_SECONDS;
-    double[] syntheticClock = {1.0};
-    var warmupPlanner =
-        new Trailblazer(
-            () -> syntheticClock[0],
-            CompDriveConfig.DRIVE_SPEC,
-            CompDriveConfig.CALIBRATION,
-            dt,
-            Optional.of(CompAutoField.CLEARANCE));
-    Pose2d startPose = CompAutoField.RIGHT_TRENCH_START;
-    Translation2d midPoint = CompAutoField.offset(startPose, -1.4, 0.0).getTranslation();
-    Pose2d endPose = CompAutoField.offsetWithHeading(startPose, -2.2, 0.25, 165.0);
-    var straightSegment =
-        Trailblazer.segment("roborio-warmup-straight")
-            .stopAt(CompAutoField.RIGHT_TRENCH_EXIT)
-            .build();
-    var curvedSegment =
-        Trailblazer.segment("roborio-warmup")
-            .maxSpeed(3.0)
-            .through(midPoint, 0.25, goal -> goal.faceDegrees(175.0))
-            .stopAt(endPose)
-            .build();
-
-    var segments =
-        new com.team581.trailblazer3.model.AutoSegment[] {straightSegment, curvedSegment};
-    for (int pass = 0; pass < 10; pass++) {
-      var segment = segments[pass % segments.length];
-      var prepared =
-          warmupPlanner.prepare(segment, CompAutoField.clearance(Alliance.Blue), startPose);
-      warmupPlanner.previewLaunch(prepared);
-      warmupPlanner.activate(prepared);
-      warmupPlanner.sampledPathPoses(Trailblazer.PATH_LOG_SPACING);
-
-      Pose2d pose = startPose;
-      ChassisSpeeds speeds = new ChassisSpeeds();
-      for (int i = 0; i < 150; i++) {
-        syntheticClock[0] += i == 30 ? 0.15 : dt;
-        var tickResult = warmupPlanner.update(syntheticClock[0], pose, speeds);
-        warmupPlanner.currentTargetPose();
-        speeds = tickResult.commandedFieldSpeeds();
-        pose =
-            new Pose2d(
-                pose.getX() + speeds.vxMetersPerSecond * dt,
-                pose.getY() + speeds.vyMetersPerSecond * dt,
-                pose.getRotation().plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * dt)));
-      }
-      warmupPlanner.cancel();
-    }
-    Swerve.warmUpTrajectoryRequest();
-  }
-
-  private final Executor pathExecutor;
-  private final TrailblazerDriver driver;
-
   private final AutoChooser<AutoSelection> autoChooser =
       new AutoChooser<>(AutoSelection.values(), AutoSelection.DO_NOTHING);
-  private final RobotManager robotManager;
+  private final RobotManager robot;
   private final Trailblazer trailblazer;
 
-  private final AutoTelemetry telemetry;
-  private final CompletableFuture<Void> warmupFuture;
-
-  private Alliance autoAlliance = currentAlliance();
-  private SelectedAuto selectedAuto;
+  private TrailblazerAuto<?> auto;
+  private AutoSelection autoSelection = AutoSelection.DO_NOTHING;
   private ChassisSpeeds stagedLaunch = new ChassisSpeeds();
   private boolean hasEnabledAuto;
   private boolean wasAutonomousEnabled;
 
-  public Autos(RobotManager robotManager, Trailblazer trailblazer) {
-    this(new TrailblazerDriver(robotManager, trailblazer), null);
-  }
+  private String loggedStep = "";
+  private boolean loggedNearStart;
 
-  /** Runs autonomous through a follower tick shared with teleop features. */
-  public Autos(TrailblazerDriver driver) {
-    this(driver, null);
-  }
-
-  private Autos(TrailblazerDriver driver, @Nullable CompletableFuture<Void> warmupFuture) {
+  public Autos(RobotManager robot, Trailblazer trailblazer) {
     super(SubsystemPriority.AUTOS, AutoSelection.DO_NOTHING);
-    this.driver = driver;
-    this.robotManager = driver.robot();
-    this.trailblazer = driver.trailblazer();
-    this.pathExecutor = driver.pathExecutor();
-    this.telemetry = driver.telemetry();
-    selectedAuto =
-        new SelectedAuto(
-            AutoSelection.DO_NOTHING, autoAlliance, createAuto(AutoSelection.DO_NOTHING));
-    this.warmupFuture =
-        warmupFuture != null
-            ? warmupFuture
-            : CompletableFuture.runAsync(Autos::warmUpTrailblazer, pathExecutor);
+    this.robot = robot;
+    this.trailblazer = trailblazer;
+    auto = AutoSelection.DO_NOTHING.create(robot, trailblazer);
+    trailblazer.warmUp(CompAutoField.RIGHT_TRENCH_START);
+    DogLog.log("Autos/SelectedAutoName", autoSelection.toString());
+    DogLog.log("Autos/Step", "IDLE");
+    DogLog.log("Autos/AtExpectedStartPose", false);
+    DogLog.log("Trailblazer3/AutoEnableObserved", false);
+    DogLog.log("Trailblazer3/StagedLaunchFieldSpeeds", stagedLaunch);
+    DogLog.log("Trailblazer3/WaitingForPath", "");
+    DogLog.log("Trailblazer3/PathPreparationFailure", "");
   }
 
-  Autos(
-      RobotManager robotManager,
-      Trailblazer trailblazer,
-      Executor pathExecutor,
-      @Nullable CompletableFuture<Void> warmupFuture) {
-    this(new TrailblazerDriver(robotManager, trailblazer, pathExecutor), warmupFuture);
+  /** Sends Trailblazer's command to swerve, or a straight bump crossing while on the bump. */
+  private void followPath(boolean firstTick) {
+    var pose = robot.localization.getPose();
+    var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
+    long followerStart = LoopTiming.start();
+    var result = trailblazer.update(pose, measuredSpeeds);
+    LoopTiming.end("Scheduler/Autos/FollowerUpdate", followerStart);
+
+    var crossing = robot.localization.imu.bumpCrossingTracker.getState();
+    boolean crossingBump = auto.canDrive() && AutoActions.hasBumpCrossingOverride(result, crossing);
+    var command =
+        crossingBump
+            ? AutoActions.bumpCrossingCommand(result, crossing, auto.alliance)
+            : result.commandedFieldSpeeds();
+    if (firstTick || crossingBump) {
+      // Sent directly (not ramped) so the first command doesn't ramp up from rest.
+      robot.swerve.setDirectTrajectoryCommand(
+          command, crossingBump ? TrajectoryOwner.BUMP : TrajectoryOwner.FIRST_ENABLED);
+    } else {
+      robot.swerve.setTrajectoryCommand(command, result.velocityStep());
+    }
+    trailblazer.log(command, measuredSpeeds);
   }
 
-  private TrailblazerAuto<?> createAuto(AutoSelection state) {
-    return state
-        .create(new AutoContext(robotManager, trailblazer, autoAlliance, pathExecutor))
-        .orElseThrow();
+  private void logStep(String step) {
+    if (!step.equals(loggedStep)) {
+      DogLog.log("Autos/Step", step);
+      loggedStep = step;
+    }
   }
 
-  private boolean matchesSelection(AutoSelection state) {
-    return selectedAuto.selection() == state && selectedAuto.alliance() == autoAlliance;
-  }
-
-  private void prepareWhileOutOfAuto(AutoSelection state) {
-    autoAlliance = currentAlliance();
-
-    boolean transitionedFromAuto = wasAutonomousEnabled;
-    if (transitionedFromAuto) {
-      selectAuto(AutoSelection.DO_NOTHING);
+  private void prepareWhileOutOfAuto(AutoSelection selection) {
+    boolean leftAuto = wasAutonomousEnabled;
+    if (leftAuto) {
+      select(AutoSelection.DO_NOTHING);
       wasAutonomousEnabled = false;
-      telemetry.endRun();
       DogLog.log("Trailblazer3/AutoEnableObserved", false);
     }
-
-    if (!matchesSelection(state)) {
-      selectAuto(state);
-    }
-    var auto = selectedAuto.auto();
-    var expectedStart = auto.startPose();
-    var actualPose = robotManager.localization.getPose();
-    if (DriverStation.isDisabled()
-        && !hasEnabledAuto
-        && DSOptions.RESET_POSE_FOR_AUTO.getAsBoolean()
-        && (RobotBase.isSimulation()
-            || DriverStation.isAutonomous()
-            || DriverStation.isFMSAttached())) {
-      actualPose = expectedStart;
-      robotManager.localization.resetPose(actualPose);
+    if (autoSelection != selection || auto.alliance != currentAlliance()) {
+      select(selection);
     }
 
+    var pose = robot.localization.getPose();
     boolean disabled = DriverStation.isDisabled();
     boolean autonomous = DriverStation.isAutonomous();
+    if (disabled
+        && !hasEnabledAuto
+        && DSOptions.RESET_POSE_FOR_AUTO.getAsBoolean()
+        && (RobotBase.isSimulation() || autonomous || DriverStation.isFMSAttached())) {
+      pose = auto.startPose();
+      robot.localization.resetPose(pose);
+    }
+
     boolean stageLaunch =
-        disabled
-            && autonomous
-            && isStationaryForLaunch(robotManager.swerve.getFieldRelativeSpeeds());
+        disabled && autonomous && isStationary(robot.swerve.getFieldRelativeSpeeds());
     if (disabled) {
-      auto.prepareWhileDisabled(actualPose, autonomous, stageLaunch);
+      auto.prepareWhileDisabled(pose, autonomous, stageLaunch);
     }
-    // Enabled teleop leaves the trajectory command to teleop features such as auto align.
-    if (disabled || transitionedFromAuto) {
-      updateStagedLaunch(stageLaunch ? auto.stagedLaunch(actualPose) : new ChassisSpeeds());
+    // Enabled teleop leaves swerve to teleop features like auto align.
+    if (disabled || leftAuto) {
+      setStagedLaunch(stageLaunch ? auto.stagedLaunch(pose) : new ChassisSpeeds());
     }
-    telemetry.logIdle(state, auto, actualPose, transitionedFromAuto);
-  }
-
-  private void selectAuto(AutoSelection state) {
-    trailblazer.cancel();
-    selectedAuto.auto().discardPreparation();
-    selectedAuto = new SelectedAuto(state, autoAlliance, createAuto(state));
-  }
-
-  private void updateFaults(TrailblazerAuto<?> auto) {
-    if (!warmupFuture.isDone()) {
-      DogLog.logFault(WARMUP_RUNNING_FAULT, AlertType.kWarning);
-    } else {
-      DogLog.clearFault(WARMUP_RUNNING_FAULT);
-    }
-
-    if (auto.hasPendingPathCalculations()) {
-      DogLog.logFault(PATH_CALCULATION_RUNNING_FAULT, AlertType.kWarning);
-    } else {
-      DogLog.clearFault(PATH_CALCULATION_RUNNING_FAULT);
+    logStep("IDLE");
+    boolean nearStart = auto.isNearStartPose(pose);
+    if (nearStart != loggedNearStart) {
+      DogLog.log("Autos/AtExpectedStartPose", nearStart);
+      loggedNearStart = nearStart;
     }
   }
 
-  private void updateStagedLaunch(ChassisSpeeds launch) {
-    boolean stopped =
-        launch.vxMetersPerSecond == 0
-            && launch.vyMetersPerSecond == 0
-            && launch.omegaRadiansPerSecond == 0;
-    if (stopped) {
-      robotManager.swerve.clearTrajectoryCommand();
+  private void select(AutoSelection selection) {
+    trailblazer.stop();
+    auto.forgetPlans();
+    auto = selection.create(robot, trailblazer);
+    autoSelection = selection;
+    DogLog.log("Autos/SelectedAutoName", selection.toString());
+  }
+
+  /** Points the wheels for the first command while disabled; zero lets swerve go idle. */
+  private void setStagedLaunch(ChassisSpeeds launch) {
+    if (launch.vxMetersPerSecond == 0
+        && launch.vyMetersPerSecond == 0
+        && launch.omegaRadiansPerSecond == 0) {
+      robot.swerve.clearTrajectoryCommand();
     } else {
-      robotManager.swerve.setDirectTrajectoryCommand(launch, TrajectoryOwner.STAGED);
+      robot.swerve.setDirectTrajectoryCommand(launch, TrajectoryOwner.STAGED);
     }
     if (!launch.equals(stagedLaunch)) {
       DogLog.log("Trailblazer3/StagedLaunchFieldSpeeds", launch);
       stagedLaunch = launch;
+    }
+  }
+
+  private void updateFaults() {
+    if (trailblazer.isWarmingUp()) {
+      DogLog.logFault(WARMUP_RUNNING_FAULT, AlertType.kWarning);
+    } else {
+      DogLog.clearFault(WARMUP_RUNNING_FAULT);
+    }
+    if (auto.isPlanning()) {
+      DogLog.logFault(PATH_CALCULATION_RUNNING_FAULT, AlertType.kWarning);
+    } else {
+      DogLog.clearFault(PATH_CALCULATION_RUNNING_FAULT);
     }
   }
 
@@ -244,38 +178,37 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
   }
 
   @Override
-  protected void whileInState(AutoSelection state) {
+  protected void whileInState(AutoSelection selection) {
     if (!DriverStation.isAutonomousEnabled()) {
-      prepareWhileOutOfAuto(state);
-      telemetry.logPlannedPath();
-      updateFaults(selectedAuto.auto());
+      prepareWhileOutOfAuto(selection);
+      trailblazer.logPlannedPath();
+      updateFaults();
       return;
     }
 
     boolean firstTick = !wasAutonomousEnabled;
     if (firstTick) {
-      autoAlliance = currentAlliance();
-      if (!matchesSelection(state)) {
-        selectAuto(state);
+      if (autoSelection != selection || auto.alliance != currentAlliance()) {
+        select(selection);
       }
-      if (!selectedAuto.auto().hasQueuedPreparation()
+      if (!auto.hasPlannedAhead()
           && !hasEnabledAuto
           && DSOptions.RESET_POSE_FOR_AUTO.getAsBoolean()
           && RobotBase.isSimulation()) {
-        robotManager.localization.resetPose(selectedAuto.auto().startPose());
+        robot.localization.resetPose(auto.startPose());
       }
       DogLog.log("Trailblazer3/AutoEnableObserved", true);
-      robotManager.localization.consumePoseReset();
+      robot.localization.consumePoseReset();
       wasAutonomousEnabled = true;
+      loggedStep = "";
     }
     hasEnabledAuto = true;
 
-    var auto = selectedAuto.auto();
-    long stateStart = LoopTiming.start();
+    long stateMachineStart = LoopTiming.start();
     auto.periodic();
-    LoopTiming.end("Scheduler/Autos/StateMachine", stateStart);
-    updateFaults(auto);
-
-    driver.drive(TrailblazerDriver.AUTOS, firstTick, auto.canDrive(), autoAlliance, state, auto);
+    LoopTiming.end("Scheduler/Autos/StateMachine", stateMachineStart);
+    updateFaults();
+    logStep(auto.getState().name());
+    followPath(firstTick);
   }
 }

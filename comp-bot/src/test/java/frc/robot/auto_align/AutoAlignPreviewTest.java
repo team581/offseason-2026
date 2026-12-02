@@ -65,6 +65,27 @@ final class AutoAlignPreviewTest {
   }
 
   @Test
+  void movingPressThatCoastsWhilePlanningStillAligns() throws Exception {
+    var source = Files.readString(SOURCE);
+    var worker = new WarmPreviewWorker(ROOT);
+    var params = request(source, lineOf(source, "HUB_FRONT("), 140);
+    var align = (ObjectNode) params.get("align");
+    align.put("startXMeters", -1.65);
+    align.put("startYMeters", -2.5);
+    align.put("speedMetersPerSec", 1.5);
+    align.put("speedAngleDegrees", -40.0);
+    align.put("hold", "COAST");
+    align.put("coldJvm", true);
+    align.put("others", false);
+    align.put("sweep", false);
+    var result = run(worker, params);
+    // 3 cm a loop used to drop every plan: each is now planned from where the robot will be.
+    // The cold first plan and the one after it are timed wrong, and dropped.
+    assertThat(result.align().alignedSeconds()).isNotNull();
+    assertThat(result.align().droppedPlans()).isLessThanOrEqualTo(2);
+  }
+
+  @Test
   void previewsTheTargetUnderTheCursorWithLiveTolerancesAndSourceLines() {
     String source;
     try {
@@ -73,9 +94,15 @@ final class AutoAlignPreviewTest {
       throw new AssertionError(e);
     }
     var worker = new WarmPreviewWorker(ROOT);
-    int throughLine = lineOf(source, "p.through(offset(RIGHT_TRENCH_START, -1.25, 0.0), 0.25)");
+    int pointsLine = lineOf(source, "\"auto-align-right_trench\"");
+    int throughLine = pointsLine + 1;
+    int waitLine = pointsLine + 3;
+    int stopLine = pointsLine + 4;
+    assertThat(source.lines().skip(throughLine - 1).findFirst().orElseThrow())
+        .contains(".through(-1.25, 0.0)");
+    assertThat(source.lines().skip(waitLine - 1).findFirst().orElseThrow()).contains(".waitAt(");
 
-    var waiting = run(worker, request(source, throughLine, 2000));
+    var waiting = run(worker, request(source, pointsLine, 2000));
     assertThat(waiting.activeSegmentId()).isEqualTo("RIGHT_TRENCH");
     assertThat(waiting.segments())
         .extracting(s -> s.id())
@@ -86,20 +113,21 @@ final class AutoAlignPreviewTest {
     assertThat(waiting.align().alignedSeconds()).isGreaterThan(2.0);
     assertThat(waiting.waypoints())
         .extracting(WaypointEntry::sourceLine)
-        .containsExactly(throughLine, throughLine + 1, throughLine + 2);
+        .containsExactly(throughLine, waitLine, stopLine);
     assertThat(waiting.waypoints().get(0).withinMeters()).isEqualTo(0.25);
 
     // Mechanism already ready: skip the wait point and drive straight in.
-    var direct = run(worker, request(source, throughLine, 0));
+    var direct = run(worker, request(source, pointsLine, 0));
     assertThat(states(direct)).containsExactly("PLANNING", "ALIGNING", "ALIGNED");
     assertThat(direct.waypoints()).hasSize(2);
 
     // An unsaved edit to the blend radius shows up in the next preview.
     var edited =
         source.replace(
-            "p.through(offset(RIGHT_TRENCH_START, -1.25, 0.0), 0.25)",
-            "p.through(offset(RIGHT_TRENCH_START, -1.25, 0.0), 0.6)");
-    var live = run(worker, request(edited, throughLine, 0));
+            ".through(-1.25, 0.0)\n          .within(0.25)",
+            ".through(-1.25, 0.0)\n          .within(0.6)");
+    assertThat(edited).isNotEqualTo(source);
+    var live = run(worker, request(edited, pointsLine, 0));
     assertThat(live.waypoints().get(0).withinMeters()).isEqualTo(0.6);
   }
 
@@ -107,7 +135,7 @@ final class AutoAlignPreviewTest {
   void sweepTimesStartCellsAroundTheTarget() throws Exception {
     var source = Files.readString(SOURCE);
     var worker = new WarmPreviewWorker(ROOT);
-    var params = request(source, lineOf(source, "HUB_FRONT(p ->"), 450);
+    var params = request(source, lineOf(source, "HUB_FRONT("), 450);
     ((ObjectNode) params.get("align")).put("sweep", true);
     var result = run(worker, params);
     assertThat(result.align().sweep()).isNotEmpty();

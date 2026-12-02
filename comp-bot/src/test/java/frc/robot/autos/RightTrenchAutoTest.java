@@ -7,11 +7,12 @@ import com.google.common.collect.ImmutableList;
 import com.team581.autos.Point;
 import com.team581.mechanisms.imu.BumpCrossingState;
 import com.team581.mechanisms.imu.BumpCrossingTracker;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.TickResult;
+import com.team581.trailblazer3.TickResult.LimitingFactor;
+import com.team581.trailblazer3.TickResult.RuntimeStatus;
+import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.trailblazer3.math.PathBuilder;
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.TickResult;
-import com.team581.trailblazer3.model.TickResult.LimitingFactor;
-import com.team581.trailblazer3.model.TickResult.RuntimeStatus;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
@@ -22,7 +23,6 @@ import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.simulation.SimHooks;
 import frc.robot.config.CompAutoField;
-import frc.robot.config.CompDriveConfig;
 import frc.robot.power_manager.PowerManagerState;
 import frc.robot.robot_manager.RobotState;
 import frc.robot.robot_manager.hopper_manager.HopperState;
@@ -39,7 +39,7 @@ final class RightTrenchAutoTest {
   void allSegmentsBuildWithExpectedGeometryWarnings() {
     assertThat(HAL.initialize(500, 0)).isTrue();
     for (var alliance : Alliance.values()) {
-      var clearance = CompAutoField.clearance(alliance);
+      var clearance = CompAutoField.CLEARANCE.forAlliance(alliance);
       var start = CompAutoField.pose(RightTrenchAuto.START, alliance);
       var shoot = RightTrenchAuto.shootPose(alliance);
       var cycleStarts = ImmutableList.of(start, shoot, shoot);
@@ -49,12 +49,12 @@ final class RightTrenchAutoTest {
               RightTrenchAuto.CYCLE_2_SEGMENT,
               RightTrenchAuto.CYCLE_3_SEGMENT);
       for (int i = 0; i < segments.size(); i++) {
-        AutoSegment segment = CompAutoField.segment(segments.get(i), alliance);
+        AutoSegment segment = segments.get(i).forAlliance(alliance, CompAutoField.FIELD);
         var built =
             PathBuilder.build(
                 cycleStarts.get(i).getTranslation(),
                 segment.goals(),
-                CompDriveConfig.CALIBRATION.maxBrakingDeceleration(),
+                TrailblazerConfig.COMP_BOT.carpet().maxBrakingDeceleration(),
                 clearance);
         assertEquals(
             switch (i) {
@@ -76,18 +76,19 @@ final class RightTrenchAutoTest {
     assertThat(HAL.initialize(500, 0)).isTrue();
     double dt = 0.020;
     double[] time = {0};
-    var planner = TestTrailblazer.create(() -> time[0]);
-    var context = TrailblazerTrenchAutoTest.testContext(planner, alliance);
-    var robot = context.robot();
+    var planner = TestRobot.trailblazer(() -> time[0]);
+    TestRobot.alliance(alliance);
+    var robot = TestRobot.robotManager();
     var imu = robot.localization.imu;
     var tracker = imu.bumpCrossingTracker;
     var cycle = right ? RightTrenchAuto.CYCLE_1_SEGMENT : LeftTrenchAuto.CYCLE_1_SEGMENT;
-    var goals = CompAutoField.segment(cycle, alliance).goals();
-    var clearance = CompAutoField.clearance(alliance);
+    var goals = cycle.forAlliance(alliance, CompAutoField.FIELD).goals();
+    var clearance = CompAutoField.CLEARANCE.forAlliance(alliance);
     var landing = goals.get(goals.size() - 2).pose().getTranslation();
     var shoot = goals.get(goals.size() - 1).pose().getTranslation();
     double direction = alliance == Alliance.Red ? 1 : -1;
-    TrailblazerAuto<?> auto = right ? new RightTrenchAuto(context) : new LeftTrenchAuto(context);
+    TrailblazerAuto<?> auto =
+        right ? new RightTrenchAuto(robot, planner) : new LeftTrenchAuto(robot, planner);
     Pose2d pose = auto.startPose();
     auto.prepareWhileDisabled(pose, false, false);
     robot.hopperManager.idleRequest();
@@ -122,7 +123,7 @@ final class RightTrenchAutoTest {
           assertThat(robot.hopperManager.getState()).isEqualTo(HopperState.INTAKING);
           assertThat(robot.powerManager.getState()).isEqualTo(PowerManagerState.AUTO_FIRST_SEGMENT);
         }
-        String nextStep = auto.currentStepName();
+        String nextStep = auto.getState().name();
         if (!step.equals(nextStep)) {
           if (step.startsWith("SHOOT_")) {
             shootingTimes.add(time[0] - stepStart);
@@ -145,7 +146,7 @@ final class RightTrenchAutoTest {
           break;
         }
 
-        var result = planner.update(time[0], pose, speeds);
+        var result = planner.update(pose, speeds);
         var crossingState = tracker.getState();
         var command = AutoActions.bumpCrossingCommand(result, crossingState, alliance);
         if (step.startsWith("CROSS_BUMP")) {
@@ -162,9 +163,9 @@ final class RightTrenchAutoTest {
           correctedFinalShotPosition = true;
         }
         double translationResponse =
-            -Math.expm1(-dt / CompDriveConfig.CALIBRATION.driveResponseLagSeconds());
+            -Math.expm1(-dt / TrailblazerConfig.COMP_BOT.carpet().driveResponseLagSeconds());
         double angularResponse =
-            -Math.expm1(-dt / (2 * CompDriveConfig.CALIBRATION.driveResponseLagSeconds()));
+            -Math.expm1(-dt / (2 * TrailblazerConfig.COMP_BOT.carpet().driveResponseLagSeconds()));
         speeds =
             new ChassisSpeeds(
                 speeds.vxMetersPerSecond
@@ -249,6 +250,7 @@ final class RightTrenchAutoTest {
       imu.setRoll(0);
       DriverStation.silenceJoystickConnectionWarning(false);
       SimHooks.resumeTiming();
+      TestRobot.alliance(Alliance.Blue);
     }
   }
 
@@ -296,6 +298,7 @@ final class RightTrenchAutoTest {
       assertEquals(landing.getTranslation(), reset.get());
     } finally {
       SimHooks.resumeTiming();
+      TestRobot.alliance(Alliance.Blue);
     }
   }
 }

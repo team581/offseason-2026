@@ -26,6 +26,8 @@ export interface SegmentDescriptor {
 	declarationStartLine: number;
 	declarationEndLine: number;
 	relatedSpans: SourceSpan[];
+	/** "robot maximum", or the speed limits the segment sets. */
+	limits?: string;
 }
 
 export interface PhaseTimings {
@@ -230,6 +232,10 @@ export interface AlignOptions {
 	loopMs: number;
 	/** Also time a grid of start positions. */
 	sweep: boolean;
+	/** Which placement of the target to drive to, such as a reef branch ("" for the first). */
+	instance: string;
+	/** Also run every other placement from the same press. */
+	others: boolean;
 }
 
 export const DEFAULT_ALIGN_OPTIONS: AlignOptions = {
@@ -243,7 +249,9 @@ export const DEFAULT_ALIGN_OPTIONS: AlignOptions = {
 	coldJvm: false,
 	hold: 'ZERO',
 	loopMs: 20,
-	sweep: false,
+	sweep: true,
+	instance: '',
+	others: true,
 };
 
 export interface SweepCell {
@@ -254,9 +262,26 @@ export interface SweepCell {
 	alignedSeconds: number | null;
 }
 
+export interface AlignInstance {
+	name: string;
+	pose: PoseEntry;
+}
+
+export interface AlignRun {
+	instance: string;
+	/** Every other loop's position */
+	path: PointEntry[];
+	alignedSeconds: number | null;
+}
+
 export interface AlignSummary {
 	target: string;
+	/** The placement driven to, and every placement of this target */
+	instance: string;
+	instances: AlignInstance[];
 	waits: boolean;
+	/** The target on the field; its heading is the heading the robot ends at. */
+	placement: PoseEntry;
 	/** Origin at the final pose; heading is the approach direction. */
 	approachFrame: PoseEntry;
 	start: PoseEntry;
@@ -268,6 +293,8 @@ export interface AlignSummary {
 	waitArrivalSeconds: number | null;
 	alignedSeconds: number | null;
 	sweep: SweepCell[];
+	/** The other placements, driven from the same press */
+	others: AlignRun[];
 }
 
 export interface StateSpanEntry {
@@ -306,6 +333,8 @@ export interface PreviewResult {
 	maxCrossTrackErrorMeters?: number;
 	/** Timeline state lane, such as the auto align states. */
 	stateSpans?: StateSpanEntry[];
+	/** Which season's field the preview ran on (2026 when absent). */
+	field?: '2025' | '2026';
 	/** Present when the previewed file is an auto align target. */
 	align?: AlignSummary | null;
 }
@@ -349,6 +378,25 @@ export const FIELD_2026_CONFIG: FieldCalibration = {
 	fieldLengthMeters: 651.22 * 0.0254,
 	fieldWidthMeters: 317.677 * 0.0254,
 };
+
+export const FIELD_2025_CONFIG: FieldCalibration = {
+	name: '2025 Field (Welded)',
+	isFTC: false,
+	coordinateSystem: 'wall-blue',
+	imageWidthPx: 3773,
+	imageHeightPx: 1528,
+	topLeft: [421, 91],
+	bottomRight: [3352, 1437],
+	widthInches: 690.875,
+	heightInches: 317,
+	fieldLengthMeters: 690.875 * 0.0254,
+	fieldWidthMeters: 317 * 0.0254,
+};
+
+/** Field image calibration for a preview result's season. */
+export function fieldCalibration(field: string | undefined): FieldCalibration {
+	return field === '2025' ? FIELD_2025_CONFIG : FIELD_2026_CONFIG;
+}
 
 export interface BoundingBox {
 	minX: number;

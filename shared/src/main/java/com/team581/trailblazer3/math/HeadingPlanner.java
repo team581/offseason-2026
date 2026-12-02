@@ -1,6 +1,6 @@
 package com.team581.trailblazer3.math;
 
-import static com.team581.trailblazer3.config.TrailblazerConfig.headingGain;
+import static com.team581.trailblazer3.math.DrivetrainLimits.headingGain;
 
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;

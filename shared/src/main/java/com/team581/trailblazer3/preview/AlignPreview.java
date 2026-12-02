@@ -2,19 +2,25 @@ package com.team581.trailblazer3.preview;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.team581.trailblazer3.model.AlignPath;
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.FieldClearance;
+import com.team581.trailblazer3.AlignPath;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
+import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.FieldGeometry;
+import com.team581.trailblazer3.math.Follower;
+import com.team581.trailblazer3.math.Follower.PlannedPath;
+import com.team581.trailblazer3.preview.PreviewRunner.PreviewField;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
 import com.team581.trailblazer3.preview.PreviewRunner.RobotProfile;
+import com.team581.trailblazer3.preview.PreviewSchema.AlignInstance;
 import com.team581.trailblazer3.preview.PreviewSchema.AlignOptions;
+import com.team581.trailblazer3.preview.PreviewSchema.AlignRun;
 import com.team581.trailblazer3.preview.PreviewSchema.AlignSummary;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
+import com.team581.trailblazer3.preview.PreviewSchema.PointEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.PreviewResult;
 import com.team581.trailblazer3.preview.PreviewSchema.SegmentDescriptor;
 import com.team581.trailblazer3.preview.PreviewSchema.SweepCell;
-import com.team581.trailblazer3.runtime.Trailblazer;
-import com.team581.trailblazer3.runtime.Trailblazer.PreparedSegment;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -38,9 +44,10 @@ import org.jspecify.annotations.Nullable;
 final class AlignPreview {
   /** One press of align, step for step with the robot's AutoAlign state machine. */
   private static final class Flow {
-    private record Preparation(Pose2d start, double readyAt, Optional<PreparedSegment> plan) {}
+    private record Preparation(Pose2d start, double readyAt, Optional<PlannedPath> plan) {}
 
     final PreviewSim sim;
+    final Pose2d frame;
     final Pose2d start;
     int preparations;
     int droppedPlans;
@@ -50,6 +57,9 @@ final class AlignPreview {
     double aligned = Double.NaN;
     double maxSeconds = MAX_SECONDS;
 
+    /** When set, collects every other loop's position, for drawing other instances' runs. */
+    @Nullable List<PointEntry> track;
+
     private final AutoSegment direct;
     private final AutoSegment toWait;
     private final AutoSegment fromWait;
@@ -58,9 +68,13 @@ final class AlignPreview {
     private final Map<AutoSegment, List<Integer>> capturedLines;
     private final Map<AutoSegment, AutoSegment> authored = new HashMap<>();
     private final @Nullable Integer declarationLine;
-    private final Trailblazer follower;
+    private final Follower follower;
     private final Map<AutoSegment, Preparation> prepared = new HashMap<>();
     private Optional<AutoSegment> active = Optional.empty();
+
+    /** Trailblazer's lead: how many loops the last plan took, so a moving press plans from ahead */
+    private int planLoops = 1;
+
     private String state = "PLANNING";
     private boolean firstPreparation = true;
     private double failedAt = Double.NaN;
@@ -68,31 +82,30 @@ final class AlignPreview {
     Flow(
         AlignPath path,
         Alliance alliance,
+        FieldGeometry field,
         RobotProfile profile,
         FieldClearance clearance,
         AlignOptions options,
         double startX,
         double startY,
-        Pose2d frame,
         List<PreviewSchema.DisturbanceEvent> disturbances,
-        List<DiagnosticEntry> diagnostics,
         String sourceText,
         boolean recording,
         Map<AutoSegment, List<Integer>> capturedLines,
         @Nullable Integer declarationLine,
         Runnable checkCancelled) {
-      direct = field(path.direct(), alliance);
-      toWait = path.waits() ? field(path.toWait(), alliance) : direct;
-      fromWait = path.waits() ? field(path.fromWait(), alliance) : direct;
+      direct = path.direct().forAlliance(alliance, field);
+      toWait = path.waits() ? path.toWait().forAlliance(alliance, field) : direct;
+      fromWait = path.waits() ? path.fromWait().forAlliance(alliance, field) : direct;
       this.clearance = clearance;
       this.options = options;
       this.capturedLines = capturedLines;
       this.declarationLine = declarationLine;
-      var position = inFrame(frame, startX, startY);
+      frame = approachFrame(path, alliance, field);
       var finalHeading = direct.goals().get(direct.goals().size() - 1).pose().getRotation();
       start =
           new Pose2d(
-              position.getTranslation(),
+              inFrame(frame, startX, startY).getTranslation(),
               finalHeading.plus(Rotation2d.fromDegrees(options.startHeadingDegrees())));
       double dt = options.loopMs() / 1000.0;
       sim =
@@ -102,7 +115,7 @@ final class AlignPreview {
               dt,
               start,
               disturbances,
-              diagnostics,
+              new ArrayList<>(),
               sourceText,
               recording,
               checkCancelled);
@@ -114,9 +127,7 @@ final class AlignPreview {
                     toTarget.getAngle().plus(Rotation2d.fromDegrees(options.speedAngleDegrees())));
         sim.speeds = new ChassisSpeeds(velocity.getX(), velocity.getY(), 0);
       }
-      follower =
-          new Trailblazer(
-              () -> sim.simTime, profile.spec(), profile.calibration(), dt, Optional.of(clearance));
+      follower = new Follower(profile.config(), dt);
       authored.put(direct, path.direct());
       authored.put(toWait, path.toWait());
       authored.put(fromWait, path.fromWait());
@@ -141,7 +152,7 @@ final class AlignPreview {
               new DiagnosticEntry(
                   "WARNING",
                   "PLAN_DROPPED",
-                  "Plan dropped: robot moved %.2f m while planning"
+                  "Plan dropped: robot was %.2f m from where the plan starts"
                       .formatted(
                           existing.start().getTranslation().getDistance(pose.getTranslation())),
                   segment.id(),
@@ -170,10 +181,6 @@ final class AlignPreview {
               declarationLine);
       int index = segment.equals(fromWait) && !segment.equals(direct) ? 1 : 0;
       sim.beginSegment(segment, index, source, pose, follower);
-    }
-
-    private AutoSegment field(AutoSegment blue, Alliance alliance) {
-      return blue.forAlliance(alliance, PreviewRunner.FIELD_2026);
     }
 
     private boolean isActive(AutoSegment segment) {
@@ -205,12 +212,14 @@ final class AlignPreview {
           };
     }
 
-    private Preparation prepare(AutoSegment segment, Pose2d pose) {
+    /** Trailblazer.plan with the robot's speeds: plans from where the robot will be when ready. */
+    private Preparation prepare(AutoSegment segment, Pose2d measured) {
       preparations++;
+      var pose = Trailblazer.predict(measured, sim.speeds, planLoops * sim.dt);
       long startNs = System.nanoTime();
-      Optional<PreparedSegment> plan;
+      Optional<PlannedPath> plan;
       try {
-        plan = Optional.of(follower.prepare(segment, clearance, pose));
+        plan = Optional.of(follower.plan(segment, clearance, pose));
       } catch (RuntimeException ex) {
         plan = Optional.empty();
         failedAt = sim.simTime;
@@ -232,6 +241,8 @@ final class AlignPreview {
           options.extraComputeMs() + (firstPreparation && options.coldJvm() ? COLD_JVM_MS : 0.0);
       firstPreparation = false;
       double loops = Math.max(1.0, Math.ceil(latencyMs / options.loopMs()));
+      // Trailblazer times each plan when it first sees it done, and leads the next one by that
+      planLoops = (int) Math.min(10.0, loops);
       var preparation = new Preparation(pose, sim.simTime + loops * sim.dt - 1e-9, plan);
       prepared.put(segment, preparation);
       return preparation;
@@ -255,11 +266,17 @@ final class AlignPreview {
     void simulate() {
       sim.applyStartOffsets();
       sim.setState(state);
+      int loop = 0;
       while (sim.simTime <= maxSeconds) {
         nextState();
         sim.setState(state);
         whileInState();
         var tick = sim.tick(mechanismReady() ? direct.id() : toWait.id(), 0);
+        if (track != null && loop++ % 2 == 0) {
+          track.add(
+              new PointEntry(
+                  PreviewSchema.round6(sim.pose.getX()), PreviewSchema.round6(sim.pose.getY())));
+        }
         if (!Double.isNaN(aligned) && sim.simTime >= aligned + SETTLE_AFTER_ALIGNED_SECONDS) {
           break;
         }
@@ -295,8 +312,8 @@ final class AlignPreview {
   private static final double COLD_JVM_MS = 38.0;
 
   /** The approach frame: origin at the final pose, +x pointing along the path's last approach. */
-  private static Pose2d approachFrame(AlignPath path, Alliance alliance) {
-    var goals = path.direct().forAlliance(alliance, PreviewRunner.FIELD_2026).goals();
+  private static Pose2d approachFrame(AlignPath path, Alliance alliance, FieldGeometry field) {
+    var goals = path.direct().forAlliance(alliance, field).goals();
     var end = goals.get(goals.size() - 1).pose();
     if (goals.size() < 2) {
       return end;
@@ -305,10 +322,26 @@ final class AlignPreview {
     return delta.getNorm() < 1e-6 ? end : new Pose2d(end.getTranslation(), delta.getAngle());
   }
 
+  private static Pose2d forAlliance(Pose2d blue, Alliance alliance, FieldGeometry field) {
+    return alliance == Alliance.Blue ? blue : field.flipPose(blue);
+  }
+
   private static Pose2d inFrame(Pose2d frame, double x, double y) {
     return new Pose2d(
         frame.getTranslation().plus(new Translation2d(x, y).rotateBy(frame.getRotation())),
         frame.getRotation());
+  }
+
+  private static Optional<List<AlignPath>> paths(@Nullable Object value) {
+    if (value instanceof AlignPath path) {
+      return Optional.of(ImmutableList.of(path));
+    }
+    if (value instanceof List<?> list
+        && !list.isEmpty()
+        && list.stream().allMatch(AlignPath.class::isInstance)) {
+      return Optional.of(list.stream().map(AlignPath.class::cast).toList());
+    }
+    return Optional.empty();
   }
 
   private static @Nullable Double round(double seconds) {
@@ -319,11 +352,12 @@ final class AlignPreview {
   private static List<SweepCell> sweep(
       AlignPath path,
       Alliance alliance,
+      FieldGeometry field,
       RobotProfile profile,
       FieldClearance clearance,
       AlignOptions options,
-      Pose2d frame,
       Runnable checkCancelled) {
+    Pose2d frame = approachFrame(path, alliance, field);
     List<SweepCell> cells = new ArrayList<>();
     for (double x = -5.1; x <= 1.2 + 1e-9; x += SWEEP_STEP_METERS) {
       for (double y = -3.9; y <= 3.9 + 1e-9; y += SWEEP_STEP_METERS) {
@@ -336,14 +370,13 @@ final class AlignPreview {
               new Flow(
                   path,
                   alliance,
+                  field,
                   profile,
                   clearance,
                   options,
                   x,
                   y,
-                  frame,
                   ImmutableList.of(),
-                  new ArrayList<>(),
                   "",
                   false,
                   ImmutableMap.of(),
@@ -359,27 +392,27 @@ final class AlignPreview {
     return cells;
   }
 
-  /** Finds the align paths a class declares: static {@link AlignPath} fields or enum constants. */
-  static Map<String, AlignPath> extractTargets(Class<?> cls) {
-    Map<String, AlignPath> targets = new LinkedHashMap<>();
+  /**
+   * Finds the align targets a class declares, each with its placements: static {@link AlignPath}
+   * fields or lists, or enum constants holding one.
+   */
+  static Map<String, List<AlignPath>> extractTargets(Class<?> cls) {
+    Map<String, List<AlignPath>> targets = new LinkedHashMap<>();
     try {
       for (Field field : cls.getDeclaredFields()) {
-        if (Modifier.isStatic(field.getModifiers()) && field.getType() == AlignPath.class) {
+        if (Modifier.isStatic(field.getModifiers()) && !field.isEnumConstant()) {
           field.setAccessible(true);
-          if (field.get(null) instanceof AlignPath path) {
-            targets.put(field.getName(), path);
-          }
+          paths(field.get(null)).ifPresent(paths -> targets.put(field.getName(), paths));
         }
       }
       Object[] constants = cls.getEnumConstants();
       if (constants != null) {
         for (Object constant : constants) {
           for (Field field : cls.getDeclaredFields()) {
-            if (!Modifier.isStatic(field.getModifiers()) && field.getType() == AlignPath.class) {
+            if (!Modifier.isStatic(field.getModifiers())) {
               field.setAccessible(true);
-              if (field.get(constant) instanceof AlignPath path) {
-                targets.put(((Enum<?>) constant).name(), path);
-              }
+              paths(field.get(constant))
+                  .ifPresent(paths -> targets.put(((Enum<?>) constant).name(), paths));
             }
           }
         }
@@ -394,18 +427,24 @@ final class AlignPreview {
       Class<?> cls,
       PreviewRequest request,
       Runnable checkCancelled,
-      Map<String, AlignPath> targets,
+      Map<String, List<AlignPath>> targets,
       Map<AutoSegment, List<Integer>> capturedLines,
       long startNs) {
     Alliance alliance = "Red".equalsIgnoreCase(request.alliance()) ? Alliance.Red : Alliance.Blue;
     RobotProfile profile = PreviewRunner.robotProfile(request.robotConfigId());
-    FieldClearance clearance = PreviewRunner.buildClearance(profile, alliance);
+    PreviewField field = PreviewRunner.fieldFor(cls);
+    FieldClearance clearance = PreviewRunner.buildClearance(profile, alliance, field);
     AlignOptions options = request.align();
 
     var names = new ArrayList<>(targets.keySet());
     List<SegmentDescriptor> descriptors =
         SourceSpanAnalyzer.analyze(
-            request.sourceText(), names.stream().map(name -> Map.entry(name, name)).toList());
+                request.sourceText(), names.stream().map(name -> Map.entry(name, name)).toList())
+            .stream()
+            .map(descriptor ->
+                descriptor.withLimits(
+                    targets.get(descriptor.id()).get(0).direct().limits().describe()))
+            .toList();
     String targetName = request.segmentId();
     if ((targetName == null || !targets.containsKey(targetName)) && request.cursorLine() > 0) {
       targetName =
@@ -420,7 +459,12 @@ final class AlignPreview {
               : names.get(0);
     }
     String selected = targetName;
-    AlignPath path = targets.get(selected);
+    List<AlignPath> placements = targets.get(selected);
+    AlignPath path =
+        placements.stream()
+            .filter(p -> p.name().equals(options.instance()))
+            .findFirst()
+            .orElse(placements.get(0));
     Integer declarationLine =
         descriptors.stream()
             .filter(d -> d.fieldName().equals(selected))
@@ -429,19 +473,17 @@ final class AlignPreview {
             .findFirst()
             .orElse(null);
 
-    Pose2d frame = approachFrame(path, alliance);
     var flow =
         new Flow(
             path,
             alliance,
+            field.geometry(),
             profile,
             clearance,
             options,
             options.startXMeters(),
             options.startYMeters(),
-            frame,
             request.disturbances(),
-            new ArrayList<>(),
             request.sourceText(),
             true,
             capturedLines,
@@ -449,15 +491,52 @@ final class AlignPreview {
             checkCancelled);
     flow.simulate();
 
+    List<AlignRun> others = new ArrayList<>();
+    if (options.others()) {
+      for (AlignPath other : placements) {
+        if (other == path) {
+          continue;
+        }
+        var run =
+            new Flow(
+                other,
+                alliance,
+                field.geometry(),
+                profile,
+                clearance,
+                options,
+                options.startXMeters(),
+                options.startYMeters(),
+                ImmutableList.of(),
+                "",
+                false,
+                ImmutableMap.of(),
+                null,
+                checkCancelled);
+        run.track = new ArrayList<>();
+        run.simulate();
+        others.add(new AlignRun(other.name(), run.track, round(run.aligned)));
+      }
+    }
+
     List<SweepCell> sweep =
         options.sweep()
-            ? sweep(path, alliance, profile, clearance, options, frame, checkCancelled)
+            ? sweep(path, alliance, field.geometry(), profile, clearance, options, checkCancelled)
             : ImmutableList.of();
     var summary =
         new AlignSummary(
-            targetName,
+            selected,
+            path.name(),
+            placements.stream()
+                .map(p ->
+                    new AlignInstance(
+                        p.name(),
+                        PreviewRunner.toPoseEntry(
+                            forAlliance(p.target(), alliance, field.geometry()))))
+                .toList(),
             path.waits(),
-            PreviewRunner.toPoseEntry(frame),
+            PreviewRunner.toPoseEntry(forAlliance(path.target(), alliance, field.geometry())),
+            PreviewRunner.toPoseEntry(flow.frame),
             PreviewRunner.toPoseEntry(flow.start),
             PreviewSchema.round6(options.mechanismReadyMs() / 1000.0),
             flow.preparations,
@@ -466,18 +545,20 @@ final class AlignPreview {
             round(flow.firstActivate),
             round(flow.waitArrival),
             round(flow.aligned),
-            sweep);
+            sweep,
+            others);
     return PreviewRunner.buildResult(
         cls,
         request,
         profile,
         alliance == Alliance.Red ? "Red" : "Blue",
         "SEGMENT",
-        targetName,
+        selected,
         descriptors,
         flow.start,
         flow.sim,
         startNs,
+        field.name(),
         summary);
   }
 

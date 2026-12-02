@@ -2,15 +2,17 @@ package frc.robot.auto_align;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.team581.trailblazer3.Trailblazer;
 import edu.wpi.first.hal.AllianceStationID;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.simulation.DriverStationSim;
 import frc.robot.autos.TestRobot;
-import frc.robot.autos.TrailblazerDriver;
 import frc.robot.config.CompAutoField;
+import frc.robot.robot_manager.RobotManager;
 import java.util.ArrayDeque;
 import java.util.Queue;
 import org.junit.jupiter.api.AfterEach;
@@ -20,15 +22,24 @@ import org.junit.jupiter.api.Test;
 final class AutoAlignTest {
   private static final double DT = 0.02;
 
+  /** A start 1.8 m in front of the target, past its first point, in the target's own frame. */
+  private static Pose2d behind(AutoAlignTarget target) {
+    return target
+        .finalPose(Alliance.Blue)
+        .transformBy(new Transform2d(-1.8, 0.0, Rotation2d.kZero));
+  }
+
   private final Queue<Runnable> pathTasks = new ArrayDeque<>();
   private boolean requested;
   private boolean ready;
   private final double[] time = {100.0};
-  private TrailblazerDriver driver;
+  private RobotManager robot;
+  private Trailblazer trailblazer;
+
   private AutoAlign align;
 
   private void placeRobot(Pose2d pose) {
-    driver.robot().localization.resetPose(pose);
+    robot.localization.resetPose(pose);
   }
 
   /** One robot loop: background preparation, the manager, then simple kinematics. */
@@ -38,9 +49,8 @@ final class AutoAlignTest {
     }
     align.beforePeriodic();
     align.periodic();
-    var robot = driver.robot();
     var pose = robot.localization.getPose();
-    var command = driver.trailblazer().lastResult().commandedFieldSpeeds();
+    var command = trailblazer.lastResult().commandedFieldSpeeds();
     if (align.getState() != AutoAlignState.IDLE) {
       robot.localization.resetPose(
           new Pose2d(
@@ -79,14 +89,15 @@ final class AutoAlignTest {
     DriverStationSim.setAutonomous(false);
     DriverStationSim.setEnabled(true);
     DriverStationSim.notifyNewData();
-    driver = TestRobot.driver(TestRobot.trailblazer(() -> time[0]), pathTasks::add);
-    align = new AutoAlign(driver, () -> requested, () -> ready);
+    robot = TestRobot.robotManager();
+    trailblazer = TestRobot.trailblazer(() -> time[0], pathTasks::add);
+    align = new AutoAlign(robot, trailblazer, () -> requested, () -> ready);
   }
 
   @Test
   void skipsWaitingWhenMechanismIsAlreadyReady() {
     var target = AutoAlignTarget.RIGHT_TRENCH;
-    placeRobot(CompAutoField.offset(target.waitPose(Alliance.Blue), -1.6, 0.0));
+    placeRobot(behind(target));
     requested = true;
     ready = true;
 
@@ -113,7 +124,7 @@ final class AutoAlignTest {
     requested = false;
     step();
     assertThat(align.getState()).isEqualTo(AutoAlignState.IDLE);
-    assertThat(driver.trailblazer().lastResult().commandedFieldSpeeds().vxMetersPerSecond).isZero();
+    assertThat(trailblazer.lastResult().commandedFieldSpeeds().vxMetersPerSecond).isZero();
 
     requested = true;
     step();
@@ -131,7 +142,7 @@ final class AutoAlignTest {
   @Test
   void waitsAtBeforePoseUntilMechanismReadyThenAligns() {
     var target = AutoAlignTarget.RIGHT_TRENCH;
-    placeRobot(CompAutoField.offset(target.waitPose(Alliance.Blue), -1.6, 0.0));
+    placeRobot(behind(target));
     requested = true;
     ready = false;
 
@@ -143,15 +154,15 @@ final class AutoAlignTest {
       step();
     }
     assertThat(align.getState()).isEqualTo(AutoAlignState.WAITING);
-    assertThat(driver.trailblazer().atGoal()).isTrue();
-    var held = driver.robot().localization.getPose();
+    assertThat(trailblazer.atGoal()).isTrue();
+    var held = robot.localization.getPose();
     assertThat(held.getTranslation().getDistance(target.waitPose(Alliance.Blue).getTranslation()))
         .isLessThan(0.1);
 
     ready = true;
     stepUntil(AutoAlignState.ALIGNING, 5);
     stepUntil(AutoAlignState.ALIGNED, 500);
-    var aligned = driver.robot().localization.getPose();
+    var aligned = robot.localization.getPose();
     assertThat(
             aligned.getTranslation().getDistance(target.finalPose(Alliance.Blue).getTranslation()))
         .isLessThan(0.1);

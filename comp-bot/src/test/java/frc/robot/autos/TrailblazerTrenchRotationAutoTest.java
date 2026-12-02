@@ -20,10 +20,9 @@ final class TrailblazerTrenchRotationAutoTest {
     for (var alliance : Alliance.values()) {
       double dt = 0.020;
       double[] time = {0};
-      var planner = TestTrailblazer.create(() -> time[0]);
-      var auto =
-          new TrailblazerTrenchRotationAuto(
-              TrailblazerTrenchAutoTest.testContext(planner, alliance));
+      var planner = TestRobot.trailblazer(() -> time[0]);
+      TestRobot.alliance(alliance);
+      var auto = new TrailblazerTrenchRotationAuto(TestRobot.robotManager(), planner);
       var start = auto.startPose();
       auto.robot.localization.resetPose(start);
       auto.prepareWhileDisabled(start, true, true);
@@ -34,7 +33,7 @@ final class TrailblazerTrenchRotationAutoTest {
       double peakLinearSpeed = 0;
       for (; time[0] < 14; time[0] += dt) {
         auto.periodic();
-        var result = planner.update(time[0], pose, speeds);
+        var result = planner.update(pose, speeds);
         assertNotEquals("KEEPOUT_VIOLATION", result.diagnostic());
         speeds = result.commandedFieldSpeeds();
         double linearSpeed = MathHelpers.getLinearVelocity(speeds);
@@ -72,5 +71,6 @@ final class TrailblazerTrenchRotationAutoTest {
       assertEquals(start.getY() + (alliance == Alliance.Blue ? 3 : -3), pose.getY(), 0.06);
       assertEquals(180, Math.abs(pose.getRotation().minus(start.getRotation()).getDegrees()), 3);
     }
+    TestRobot.alliance(Alliance.Blue);
   }
 }

@@ -1,65 +1,32 @@
 package com.team581.trailblazer3.math;
 
-import com.team581.trailblazer3.config.TrailblazerConfig;
-import com.team581.trailblazer3.model.EmpiricalDriveCalibration;
-import com.team581.trailblazer3.model.MotionLimits;
-import com.team581.trailblazer3.model.RobotDrivetrainSpec;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.TrailblazerConfig;
 import edu.wpi.first.math.MathUtil;
 
 /**
- * Calculated drivetrain limits with optional segment caps.
+ * Limits calculated from a {@link TrailblazerConfig}, capped by a segment's limits. Nothing here is
+ * tuned by hand; the fixed factors (0.91, 0.85, 0.90, 0.50, ...) are safety margins of the model.
  *
- * @param robot source physical drivetrain specs (dimensions, mass, inertia, gear ratios, and motor
- *     models); not a derived scalar limit
- * @param maxSpeed maximum chassis translation speed allowed on this segment, in m/s; {@code
- *     min(maxWheelSpeed, segment cap)}, bounding how fast the robot center can translate across the
- *     field
- * @param maxWheelSpeed usable top wheel surface speed, in m/s; {@code 0.91 * freeSpeed}, reserving
- *     a 9% voltage/load margin so swerve modules can still steer and combine translation with
- *     rotation without saturating
- * @param freeSpeed theoretical unloaded top wheel surface speed, in m/s; {@code (nominal voltage -
- *     static friction voltage) * motor Kv * wheel radius / drive ratio}, representing the drive
- *     motors' zero-load speed at nominal battery voltage and setting the back-EMF scale for motor
- *     acceleration
- * @param braking maximum linear deceleration magnitude, in m/s²; {@code min(measured braking,
- *     segment cap)}, bounding how hard the robot can slow down for corners, goals, or barriers
- *     without skidding or overshooting
- * @param friction carpet traction acceleration envelope, in m/s²; measured acceleration limit
- *     before the tires break traction and slip (shared across translation, cornering, and rotation)
- * @param lateral maximum cornering (centripetal) acceleration, in m/s²; {@code 0.85 * friction},
- *     capping path corner speed ({@code v² * curvature <= lateral}) with a 15% traction margin so
- *     the robot does not slide wide in turns
- * @param maxOmega maximum chassis yaw rotation speed around the robot center, in rad/s; {@code
- *     min(0.85 * maxWheelSpeed / moduleRadius, segment cap)}, keeping the outermost module within
- *     85% of {@code maxWheelSpeed} during pure spinning
- * @param maxAlpha maximum chassis yaw angular acceleration, in rad/s²; {@code min(0.85 * mass *
- *     min(motor launch acceleration / 0.90, friction) * moduleRadius / yaw inertia, segment cap)},
- *     bounding how quickly the robot can spin up or slow its rotation given its yaw inertia, module
- *     lever arm, and available motor/tire force
- * @param turnRate maximum path-direction change rate for curved paths, in rad/s; {@code min(0.5 *
- *     modeled steer free speed, 0.50 / (lag + period / 2))}, capping corner speed ({@code v *
- *     curvature <= turnRate}) so the swerve steer modules and drive response lag can keep up with
- *     tight turns
- * @param lag measured first-order drive response time constant, in seconds; characterizes how long
- *     wheel speed takes to respond to a velocity command, used for lookahead prediction and
- *     feedback gain sizing
- * @param moduleRadius largest distance from the robot center to any swerve module center, in
- *     meters; the longest rotational lever arm, converting between chassis yaw rate ({@code rad/s})
- *     and outermost module linear speed ({@code omega * moduleRadius} in {@code m/s})
- * @param inertiaShare yaw-inertia-to-module-inertia ratio, dimensionless ({@code 0} to {@code 1});
- *     {@code min(1, 4 * yaw inertia / (mass * sum(module radius²)))}, scaling how much tire
- *     traction is consumed by angular acceleration ({@code inertiaShare * moduleRadius * alpha})
- *     based on how concentrated the robot's mass is relative to its module footprint
- * @param accelerationCeiling optional segment cap on forward linear acceleration, in m/s²; {@code
- *     Double.POSITIVE_INFINITY} defers to the speed-dependent drive motor torque model and carpet
- *     traction
- * @param headingP proportional heading-error feedback gain, in 1/s ({@code (rad/s) / rad});
- *     commands corrective chassis angular velocity per radian of heading error
- * @param headingD derivative angular-velocity-error damping gain, dimensionless ({@code (rad/s) /
- *     (rad/s)}); scales corrective spin opposing angular-rate error to damp heading overshoot
+ * @param robot the robot facts these were calculated from
+ * @param maxSpeed top chassis speed, in m/s ({@code min(maxWheelSpeed, segment cap)})
+ * @param maxWheelSpeed usable wheel speed, in m/s ({@code 0.91 * freeSpeed})
+ * @param freeSpeed unloaded wheel speed at nominal voltage, in m/s
+ * @param braking hardest braking, in m/s² ({@code min(carpet braking, segment cap)})
+ * @param friction acceleration before the wheels slip, in m/s²
+ * @param lateral cornering acceleration, in m/s² ({@code 0.85 * friction})
+ * @param maxOmega top turn rate, in rad/s
+ * @param maxAlpha top turn acceleration, in rad/s²
+ * @param turnRate fastest the path direction can change, in rad/s
+ * @param lag drive response time, in s
+ * @param moduleRadius farthest module from robot center, in m
+ * @param inertiaShare how much traction turning acceleration uses, 0 to 1
+ * @param accelerationCeiling segment acceleration cap, in m/s² (infinite when uncapped)
+ * @param headingP heading error gain, in 1/s
+ * @param headingD heading rate damping
  */
 public record DrivetrainLimits(
-    RobotDrivetrainSpec robot,
+    TrailblazerConfig.Robot robot,
     double maxSpeed,
     double maxWheelSpeed,
     double freeSpeed,
@@ -75,38 +42,131 @@ public record DrivetrainLimits(
     double accelerationCeiling,
     double headingP,
     double headingD) {
+  /** Controller response = this many drive lags; picked when the controller was designed. */
+  private static final double HEADING_RESPONSE_MULTIPLIER = 3;
+
+  private static final double TRANSLATION_RESPONSE_MULTIPLIER = 4;
+  private static final double MIN_TRANSLATION_RESPONSE_SECONDS = 0.12;
+
+  /** Calculates the robot's limits, then applies a segment's caps. */
   public static DrivetrainLimits derive(
-      RobotDrivetrainSpec robot,
-      EmpiricalDriveCalibration calibration,
-      double nominalDt,
-      MotionLimits caps) {
-    return TrailblazerConfig.deriveLimits(robot, calibration, nominalDt, caps);
+      TrailblazerConfig config, double nominalDt, AutoSegment.Limits caps) {
+    return derive(config, nominalDt).withCaps(caps);
   }
 
-  /** Applies segment caps to limits derived with the robot maximum profile. */
-  public DrivetrainLimits withCaps(MotionLimits caps) {
+  /** Calculates the robot's limits with no segment caps. */
+  public static DrivetrainLimits derive(TrailblazerConfig config, double nominalDt) {
+    var robot = config.robot();
+    var carpet = config.carpet();
+    var modulePositions = robot.modulePositionsMeters();
+    double radius = 0.0;
+    double squaredRadii = 0.0;
+    for (int i = 0; i < modulePositions.size(); i++) {
+      var position = modulePositions.get(i);
+      double normSq = position.dot(position);
+      squaredRadii += normSq;
+      radius = Math.max(radius, Math.sqrt(normSq));
+    }
+    double voltage = robot.driveMotor().nominalVoltageVolts;
+    double free =
+        (voltage - robot.staticFrictionVolts())
+            * robot.driveMotor().KvRadPerSecPerVolt
+            * robot.wheelRadiusMeters()
+            / robot.driveGearRatio();
+    double wheelSpeed = 0.91 * free;
+    double friction = carpet.frictionLimit();
+    double lag = carpet.driveResponseLagSeconds();
+    double raw = motorAcceleration(robot, free, 0) / 0.90;
+    double steerEffectiveVoltage =
+        Math.max(
+            0,
+            robot.steerMotor().nominalVoltageVolts
+                - Math.min(
+                    robot.staticFrictionVolts(), 0.5 * robot.steerMotor().nominalVoltageVolts));
     return new DrivetrainLimits(
         robot,
-        Math.min(maxSpeed, caps.maxVelocityMetersPerSecond()),
+        wheelSpeed,
+        wheelSpeed,
+        free,
+        carpet.maxBrakingDeceleration(),
+        friction,
+        0.85 * friction,
+        0.85 * wheelSpeed / radius,
+        0.85 * robot.massKg() * Math.min(raw, friction) * radius / robot.yawMoiKgMetersSq(),
+        Math.min(
+            0.5
+                * steerEffectiveVoltage
+                * robot.steerMotor().KvRadPerSecPerVolt
+                / robot.steerGearRatio(),
+            0.50 / (lag + nominalDt / 2)),
+        lag,
+        radius,
+        Math.min(1, 4 * robot.yawMoiKgMetersSq() / (robot.massKg() * squaredRadii)),
+        Double.POSITIVE_INFINITY,
+        carpet.headingP(),
+        carpet.headingD());
+  }
+
+  /** Heading P: the carpet gain, capped so the robot can respond within three drive lags. */
+  public static double headingGain(double headingP, double lagSeconds, double periodSeconds) {
+    return Math.min(headingP, 1 / (HEADING_RESPONSE_MULTIPLIER * (lagSeconds + periodSeconds / 2)));
+  }
+
+  /** Translation response time in seconds; its inverse is the position error gain. */
+  public static double translationResponseSeconds(double lagSeconds, double periodSeconds) {
+    return Math.max(
+        MIN_TRANSLATION_RESPONSE_SECONDS,
+        TRANSLATION_RESPONSE_MULTIPLIER * (lagSeconds + periodSeconds / 2));
+  }
+
+  /**
+   * Acceleration in m/s² the drive motors give at {@code speed}: current (limited by back EMF, slip
+   * current, battery and inverter losses) → torque → wheel force → force / mass.
+   */
+  static double motorAcceleration(TrailblazerConfig.Robot robot, double freeSpeed, double speed) {
+    var motor = robot.driveMotor();
+    double voltage = motor.nominalVoltageVolts;
+    double emf =
+        robot.staticFrictionVolts() + (voltage - robot.staticFrictionVolts()) * speed / freeSpeed;
+    double resistance = motor.rOhms;
+    double batteryResistance = 0.018;
+    double inverterEfficiency = 0.95;
+    double current =
+        Math.min(
+            robot.slipCurrentAmps(),
+            Math.max(0, voltage - emf) / (resistance + 4 * batteryResistance / inverterEfficiency));
+    return 0.90
+        * 4
+        * 0.90
+        * robot.driveGearRatio()
+        * motor.KtNMPerAmp
+        * Math.max(0, current - motor.freeCurrentAmps)
+        / (robot.massKg() * robot.wheelRadiusMeters());
+  }
+
+  /** Applies a segment's caps; infinite caps leave the robot's limits as they are. */
+  public DrivetrainLimits withCaps(AutoSegment.Limits caps) {
+    return new DrivetrainLimits(
+        robot,
+        Math.min(maxSpeed, caps.maxSpeed()),
         maxWheelSpeed,
         freeSpeed,
-        Math.min(braking, caps.maxBrakingMetersPerSecondSquared()),
+        Math.min(braking, caps.maxBraking()),
         friction,
         lateral,
-        Math.min(maxOmega, caps.maxAngularVelocityRadiansPerSecond()),
-        Math.min(maxAlpha, caps.maxAngularAccelerationRadiansPerSecondSquared()),
+        Math.min(maxOmega, caps.maxAngularSpeed()),
+        Math.min(maxAlpha, caps.maxAngularAcceleration()),
         turnRate,
         lag,
         moduleRadius,
         inertiaShare,
-        Math.min(accelerationCeiling, caps.maxAccelerationMetersPerSecondSquared()),
+        Math.min(accelerationCeiling, caps.maxAcceleration()),
         headingP,
         headingD);
   }
 
   public double acceleration(double speed) {
-    return Math.min(
-        accelerationCeiling, TrailblazerConfig.motorAcceleration(robot, freeSpeed, speed));
+    return Math.min(accelerationCeiling, motorAcceleration(robot, freeSpeed, speed));
   }
 
   public double availableTraction(double omega, double alpha) {

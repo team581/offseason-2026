@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ctre.phoenix6.swerve.SwerveRequest;
 import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
-import com.team581.trailblazer3.model.TickResult.VelocityStep;
+import com.team581.trailblazer3.TickResult.VelocityStep;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
@@ -13,12 +13,17 @@ import edu.wpi.first.wpilibj.simulation.DriverStationSim;
 import frc.robot.config.CompAutoField;
 import frc.robot.swerve.SwerveState;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Queue;
 import org.junit.jupiter.api.Test;
 
 final class TeleopTrajectoryTest {
   // Package-private in frc.robot.swerve, so compare by name.
   private static final String INTERPOLATED = "InterpolatedTrajectoryRequest";
+
+  private static Pose2d ahead(Pose2d pose, double meters) {
+    return new Pose2d(pose.getX() + meters, pose.getY(), pose.getRotation());
+  }
 
   private static void disable() {
     DriverStationSim.setEnabled(false);
@@ -61,54 +66,98 @@ final class TeleopTrajectoryTest {
   }
 
   @Test
-  void activateFromMeasuredContinuesFromMeasuredSpeed() {
-    double[] time = {10.0};
-    var planner = TestTrailblazer.create(() -> time[0]);
+  void movingRobotIsPlannedFromWhereItWillBeWhenThePlanIsReady() {
+    Queue<Runnable> tasks = new ArrayDeque<>();
+    double[] time = {0.0};
+    var planner = TestRobot.trailblazer(() -> time[0], tasks::add);
+    var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
     var start = TrailblazerTrenchAuto.START;
-    var moving = new ChassisSpeeds(-2.0, 0.0, 0.0);
-    var segment = CompAutoField.segment(TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT, Alliance.Blue);
-    var prepared = planner.prepare(segment, CompAutoField.clearance(Alliance.Blue), start);
+    var moving = new ChassisSpeeds(1.5, 0.0, 0.0);
 
-    // Run an earlier segment from rest so the follower has a previous command near zero.
-    planner.activate(prepared);
-    planner.update(time[0], start, new ChassisSpeeds());
+    // 1.5 m/s is 3 cm a loop, more than a plan allows: it is planned from one loop ahead.
+    planner.plan(segment, Alliance.Blue, start, moving);
+    tasks.poll().run();
     time[0] += 0.02;
-
-    planner.activateFromMeasured(prepared);
-    assertThat(prepared.acceptsStart(start)).isTrue();
-    var fromMotion = planner.update(time[0], start, moving).commandedFieldSpeeds();
-
-    time[0] += 0.02;
-    planner.activateFromMeasured(prepared);
-    var fromRest = planner.update(time[0], start, new ChassisSpeeds()).commandedFieldSpeeds();
-
-    assertThat(fromMotion.vxMetersPerSecond).isLessThan(-1.5);
-    assertThat(Math.abs(fromRest.vxMetersPerSecond)).isLessThan(0.5);
+    var nextLoop = ahead(start, 0.03);
+    assertThat(planner.isReady(segment, Alliance.Blue, nextLoop)).isTrue();
+    planner.plan(segment, Alliance.Blue, nextLoop, moving);
+    assertThat(tasks).isEmpty();
   }
 
   @Test
-  void stalePreparationIsNotUsedAndIsPreparedAgainFromCurrentPose() {
-    var planner = TestTrailblazer.create();
+  void slowPlansAreLedByHowLongTheLastOneTook() {
     Queue<Runnable> tasks = new ArrayDeque<>();
-    var preparer = new SegmentPreparer(planner, Alliance.Blue, tasks::add);
+    double[] time = {0.0};
+    var planner = TestRobot.trailblazer(() -> time[0], tasks::add);
     var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
+    var start = TrailblazerTrenchAuto.START;
+    var moving = new ChassisSpeeds(1.5, 0.0, 0.0);
+
+    // The first plan takes three loops, so the robot has passed where it was planned from.
+    planner.plan(segment, Alliance.Blue, start, moving);
+    tasks.poll().run();
+    time[0] += 0.06;
+    var late = ahead(start, 0.09);
+    assertThat(planner.isReady(segment, Alliance.Blue, late)).isFalse();
+
+    // The next one is planned three loops ahead, and is ready where the robot gets to.
+    planner.plan(segment, Alliance.Blue, late, moving);
+    tasks.poll().run();
+    time[0] += 0.06;
+    assertThat(planner.isReady(segment, Alliance.Blue, ahead(late, 0.09))).isTrue();
+  }
+
+  @Test
+  void stalePlanIsNotUsedAndIsPlannedAgainFromCurrentPose() {
+    Queue<Runnable> tasks = new ArrayDeque<>();
+    var planner = TestRobot.trailblazer(() -> 0, tasks::add);
+    var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
+    var segments = List.of(segment);
     Pose2d start = TrailblazerTrenchAuto.START;
     Pose2d moved = CompAutoField.offset(start, -0.4, 0.0);
 
-    assertThat(preparer.request(segment, start)).isTrue();
-    assertThat(preparer.readyFrom(segment, start)).isEmpty();
+    planner.plan(segment, Alliance.Blue, start);
+    assertThat(tasks).hasSize(1);
+    assertThat(planner.isReady(segment, Alliance.Blue, start)).isFalse();
     tasks.poll().run();
-    assertThat(preparer.readyFrom(segment, start)).isPresent();
-    assertThat(preparer.request(segment, start)).isFalse();
+    assertThat(planner.isReady(segment, Alliance.Blue, start)).isTrue();
+    planner.plan(segment, Alliance.Blue, start);
+    assertThat(tasks).isEmpty();
 
-    // Robot moved: the finished preparation is stale and must not be used.
-    assertThat(preparer.readyFrom(segment, moved)).isEmpty();
-    assertThat(preparer.request(segment, moved)).isTrue();
-    assertThat(preparer.hasPending()).isTrue();
+    // Robot moved: the finished plan is stale and must not be used.
+    assertThat(planner.isReady(segment, Alliance.Blue, moved)).isFalse();
+    planner.plan(segment, Alliance.Blue, moved);
+    assertThat(planner.isPlanning(segments)).isTrue();
     tasks.poll().run();
-    var ready = preparer.readyFrom(segment, moved);
-    assertThat(ready).isPresent();
-    assertThat(ready.orElseThrow().segment().acceptsStart(moved)).isTrue();
+    assertThat(planner.isReady(segment, Alliance.Blue, moved)).isTrue();
+  }
+
+  @Test
+  void stoppingBeforeDrivingContinuesFromMeasuredSpeed() {
+    double[] time = {10.0};
+    var planner = TestRobot.trailblazer(() -> time[0]);
+    var start = TrailblazerTrenchAuto.START;
+    var moving = new ChassisSpeeds(-2.0, 0.0, 0.0);
+    var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
+    planner.plan(segment, Alliance.Blue, start);
+    assertThat(planner.isReady(segment, Alliance.Blue, start)).isTrue();
+
+    // Run the segment from rest so the follower has a previous command near zero.
+    planner.drive(segment, Alliance.Blue);
+    planner.update(start, new ChassisSpeeds());
+    time[0] += 0.02;
+
+    planner.stop();
+    planner.drive(segment, Alliance.Blue);
+    var fromMotion = planner.update(start, moving).commandedFieldSpeeds();
+
+    time[0] += 0.02;
+    planner.stop();
+    planner.drive(segment, Alliance.Blue);
+    var fromRest = planner.update(start, new ChassisSpeeds()).commandedFieldSpeeds();
+
+    assertThat(fromMotion.vxMetersPerSecond).isLessThan(-1.5);
+    assertThat(Math.abs(fromRest.vxMetersPerSecond)).isLessThan(0.5);
   }
 
   @Test

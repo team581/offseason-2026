@@ -6,21 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import com.google.common.collect.ImmutableList;
+import com.team581.trailblazer3.TickResult.RuntimeStatus;
+import com.team581.trailblazer3.TrailblazerConfig.Carpet;
+import com.team581.trailblazer3.TrailblazerConfig.Robot;
+import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.FieldGeometry;
+import com.team581.trailblazer3.field.FieldGeometry.Symmetry;
 import com.team581.trailblazer3.math.DrivetrainLimits;
+import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.HeadingPlanner;
 import com.team581.trailblazer3.math.HeadingSchedule;
 import com.team581.trailblazer3.math.PathBuilder;
-import com.team581.trailblazer3.model.EmpiricalDriveCalibration;
-import com.team581.trailblazer3.model.FieldClearance;
-import com.team581.trailblazer3.model.FieldGeometry;
-import com.team581.trailblazer3.model.FieldSymmetry;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.HeadingPlan;
-import com.team581.trailblazer3.model.MotionLimits;
-import com.team581.trailblazer3.model.RobotDrivetrainSpec;
-import com.team581.trailblazer3.model.TickResult.RuntimeStatus;
 import com.team581.trailblazer3.preview.PreviewRunner;
-import com.team581.trailblazer3.runtime.Trailblazer;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -43,17 +40,17 @@ final class TrailblazerTest {
     Pose2d pose = Pose2d.kZero;
     ChassisSpeeds speed = new ChassisSpeeds();
     final double maxAccel;
-    final Trailblazer planner;
+    final Follower planner;
 
     Simulation(double dt) {
-      this(dt, new EmpiricalDriveCalibration(5, 3, 0.040));
+      this(dt, new Carpet(5, 3, 0.040, 8, 0.4));
     }
 
-    Simulation(double dt, EmpiricalDriveCalibration calibration) {
+    Simulation(double dt, Carpet carpet) {
       this.dt = dt;
-      this.maxAccel = calibration.frictionLimit();
+      this.maxAccel = carpet.frictionLimit();
       var robot =
-          new RobotDrivetrainSpec(
+          new Robot(
               45,
               4,
               0.047,
@@ -68,7 +65,11 @@ final class TrailblazerTest {
               DCMotor.getKrakenX44Foc(1),
               80,
               0.20);
-      planner = new Trailblazer(() -> time, robot, calibration, dt);
+      planner = new Follower(new TrailblazerConfig(robot, carpet), dt);
+    }
+
+    void activate(AutoSegment segment) {
+      planner.activate(segment, null);
     }
 
     void step() {
@@ -109,10 +110,14 @@ final class TrailblazerTest {
   @Test
   void adjacentFilletsFitToleranceAndShareTangent() {
     var goals =
-        ImmutableList.of(
-            Goal.through(new Translation2d(1, 0)).within(0.30),
-            Goal.through(new Translation2d(1, 0.20)).within(0.30),
-            Goal.stop(pose(2, 0.20, 0)));
+        Trailblazer.segment("adjacent-fillets")
+            .through(1, 0)
+            .within(0.30)
+            .through(1, 0.20)
+            .within(0.30)
+            .stopAt(pose(2, 0.20, 0))
+            .build()
+            .goals();
     var path = PathBuilder.build(Translation2d.kZero, goals, 3);
     assertEquals(5, path.pieces().size());
     for (int i = 0; i < 2; i++) {
@@ -137,7 +142,7 @@ final class TrailblazerTest {
   @Test
   void clearanceGatedTurnDelaysRotationUntilClearAndLogsKeepoutViolation() {
     var robot =
-        new RobotDrivetrainSpec(
+        new Robot(
             55.0,
             4.5,
             0.048,
@@ -154,7 +159,7 @@ final class TrailblazerTest {
             0.18);
     var clearance =
         new FieldClearance(
-            new FieldGeometry(16.5, 8.2, FieldSymmetry.ROTATIONAL_180),
+            new FieldGeometry(16.5, 8.2, Symmetry.ROTATIONAL_180),
             0.40,
             0.40,
             0.04,
@@ -162,11 +167,9 @@ final class TrailblazerTest {
 
     double[] time = {0.0};
     var validPlanner =
-        new Trailblazer(() -> time[0], robot, new EmpiricalDriveCalibration(4.5, 2.5, 0.04), 0.02);
+        new Follower(new TrailblazerConfig(robot, new Carpet(4.5, 2.5, 0.04, 8, 0.4)), 0.02);
     validPlanner.activate(
-        Trailblazer.segment("auto-delayed-turn")
-            .stopAt(pose(2, 3, 0), Goal::counterClockwise)
-            .build(),
+        Trailblazer.segment("auto-delayed-turn").stopAt(pose(2, 3, 0)).counterClockwise().build(),
         clearance);
     Pose2d currentPose = pose(2.0, 0.50, 180);
     ChassisSpeeds currentSpeeds = new ChassisSpeeds();
@@ -192,11 +195,9 @@ final class TrailblazerTest {
 
     time[0] = 0.0;
     var parallelPlanner =
-        new Trailblazer(() -> time[0], robot, new EmpiricalDriveCalibration(4.5, 2.5, 0.04), 0.02);
+        new Follower(new TrailblazerConfig(robot, new Carpet(4.5, 2.5, 0.04, 8, 0.4)), 0.02);
     parallelPlanner.activate(
-        Trailblazer.segment("parallel-turn")
-            .stopAt(pose(5.0, 0.50, 0), Goal::counterClockwise)
-            .build(),
+        Trailblazer.segment("parallel-turn").stopAt(pose(5.0, 0.50, 0)).counterClockwise().build(),
         clearance);
     Pose2d parallelPose = pose(2.0, 0.50, 180);
     ChassisSpeeds parallelSpeeds = new ChassisSpeeds();
@@ -225,12 +226,14 @@ final class TrailblazerTest {
     var sim = new Simulation(0.020);
     Pose2d loopOrigin = pose(1.0, 1.0, 40.0);
     sim.pose = loopOrigin;
-    sim.planner.activate(
+    sim.activate(
         Trailblazer.segment("closed-loop")
-            .through(3.0, 1.0, g -> g.faceDegrees(0))
+            .through(3.0, 1.0)
+            .face(0)
             .through(pose(4.0, 2.5, 90))
             .mark(Marker.INTERMEDIATE)
-            .through(2.0, 2.5, g -> g.faceDegrees(180))
+            .through(2.0, 2.5)
+            .face(180)
             .stopAt(loopOrigin)
             .mark(Marker.FINISH)
             .build());
@@ -257,14 +260,20 @@ final class TrailblazerTest {
 
   @Test
   void curvedSegmentTracksWithoutRelatchingUnderSlowJitteryLoops() {
-    var robot = PreviewRunner.robotProfile("581").spec();
-    var calibration = com.team581.trailblazer3.config.TrailblazerConfig.COMP;
+    var config = PreviewRunner.robotProfile("581").config();
+    var calibration = config.carpet();
     double nominalDt = 0.020;
     var segment =
         Trailblazer.segment("jitter-curve")
-            .through(pose(2.0, 0.0, 0.0), 0.25, 15)
-            .through(pose(3.2, -1.1, -60.0), 0.30, 10)
-            .through(pose(3.2, -2.2, -100.0), 0.55, 14)
+            .through(pose(2.0, 0.0, 0.0))
+            .within(0.25)
+            .headingTolerance(15)
+            .through(pose(3.2, -1.1, -60.0))
+            .within(0.30)
+            .headingTolerance(10)
+            .through(pose(3.2, -2.2, -100.0))
+            .within(0.55)
+            .headingTolerance(14)
             .stopAt(pose(2.5, -2.8, -160.0))
             .build();
     var builtPath =
@@ -275,8 +284,8 @@ final class TrailblazerTest {
     double[] jitterPattern = {0.035, 0.052, 0.041, 0.068, 0.032, 0.048, 0.145, 0.055, 0.038, 0.163};
 
     double[] time = {0.0};
-    var planner = new Trailblazer(() -> time[0], robot, calibration, nominalDt);
-    planner.activate(segment);
+    var planner = new Follower(config, nominalDt);
+    planner.activate(segment, null);
     Pose2d pose = Pose2d.kZero;
     ChassisSpeeds measured = new ChassisSpeeds();
     ChassisSpeeds command = new ChassisSpeeds();
@@ -323,14 +332,17 @@ final class TrailblazerTest {
   void faceHubAimsRearShooterOnBothAlliancesAndSettlesAtStop() {
     var field =
         new FieldGeometry(
-            FieldUtil.FIELD_LENGTH_X, FieldUtil.FIELD_WIDTH_Y, FieldSymmetry.ROTATIONAL_180);
+            FieldUtil.FIELD_LENGTH_X, FieldUtil.FIELD_WIDTH_Y, Symmetry.ROTATIONAL_180);
     var blueSegment =
-        Trailblazer.segment("face-hub-stop").stopAt(3.35, 2.58, Goal::faceHub).build();
+        Trailblazer.segment("face-hub-stop")
+            .stopAt(new Translation2d(3.35, 2.58))
+            .faceHub()
+            .build();
     for (var alliance : Alliance.values()) {
       var sim = new Simulation(0.020);
       Pose2d start = pose(4.65, 2.58, 180.0);
       sim.pose = alliance == Alliance.Blue ? start : field.flipPose(start);
-      sim.planner.activate(blueSegment.forAlliance(alliance, field));
+      sim.activate(blueSegment.forAlliance(alliance, field));
       sim.untilGoal();
       Translation2d hub =
           alliance == Alliance.Blue
@@ -344,7 +356,7 @@ final class TrailblazerTest {
 
   @Test
   void fieldClearanceRejectsFootprintOverlap() {
-    var field = new FieldGeometry(12, 7, FieldSymmetry.ROTATIONAL_180);
+    var field = new FieldGeometry(12, 7, Symmetry.ROTATIONAL_180);
     var keepout =
         ImmutableList.of(
             new Translation2d(4, 3),
@@ -359,11 +371,27 @@ final class TrailblazerTest {
   @Test
   void finishThroughKeepsMovingAfterMarkerAndStopsOnOverrun() {
     var sim = new Simulation(0.020);
-    sim.planner.activate(
+    // The builder has no overrun option; build the 1.5 m overrun finish directly.
+    var builderFinish =
         Trailblazer.segment("finish-through")
-            .addGoal(Goal.finishThrough(new Translation2d(1.5, 0), 0.8, 1.5))
+            .finishThrough(new Translation2d(1.5, 0), 0.8)
             .mark(Marker.FINISH)
-            .build());
+            .build()
+            .goals()
+            .get(0);
+    var finish =
+        new Goal(
+            builderFinish.pose(),
+            builderFinish.passType(),
+            builderFinish.withinMeters(),
+            builderFinish.passSpeed(),
+            1.5,
+            builderFinish.finishTolerance(),
+            builderFinish.marker(),
+            builderFinish.heading());
+    sim.activate(
+        new AutoSegment(
+            "finish-through", AutoSegment.Limits.ROBOT_MAXIMUM, ImmutableList.of(finish)));
     sim.untilGoal();
     assertThat(sim.planner.passedMarker(Marker.FINISH)).isTrue();
     assertThat(sim.speed.vxMetersPerSecond).isGreaterThan(0.60);
@@ -377,13 +405,16 @@ final class TrailblazerTest {
   @Test
   void hardGateBlocksMarkerUntilHeadingReady() {
     var sim = new Simulation(0.020);
-    var hold = HeadingPlan.to(Rotation2d.k180deg).gate(HeadingPlan.GatePolicy.HARD);
-    sim.planner.activate(
+    var segment =
         Trailblazer.segment("gate")
-            .addGoal(
-                Goal.through(new Translation2d(0.50, 0)).heading(hold).mark(Marker.INTERMEDIATE))
-            .addGoal(Goal.stop(pose(1.50, 0, 180)))
-            .build());
+            .through(0.50, 0)
+            .face(180)
+            .waitForHeading()
+            .mark(Marker.INTERMEDIATE)
+            .stopAt(pose(1.50, 0, 180))
+            .build();
+    assertEquals(HeadingPlan.GatePolicy.HARD, segment.goals().get(0).heading().gate());
+    sim.activate(segment);
     sim.step();
     assertThat(sim.planner.passedMarker(Marker.INTERMEDIATE)).isFalse();
     sim.untilGoal();
@@ -392,20 +423,25 @@ final class TrailblazerTest {
 
   @Test
   void headingControllersUseTheRobotsEmpiricalGains() {
-    var robot = PreviewRunner.robotProfile("581").spec();
+    var robot = PreviewRunner.robotProfile("581").config().robot();
     var goals =
-        ImmutableList.of(
-            Goal.through(pose(1, 0, 0)).headingTolerance(Rotation2d.fromDegrees(5)),
-            Goal.stop(pose(2, 0, 0)));
+        Trailblazer.segment("heading-gains")
+            .through(pose(1, 0, 0))
+            .headingTolerance(5)
+            .stopAt(pose(2, 0, 0))
+            .build()
+            .goals();
     var path = PathBuilder.build(Translation2d.kZero, goals, 3);
     var schedule = HeadingSchedule.build(path, goals, 0, 0, null).get(0);
     var measured = new Pose2d(0.5, 0, Rotation2d.fromRadians(-0.01));
     for (var calibration :
         ImmutableList.of(
-            new EmpiricalDriveCalibration(5, 3, 0.04, 0, 0),
-            new EmpiricalDriveCalibration(5, 3, 0.04, 2, 0),
-            new EmpiricalDriveCalibration(5, 3, 0.04, 0, 0.2))) {
-      var limits = DrivetrainLimits.derive(robot, calibration, 0.02, MotionLimits.robotMaximum());
+            new Carpet(5, 3, 0.04, 0, 0),
+            new Carpet(5, 3, 0.04, 2, 0),
+            new Carpet(5, 3, 0.04, 0, 0.2))) {
+      var limits =
+          DrivetrainLimits.derive(
+              new TrailblazerConfig(robot, calibration), 0.02, AutoSegment.Limits.ROBOT_MAXIMUM);
       var spatial = HeadingPlanner.track(schedule, 0.5, 0, 0, measured, -0.1, 0, limits, 0.02);
       if (calibration.headingP() == 0 && calibration.headingD() == 0) {
         assertEquals(0, spatial.command(), 1e-12);
@@ -435,20 +471,21 @@ final class TrailblazerTest {
   void headingToleranceSlowsOnlyTheApproachWhenTheTurnNeedsMoreTime() {
     var rotating = new Simulation(0.02);
     var straight = new Simulation(0.02);
-    var limits =
-        MotionLimits.robotMaximum()
-            .withMaxAngularSpeedDegrees(100)
-            .withMaxAngularAccelerationDegrees(180);
-    rotating.planner.activate(
+    rotating.activate(
         Trailblazer.segment("short-turn")
-            .withLimits(limits)
-            .through(pose(1.2, 0, 170), 0.2, g -> g.headingTolerance(Rotation2d.fromDegrees(8)))
+            .maxAngularSpeed(100)
+            .maxAngularAcceleration(180)
+            .through(pose(1.2, 0, 170))
+            .within(0.2)
+            .headingTolerance(8)
             .stopAt(pose(4, 0, 170))
             .build());
-    straight.planner.activate(
+    straight.activate(
         Trailblazer.segment("straight")
-            .withLimits(limits)
-            .through(new Translation2d(1.2, 0), 0.2)
+            .maxAngularSpeed(100)
+            .maxAngularAcceleration(180)
+            .through(1.2, 0)
+            .within(0.2)
             .stopAt(pose(4, 0, 0))
             .build());
 
@@ -461,7 +498,7 @@ final class TrailblazerTest {
     }
     assertThat(rotating.planner.headingArrivals())
         .hasSize(1)
-        .allMatch(Trailblazer.HeadingArrival::withinTolerance);
+        .allMatch(Follower.HeadingArrival::withinTolerance);
     assertThat(straight.pose.getX()).isGreaterThan(rotating.pose.getX() + 0.25);
     double peakAfterAnchor = 0;
     while (rotating.pose.getX() < 3 && rotating.time < 6) {
@@ -475,23 +512,28 @@ final class TrailblazerTest {
   void headingToleranceUsesShiftedAnchorWithoutSlowingFeasibleTranslation() {
     var rotating = new Simulation(0.02);
     var straight = new Simulation(0.02);
-    var limits = MotionLimits.robotMaximum().withMaxSpeed(1.5).withMaxAcceleration(1);
-    var tolerance = Rotation2d.fromDegrees(6);
-    rotating.planner.activate(
+    double toleranceDegrees = 6;
+    rotating.activate(
         Trailblazer.segment("heading-band")
-            .withLimits(limits)
-            .through(
-                pose(3, 0, 20),
-                0.2,
-                g -> g.heading(HeadingPlan.faceDegrees(20).before(0.5).tolerance(tolerance)))
-            .through(pose(4, 0, 35), 0.2, g -> g.headingTolerance(tolerance))
+            .maxSpeed(1.5)
+            .maxAcceleration(1)
+            .through(pose(3, 0, 20))
+            .within(0.2)
+            .reachHeadingBefore(0.5)
+            .headingTolerance(toleranceDegrees)
+            .through(pose(4, 0, 35))
+            .within(0.2)
+            .headingTolerance(toleranceDegrees)
             .stopAt(pose(6, 0, 35))
             .build());
-    straight.planner.activate(
+    straight.activate(
         Trailblazer.segment("straight")
-            .withLimits(limits)
-            .through(new Translation2d(3, 0), 0.2)
-            .through(new Translation2d(4, 0), 0.2)
+            .maxSpeed(1.5)
+            .maxAcceleration(1)
+            .through(3, 0)
+            .within(0.2)
+            .through(4, 0)
+            .within(0.2)
             .stopAt(pose(6, 0, 0))
             .build());
 
@@ -509,14 +551,14 @@ final class TrailblazerTest {
     }
     assertThat(rotating.planner.headingArrivals())
         .hasSize(2)
-        .allMatch(Trailblazer.HeadingArrival::withinTolerance);
+        .allMatch(Follower.HeadingArrival::withinTolerance);
   }
 
   @Test
   void launchesAtBothEndsOfSupportedLoopRangeAndCancelStopsOutput() {
     for (double dt : new double[] {0.004, 0.020}) {
       var sim = new Simulation(dt);
-      sim.planner.activate(Trailblazer.segment("straight").stopAt(0.6, 0, 0).build());
+      sim.activate(Trailblazer.segment("straight").stopAt(0.6, 0, 0).build());
       sim.step();
       assertThat(sim.speed.vxMetersPerSecond).isPositive();
       sim.planner.cancel();
@@ -535,32 +577,43 @@ final class TrailblazerTest {
 
     var waypoint = pose(2, 1, 90);
     var secondWaypoint = pose(3, 1, 60);
-    var heading = HeadingPlan.to(Rotation2d.k180deg).before(0.25);
+    var heading = HeadingPlan.to(Rotation2d.k180deg).withOffset(-0.25);
     var segment =
         builder
-            .through(waypoint, goal -> goal)
+            .through(waypoint)
             .mark(Marker.FINISH)
             .mark(Marker.INTERMEDIATE)
-            .through(secondWaypoint, 0.4, goal -> goal.heading(heading))
+            .through(secondWaypoint)
+            .within(0.4)
+            .face(180)
+            .reachHeadingBefore(0.25)
             .stopAt(pose(4, 1, 0))
             .build();
 
-    assertThat(segment.goals().get(0)).isEqualTo(Goal.through(waypoint).mark(Marker.INTERMEDIATE));
+    assertThat(segment.goals().get(0))
+        .isEqualTo(Goal.through(waypoint).withMarker(Marker.INTERMEDIATE));
     assertThat(segment.goals().get(1))
-        .isEqualTo(Goal.through(secondWaypoint).within(0.4).heading(heading));
+        .isEqualTo(Goal.through(secondWaypoint).withWithin(0.4).withHeading(heading));
   }
 
   @Test
   void multiCornerSweepExitsFilletsWithoutInfeasibleChatter() {
-    var sim = new Simulation(0.020, new EmpiricalDriveCalibration(4.0, 1.6, 0.070));
+    var sim = new Simulation(0.020, new Carpet(4.0, 1.6, 0.070, 8, 0.4));
     sim.pose = pose(1.0, 1.0, 90.0);
-    sim.planner.activate(
+    sim.activate(
         Trailblazer.segment("sweep")
-            .withLimits(MotionLimits.robotMaximum())
-            .through(3.0, 1.0, 0.35, g -> g.faceDegrees(90))
-            .through(4.5, 2.5, 0.35, g -> g.faceDegrees(60))
-            .through(3.5, 3.8, 0.35, g -> g.faceDegrees(180))
-            .through(2.0, 3.5, 0.35, g -> g.faceDegrees(180))
+            .through(3.0, 1.0)
+            .within(0.35)
+            .face(90)
+            .through(4.5, 2.5)
+            .within(0.35)
+            .face(60)
+            .through(3.5, 3.8)
+            .within(0.35)
+            .face(180)
+            .through(2.0, 3.5)
+            .within(0.35)
+            .face(180)
             .stopAt(pose(0.8, 2.5, 180))
             .build());
 
@@ -578,7 +631,7 @@ final class TrailblazerTest {
   @Test
   void nonfiniteStateCommandsZeroAndRecoversNextTick() {
     var sim = new Simulation(0.020);
-    sim.planner.activate(Trailblazer.segment("recover").stopAt(2.0, 0.0, 0.0).build());
+    sim.activate(Trailblazer.segment("recover").stopAt(2.0, 0.0, 0.0).build());
     sim.step();
     assertThat(sim.speed.vxMetersPerSecond).isPositive();
 
@@ -596,7 +649,7 @@ final class TrailblazerTest {
 
   @Test
   void pathBuilderClampsCornerFilletNearKeepout() {
-    var field = new FieldGeometry(12.0, 7.0, FieldSymmetry.ROTATIONAL_180);
+    var field = new FieldGeometry(12.0, 7.0, Symmetry.ROTATIONAL_180);
     var keepout =
         ImmutableList.of(
             new Translation2d(2.0, 0.0),
@@ -606,7 +659,9 @@ final class TrailblazerTest {
     var clearance = new FieldClearance(field, 0.30, 0.30, 0.05, ImmutableList.of(keepout));
     var segment =
         Trailblazer.segment("corner-clamp")
-            .through(3.0, 1.8, 1.5, g -> g.faceDegrees(0.0))
+            .through(3.0, 1.8)
+            .within(1.5)
+            .face(0.0)
             .stopAt(6.0, 0.0, 0.0)
             .build();
     var built = PathBuilder.build(new Translation2d(0.0, 0.0), segment.goals(), 3.0, clearance);
@@ -621,7 +676,7 @@ final class TrailblazerTest {
   @Test
   void publishesTheVelocityAndIntervalUsedToLimitEachStep() {
     var follower = new Simulation(0.020).planner;
-    follower.activate(Trailblazer.segment("velocity-step").stopAt(3, 0, 0).build());
+    follower.activate(Trailblazer.segment("velocity-step").stopAt(3, 0, 0).build(), null);
 
     var measuredSpeeds = new ChassisSpeeds(0.4, 0, 0);
     var first = follower.update(1, Pose2d.kZero, measuredSpeeds);
@@ -644,10 +699,13 @@ final class TrailblazerTest {
   @Test
   void recoversWithoutRelatchWhenPushedOutsideCorridorPastThroughWaypoint() {
     var sim = new Simulation(0.020);
-    sim.planner.activate(
+    sim.activate(
         Trailblazer.segment("off-corridor-recovery")
-            .through(2.0, 0.0, 0.30, g -> g.mark(Marker.INTERMEDIATE))
-            .stopAt(pose(5.0, 0.0, 0.0), g -> g.mark(Marker.FINISH))
+            .through(2.0, 0.0)
+            .within(0.30)
+            .mark(Marker.INTERMEDIATE)
+            .stopAt(pose(5.0, 0.0, 0.0))
+            .mark(Marker.FINISH)
             .build());
     while (sim.pose.getX() < 1.6) {
       sim.step();
@@ -678,7 +736,7 @@ final class TrailblazerTest {
   @Test
   void resumesSmoothlyAfterMissedLoopTicks() {
     var sim = new Simulation(0.020);
-    sim.planner.activate(Trailblazer.segment("straight").stopAt(pose(2, 0, 0)).build());
+    sim.activate(Trailblazer.segment("straight").stopAt(pose(2, 0, 0)).build());
     sim.step();
     long generation = sim.planner.lastResult().geometryGeneration();
     for (double delay : new double[] {0.263, 0.317, 0.276}) {
@@ -699,21 +757,24 @@ final class TrailblazerTest {
 
   @Test
   void rotationJumpAtHighSpeedRecoversHeadingWithoutStarvingCorneringTraction() {
-    var robot = PreviewRunner.robotProfile("581").spec();
-    var calibration = com.team581.trailblazer3.config.TrailblazerConfig.COMP;
+    var config = PreviewRunner.robotProfile("581").config();
     double[] time = {0.0};
     double dt = 0.020;
-    var planner = new Trailblazer(() -> time[0], robot, calibration, dt);
+    var planner = new Follower(config, dt);
     Pose2d pose = pose(4.4, 0.5, 90.0);
     ChassisSpeeds speed = new ChassisSpeeds();
     planner.activate(
         Trailblazer.segment("rotation-jump-recovery")
-            .through(
-                pose(6.5, 0.5, 90.0), 0.25, g -> g.headingTolerance(Rotation2d.fromDegrees(15)))
-            .through(
-                pose(7.7, 2.0, 80.0), 0.30, g -> g.headingTolerance(Rotation2d.fromDegrees(10)))
-            .stopAt(pose(7.7, 3.5, 120.0), g -> g.mark(Marker.FINISH))
-            .build());
+            .through(pose(6.5, 0.5, 90.0))
+            .within(0.25)
+            .headingTolerance(15)
+            .through(pose(7.7, 2.0, 80.0))
+            .within(0.30)
+            .headingTolerance(10)
+            .stopAt(pose(7.7, 3.5, 120.0))
+            .mark(Marker.FINISH)
+            .build(),
+        null);
     boolean jumped = false;
     double minX = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY;
@@ -754,10 +815,12 @@ final class TrailblazerTest {
   @Test
   void roundsCornerAndStopsWithinTolerance() {
     var sim = new Simulation(0.020);
-    sim.planner.activate(
+    sim.activate(
         Trailblazer.segment("corner")
-            .through(1.0, 0.0, 0.30)
-            .stopAt(pose(1.0, 1.0, 0), g -> g.mark(Marker.FINISH))
+            .through(1.0, 0.0)
+            .within(0.30)
+            .stopAt(pose(1.0, 1.0, 0))
+            .mark(Marker.FINISH)
             .build());
     sim.untilGoal();
     assertThat(sim.planner.passedMarker(Marker.FINISH)).isTrue();
@@ -775,10 +838,8 @@ final class TrailblazerTest {
               random.nextDouble(0.16) - 0.08,
               random.nextDouble(0.16) - 0.08,
               random.nextDouble(10) - 5);
-      sim.planner.activate(
-          Trailblazer.segment("perturbation")
-              .addGoal(Goal.stop(pose(4, 0, 0)).mark(Marker.FINISH))
-              .build());
+      sim.activate(
+          Trailblazer.segment("perturbation").stopAt(pose(4, 0, 0)).mark(Marker.FINISH).build());
       while (sim.time < 0.8) {
         sim.step();
       }
@@ -792,14 +853,14 @@ final class TrailblazerTest {
 
   @Test
   void stopPocketSettlesCleanlyUnderLaggedCoupledPlant() {
-    var calibration = new EmpiricalDriveCalibration(8.5, 6.0, 0.055);
+    var calibration = new Carpet(8.5, 6.0, 0.055, 8, 0.4);
     var sim = new Simulation(0.020, calibration);
     sim.pose = pose(6.0, 2.57, 180.0);
     var targetPose = pose(3.35, 2.57, -131.1);
-    sim.planner.activate(
+    sim.activate(
         Trailblazer.segment("stop-pocket")
-            .withLimits(MotionLimits.robotMaximum())
-            .through(4.65, 2.57, g -> g.faceDegrees(180.0))
+            .through(4.65, 2.57)
+            .face(180.0)
             .stopAt(targetPose)
             .build());
 
@@ -898,13 +959,11 @@ final class TrailblazerTest {
   @Test
   void turnsInPlaceAndMirrorsDirectedHeading() {
     var sim = new Simulation(0.020);
-    var keyframe = HeadingPlan.to(Rotation2d.kCCW_90deg).direction(HeadingPlan.TurnDirection.CW);
-    var plan =
-        Trailblazer.segment("turn").addGoal(Goal.stop(pose(0, 0, 90)).heading(keyframe)).build();
-    var reflected =
-        plan.forAlliance(Alliance.Red, new FieldGeometry(12, 7, FieldSymmetry.MIRROR_X));
+    var plan = Trailblazer.segment("turn").stopAt(pose(0, 0, 90)).clockwise().build();
+    assertEquals(HeadingPlan.TurnDirection.CW, plan.goals().get(0).heading().direction());
+    var reflected = plan.forAlliance(Alliance.Red, new FieldGeometry(12, 7, Symmetry.MIRROR_X));
     assertEquals(HeadingPlan.TurnDirection.CCW, reflected.goals().get(0).heading().direction());
-    sim.planner.activate(plan);
+    sim.activate(plan);
     sim.step();
     assertThat(sim.speed.omegaRadiansPerSecond).isNegative();
     sim.untilGoal();

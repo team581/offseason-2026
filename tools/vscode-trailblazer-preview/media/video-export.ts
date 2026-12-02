@@ -9,6 +9,7 @@ import {
 	computeAutoCropBounds,
 	heatmapColor,
 	interpolateTrajectoryAtTime,
+	fieldCalibration,
 } from '../schema.ts';
 import {
 	type ScreenTransform,
@@ -161,7 +162,15 @@ export function renderVideoStaticLayer(
 	ctx.imageSmoothingEnabled = true;
 	ctx.imageSmoothingQuality = 'high';
 
-	drawFieldBackdrop(ctx, transform, width, stageHeight, context.fieldImage, false);
+	drawFieldBackdrop(
+		ctx,
+		transform,
+		width,
+		stageHeight,
+		context.fieldImage,
+		false,
+		fieldCalibration(context.result.field),
+	);
 	drawKeepoutPolygons(ctx, transform, context.result.keepouts);
 
 	if (context.baselineResult && (context.diffMode || (context.result.appliedDisturbances?.length ?? 0) > 0)) {

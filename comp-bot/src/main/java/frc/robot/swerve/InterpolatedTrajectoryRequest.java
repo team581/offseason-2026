@@ -6,11 +6,12 @@ import com.ctre.phoenix6.swerve.SwerveModule;
 import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 import com.ctre.phoenix6.swerve.utility.WheelForceCalculator.Feedforwards;
-import com.team581.trailblazer3.model.TickResult.VelocityStep;
+import com.team581.trailblazer3.TickResult.VelocityStep;
+import com.team581.trailblazer3.TrailblazerConfig;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import frc.robot.config.CompDriveConfig;
+import edu.wpi.first.wpilibj.TimedRobot;
 
 /** The publisher owns the ramp timeline. Phoenix samples a single immutable ramp per callback. */
 final class InterpolatedTrajectoryRequest implements SwerveRequest {
@@ -245,12 +246,10 @@ final class InterpolatedTrajectoryRequest implements SwerveRequest {
     var accel = new ChassisSpeeds();
     var start = new ChassisSpeeds();
     for (int i = 0; i < 400; i++) {
-      double t = i * CompDriveConfig.FOLLOWER_PERIOD_SECONDS;
+      double t = i * TimedRobot.kDefaultPeriod;
       var end = new ChassisSpeeds(0.17 + (i % 15) * 0.2, ((i % 3) - 1) * 0.05, (i % 5) * 0.1);
       warmupRequest.setStep(
-          new VelocityStep(start, CompDriveConfig.FOLLOWER_PERIOD_SECONDS, t, i + 1L),
-          end,
-          t + 0.002);
+          new VelocityStep(start, TimedRobot.kDefaultPeriod, t, i + 1L), end, t + 0.002);
       warmupRequest.sample(t + 0.010, velocity, accel);
       warmupRequest.forces(accel, Rotation2d.fromRadians((i % 8) * 0.3));
       start = end;
@@ -275,7 +274,7 @@ final class InterpolatedTrajectoryRequest implements SwerveRequest {
   private long lastSequence = Long.MIN_VALUE;
 
   InterpolatedTrajectoryRequest() {
-    var spec = CompDriveConfig.DRIVE_SPEC;
+    var spec = TrailblazerConfig.COMP_BOT.robot();
     var positions = spec.modulePositionsMeters();
     int count = positions.size();
     this.massPerWheel = spec.massKg() / count;

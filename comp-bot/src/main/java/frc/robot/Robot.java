@@ -4,15 +4,14 @@ import com.ctre.phoenix6.Utils;
 import com.team581.Base581Robot;
 import com.team581.GlobalConfig;
 import com.team581.controller.ControllerBindings;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.Trailblazer;
+import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.util.FieldUtil;
 import com.team581.util.profiling.LoopTiming;
 import edu.wpi.first.wpilibj.RobotBase;
 import frc.robot.auto_align.AutoAlign;
 import frc.robot.autos.Autos;
-import frc.robot.autos.TrailblazerDriver;
 import frc.robot.config.CompAutoField;
-import frc.robot.config.CompDriveConfig;
 import frc.robot.conveyor.Conveyor;
 import frc.robot.deploy.Deploy;
 import frc.robot.feeder.Feeder;
@@ -35,7 +34,6 @@ import frc.robot.vision.limelight.LimelightState;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
 
 public class Robot extends Base581Robot {
   private final Hardware hardware = new Hardware();
@@ -90,22 +88,15 @@ public class Robot extends Base581Robot {
           hardware,
           powerManager);
 
-  /** One follower tick and path executor shared by autonomous and teleop auto align. */
-  private final TrailblazerDriver trailblazerDriver =
-      new TrailblazerDriver(
-          robotManager,
-          new Trailblazer(
-              Utils::getCurrentTimeSeconds,
-              CompDriveConfig.DRIVE_SPEC,
-              CompDriveConfig.CALIBRATION,
-              CompDriveConfig.FOLLOWER_PERIOD_SECONDS,
-              Optional.of(CompAutoField.CLEARANCE)));
+  private final Trailblazer trailblazer =
+      new Trailblazer(
+          TrailblazerConfig.COMP_BOT, CompAutoField.CLEARANCE, Utils::getCurrentTimeSeconds);
 
   @SuppressWarnings("unused") // Registers itself as a subsystem
-  private final Autos autos = new Autos(trailblazerDriver);
+  private final Autos autos = new Autos(robotManager, trailblazer);
 
   @SuppressWarnings("unused") // Registers itself as a subsystem
-  private final AutoAlign autoAlign = new AutoAlign(trailblazerDriver);
+  private final AutoAlign autoAlign = new AutoAlign(robotManager, trailblazer);
 
   public Robot() {
     LoopTiming.setEnabled(true);

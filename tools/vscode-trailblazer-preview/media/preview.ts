@@ -31,7 +31,10 @@ import {
 	type ScreenTransform,
 	fieldToApproach,
 	findNearestTrajectorySample,
+	hitTestAlignInstance,
 	hitTestAlignPress,
+	hitTestAlignVelocity,
+	alignVelocityFromPoint,
 	hitTestDisturbanceGizmo,
 	hitTestWaypoint,
 	renderFieldCanvas,
@@ -477,6 +480,7 @@ interface SavedWebviewState {
 	robotConfigId?: '581' | '9991' | '9981';
 	playbackSpeed?: number;
 	videoTelemetry?: boolean;
+	alignView?: 'target' | 'field';
 }
 
 declare function acquireVsCodeApi(): {
@@ -532,6 +536,17 @@ function bootWebview() {
 		fieldImage.onload = () => scheduleFrame();
 		fieldImage.src = fieldImageUrl;
 	}
+	const fieldImage2025 = new Image();
+	const fieldImage2025Url =
+		document.body.dataset.fieldImage_2025 ?? document.body.getAttribute?.('data-field-image-2025');
+	if (fieldImage2025Url && !fieldImage2025Url.startsWith('{{')) {
+		fieldImage2025.onload = () => scheduleFrame();
+		fieldImage2025.src = fieldImage2025Url;
+	}
+	/** The field image for the result's season */
+	const fieldImageFor = (result: PreviewResult | null) => (result?.field === '2025' ? fieldImage2025 : fieldImage);
+	/** Auto align is shown in the target's own frame (end heading up) or as the field is */
+	let alignView: 'target' | 'field' = saved?.alignView ?? 'target';
 
 	const el = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
 	const canvasStage = el<HTMLElement>('.canvas-stage');
@@ -590,6 +605,13 @@ function bootWebview() {
 	const alignPressCard = el<HTMLDivElement>('#align-press');
 	const alignTimingCard = el<HTMLDivElement>('#align-timing');
 	const startOffsetHint = el<HTMLDivElement>('#hint-start-offset');
+	const alignViewGroup = el<HTMLDivElement>('#align-view');
+	const viewTargetBtn = el<HTMLButtonElement>('#view-target');
+	const viewFieldBtn = el<HTMLButtonElement>('#view-field');
+	const alignInstances = document.createElement('div');
+	alignInstances.className = 'align-instances';
+	alignInstances.setAttribute('role', 'group');
+	alignInstances.setAttribute('aria-label', 'Placements');
 
 	let alignOptions: AlignOptions = { ...DEFAULT_ALIGN_OPTIONS };
 	let alignSendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -599,6 +621,13 @@ function bootWebview() {
 	/** The press robot being dragged, then held where it was dropped until the next result arrives */
 	let pressDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
 	let pendingPress: { x: number; y: number } | null = null;
+	/** The press velocity arrow's tip being dragged; speed and aim update live and are sent on release */
+	let velocityDrag: {
+		pointerId: number;
+		start: { x: number; y: number };
+		before: Pick<AlignOptions, 'speedMetersPerSec' | 'speedAngleDegrees'>;
+		moved: boolean;
+	} | null = null;
 
 	let timelineDiagnostics: DiagnosticEntry[] = [];
 	let editingCursorTime = false;
@@ -954,7 +983,7 @@ function bootWebview() {
 		return alignRow(label, input, value);
 	}
 
-	function alignCheck(label: string, key: 'coldJvm' | 'sweep', detail: string): HTMLDivElement {
+	function alignCheck(label: string, key: 'coldJvm' | 'sweep' | 'others', detail: string): HTMLDivElement {
 		const input = document.createElement('input');
 		input.type = 'checkbox';
 		input.setAttribute('aria-label', label);
@@ -1024,7 +1053,8 @@ function bootWebview() {
 		);
 		const hint = document.createElement('div');
 		hint.className = 'align-hint';
-		hint.textContent = 'Where align is pressed. Drag the dashed robot on the field to move it.';
+		hint.textContent =
+			'Where align is pressed. Drag the dashed robot to move it; drag the arrow tip, or Shift-drag the robot, to set its speed and aim.';
 		alignPressCard.replaceChildren(presets, grid, hint);
 
 		alignTimingCard.replaceChildren(
@@ -1042,6 +1072,7 @@ function bootWebview() {
 				['COAST', 'Coast'],
 			]),
 			alignCheck('Sweep', 'sweep', 'Time align from every start'),
+			alignCheck('Others', 'others', 'Run every other placement too'),
 		);
 	}
 
@@ -1051,6 +1082,10 @@ function bootWebview() {
 		alignSection.hidden = !align;
 		modeWholeBtn.hidden = Boolean(align);
 		startOffsetHint.hidden = Boolean(align);
+		alignViewGroup.hidden = !align;
+		viewTargetBtn.setAttribute('aria-pressed', String(alignView === 'target'));
+		viewFieldBtn.setAttribute('aria-pressed', String(alignView === 'field'));
+		renderAlignInstances();
 		if (!align) {
 			alignPanelWaits = null;
 			return;
@@ -1076,6 +1111,41 @@ function bootWebview() {
 			),
 		);
 	}
+
+	/** One chip per placement of the target (reef branches and so on); the selected one is driven to */
+	function renderAlignInstances() {
+		const align = currentResult?.align;
+		alignInstances.replaceChildren();
+		alignInstances.hidden = !align || align.instances.length < 2;
+		if (!align || align.instances.length < 2) return;
+		const runs = new Map(align.others.map((run) => [run.instance, run.alignedSeconds]));
+		for (const instance of align.instances) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = instance.name;
+			const selected = instance.name === align.instance;
+			b.setAttribute('aria-pressed', String(selected));
+			const t = selected ? align.alignedSeconds : runs.get(instance.name);
+			b.title =
+				t === undefined ? instance.name : `${instance.name} · ${t === null ? 'never aligns' : `${t.toFixed(2)} s`}`;
+			if (t === null) b.dataset.never = 'true';
+			b.onclick = () => commitAlign({ instance: instance.name });
+			alignInstances.append(b);
+		}
+		if (alignSummary.nextSibling !== alignInstances) alignSummary.after(alignInstances);
+	}
+
+	function setAlignView(view: 'target' | 'field') {
+		if (alignView === view) return;
+		alignView = view;
+		persistState();
+		syncAlignPanel();
+		if (currentResult) camera.animateTo(fitViewport(currentResult), performance.now());
+		updateFitButtonState();
+		scheduleFrame();
+	}
+	viewTargetBtn.onclick = () => setAlignView('target');
+	viewFieldBtn.onclick = () => setAlignView('field');
 
 	/** Draws the auto align states as a lane above the timeline track */
 	function renderStateLane() {
@@ -1210,12 +1280,33 @@ function bootWebview() {
 		optionsBtn.setAttribute('aria-expanded', String(open));
 	}
 
+	/** Clockwise canvas rotation that turns the target's end heading up, in the target view */
+	function viewRotation(): number {
+		const align = currentResult?.align;
+		return align && alignView === 'target' ? align.placement.headingRadians - Math.PI / 2 : 0;
+	}
+
+	/** Where Fit goes: around the target and the press in the target view, else the whole path */
+	function fitViewport(result: PreviewResult): CameraViewport {
+		const align = result.align;
+		if (align && alignView === 'target') {
+			const heading = align.placement.headingRadians;
+			return {
+				centerX: align.placement.x - Math.cos(heading) * 1.8,
+				centerY: align.placement.y - Math.sin(heading) * 1.8,
+				spanX: 9,
+				spanY: 9,
+			};
+		}
+		return boundsToViewport(computeAutoCropBounds(result, 1.0));
+	}
+
 	function updateFitButtonState() {
 		if (!currentResult) {
 			fitBtn.disabled = true;
 			return;
 		}
-		const fitVp = boundsToViewport(computeAutoCropBounds(currentResult, 1.0));
+		const fitVp = fitViewport(currentResult);
 		const targetVp = camera.getTargetViewport();
 		const atFit =
 			Math.abs(targetVp.centerX - fitVp.centerX) < 1e-3 &&
@@ -1233,6 +1324,7 @@ function bootWebview() {
 			robotConfigId,
 			playbackSpeed: timeline.getSpeed(),
 			videoTelemetry,
+			alignView,
 		});
 	}
 
@@ -1296,9 +1388,12 @@ function bootWebview() {
 				vscode?.postMessage({ type: 'setMode', pinnedWholeAuto: false, segmentId: seg.id });
 			};
 
+			const limited = !!seg.limits && seg.limits !== 'robot maximum';
+			const limitsTitle = seg.limits ? `Speed limits: ${seg.limits}` : '';
 			const btn = document.createElement('button');
 			btn.type = 'button';
-			btn.textContent = seg.id;
+			btn.textContent = limited ? `${seg.id} · limited` : seg.id;
+			btn.title = limitsTitle;
 			btn.setAttribute('aria-pressed', String(isActive));
 			btn.onclick = select;
 			segGroup.append(btn);
@@ -1308,6 +1403,13 @@ function bootWebview() {
 			opt.className = 'segment-option';
 			opt.setAttribute('role', 'option');
 			opt.textContent = seg.id;
+			if (seg.limits) {
+				const limits = document.createElement('span');
+				limits.className = 'segment-limits';
+				limits.textContent = seg.limits;
+				opt.append(limits);
+			}
+			opt.title = limitsTitle;
 			opt.setAttribute('aria-selected', String(isActive));
 			opt.onclick = select;
 			segPopover.append(opt);
@@ -1605,8 +1707,10 @@ function bootWebview() {
 			activeTimeSeconds: timeline.activeTimeSeconds(),
 			activeWaypointIndex,
 			animationClockMs: nowMs,
-			fieldImage,
+			fieldImage: fieldImageFor(currentResult),
 			stale,
+			fieldFade: Boolean(currentResult?.align),
+			viewRotationRadians: viewRotation(),
 		});
 		renderMinimap(vp);
 		renderTimelineCanvas(timelineCanvas!, {
@@ -1626,7 +1730,7 @@ function bootWebview() {
 			? visibleFieldFraction(vp, lastTransform.widthCssPx, lastTransform.heightCssPx)
 			: { left: 0, top: 0, right: 1, bottom: 1 };
 		const cropped = shown.left > 1e-3 || shown.top > 1e-3 || shown.right < 1 - 1e-3 || shown.bottom < 1 - 1e-3;
-		const visible = zoomActive && cropped;
+		const visible = zoomActive && cropped && viewRotation() === 0;
 		minimap.dataset.visible = String(visible);
 		if (!visible) return;
 		renderFieldCanvas(minimapCanvas, {
@@ -1634,7 +1738,7 @@ function bootWebview() {
 			viewport: FULL_FIELD_VIEWPORT,
 			revealProgress: 1,
 			activeTimeSeconds: timeline.activeTimeSeconds(),
-			fieldImage,
+			fieldImage: fieldImageFor(currentResult),
 			stale: false,
 		});
 		minimapOutline.style.left = `${shown.left * 100}%`;
@@ -1846,7 +1950,7 @@ function bootWebview() {
 	fitBtn.onclick = () => {
 		if (!currentResult) return;
 		clearPointFocus();
-		const targetVp = boundsToViewport(computeAutoCropBounds(currentResult, 1.0));
+		const targetVp = fitViewport(currentResult);
 		camera.animateTo(targetVp, performance.now());
 		markZoomActive();
 		updateFitButtonState();
@@ -1870,8 +1974,8 @@ function bootWebview() {
 	// Pointer interactions on field canvas: Pick-on-path placement & gizmo dragging
 	const canvasCoords = (ev: MouseEvent | PointerEvent) => {
 		const rect = fieldCanvas.getBoundingClientRect();
-		const px = ev.clientX - rect.left;
-		const py = ev.clientY - rect.top;
+		const raw = { px: ev.clientX - rect.left, py: ev.clientY - rect.top };
+		const { px, py } = lastTransform ? lastTransform.unrotate(raw.px, raw.py) : raw;
 		return {
 			px,
 			py,
@@ -1916,6 +2020,29 @@ function bootWebview() {
 	fieldCanvas.addEventListener('pointerdown', (ev: PointerEvent) => {
 		if (ev.button !== 0 || !currentResult || !lastTransform) return;
 		const { px, py, fieldX, fieldY } = canvasCoords(ev);
+
+		// The velocity arrow's tip, or Shift-drag from the press robot, sets the entry speed and aim
+		const align = currentResult.align;
+		const pressStart = align ? (pendingPress ?? align.start) : null;
+		if (
+			align &&
+			pressStart &&
+			(hitTestAlignVelocity(align, alignOptions, lastTransform, px, py, pressStart) ||
+				(ev.shiftKey && hitTestAlignPress(align, lastTransform, px, py)))
+		) {
+			ev.preventDefault();
+			fieldCanvas.setPointerCapture?.(ev.pointerId);
+			velocityDrag = {
+				pointerId: ev.pointerId,
+				start: { x: pressStart.x, y: pressStart.y },
+				before: {
+					speedMetersPerSec: alignOptions.speedMetersPerSec,
+					speedAngleDegrees: alignOptions.speedAngleDegrees,
+				},
+				moved: false,
+			};
+			return;
+		}
 
 		// The dashed press robot moves where auto align is pressed
 		if (currentResult.align && hitTestAlignPress(currentResult.align, lastTransform, px, py)) {
@@ -1974,6 +2101,21 @@ function bootWebview() {
 		if (pointerFraction > 0.6) minimap.dataset.side = 'left';
 		else if (pointerFraction < 0.4) minimap.dataset.side = 'right';
 
+		if (velocityDrag && velocityDrag.pointerId === ev.pointerId) {
+			const align = currentResult?.align;
+			if (align) {
+				const { fieldX, fieldY } = canvasCoords(ev);
+				alignOptions = {
+					...alignOptions,
+					...alignVelocityFromPoint(align.approachFrame, velocityDrag.start, fieldX, fieldY),
+				};
+				velocityDrag.moved = true;
+				syncAlignPanel();
+				scheduleFrame();
+			}
+			return;
+		}
+
 		if (pressDrag && pressDrag.pointerId === ev.pointerId) {
 			const { fieldX, fieldY } = canvasCoords(ev);
 			pressDrag.x = fieldX;
@@ -1996,7 +2138,10 @@ function bootWebview() {
 				clearPointFocus();
 			}
 			const scale = lastTransform.scalePxPerMeter;
-			camera.panBy(-dx / scale, dy / scale, performance.now());
+			const turn = -lastTransform.rotationRadians;
+			const rdx = dx * Math.cos(turn) - dy * Math.sin(turn);
+			const rdy = dx * Math.sin(turn) + dy * Math.cos(turn);
+			camera.panBy(-rdx / scale, rdy / scale, performance.now());
 			markZoomActive();
 			updateFitButtonState();
 			scheduleFrame();
@@ -2007,7 +2152,11 @@ function bootWebview() {
 		const { px, py, fieldX, fieldY } = canvasCoords(ev);
 		const refResult = baselineResult ?? currentResult;
 		if (fieldCanvas.style) {
-			const onPress = currentResult.align && hitTestAlignPress(currentResult.align, lastTransform, px, py);
+			const align = currentResult.align;
+			const onPress =
+				align &&
+				(hitTestAlignPress(align, lastTransform, px, py) ||
+					hitTestAlignVelocity(align, alignOptions, lastTransform, px, py, pendingPress ?? align.start));
 			fieldCanvas.style.cursor = onPress ? 'grab' : '';
 		}
 
@@ -2091,6 +2240,12 @@ function bootWebview() {
 	};
 	fieldCanvas.addEventListener('pointercancel', (ev: PointerEvent) => {
 		endPan(ev);
+		if (velocityDrag?.pointerId === ev.pointerId) {
+			alignOptions = { ...alignOptions, ...velocityDrag.before };
+			velocityDrag = null;
+			syncAlignPanel();
+			scheduleFrame();
+		}
 		if (pressDrag?.pointerId === ev.pointerId) {
 			pressDrag = null;
 			scheduleFrame();
@@ -2102,6 +2257,19 @@ function bootWebview() {
 	});
 	fieldCanvas.addEventListener('pointerup', (ev: PointerEvent) => {
 		if (endPan(ev)) return;
+		if (velocityDrag && velocityDrag.pointerId === ev.pointerId) {
+			const drag = velocityDrag;
+			velocityDrag = null;
+			if (drag.moved) {
+				suppressNextCanvasClick = true;
+				commitAlign({
+					speedMetersPerSec: alignOptions.speedMetersPerSec,
+					speedAngleDegrees: alignOptions.speedAngleDegrees,
+				});
+			}
+			scheduleFrame();
+			return;
+		}
 		if (pressDrag && pressDrag.pointerId === ev.pointerId) {
 			const drag = pressDrag;
 			pressDrag = null;
@@ -2167,9 +2335,12 @@ function bootWebview() {
 			return;
 		}
 		if (!currentResult || !lastTransform) return;
-		const rect = fieldCanvas.getBoundingClientRect();
-		const clickX = ev.clientX - rect.left;
-		const clickY = ev.clientY - rect.top;
+		const { px: clickX, py: clickY } = canvasCoords(ev);
+		const instance = currentResult.align && hitTestAlignInstance(currentResult.align, lastTransform, clickX, clickY);
+		if (instance) {
+			commitAlign({ instance: instance.name });
+			return;
+		}
 		const hit = hitTestWaypoint(currentResult, lastTransform, clickX, clickY);
 		if (hit) {
 			activeWaypointIndex = hit.index;
@@ -2193,8 +2364,7 @@ function bootWebview() {
 			ev.preventDefault();
 			clearPointFocus();
 			const rect = fieldCanvas.getBoundingClientRect();
-			const cursorX = ev.clientX - rect.left;
-			const cursorY = ev.clientY - rect.top;
+			const { px: cursorX, py: cursorY } = canvasCoords(ev);
 			const zoomFactor = wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey);
 			camera.zoomAtCursor(
 				rect.width || fieldCanvas.width,
@@ -2392,7 +2562,7 @@ function bootWebview() {
 								baselineResult,
 								diffMode,
 								disturbances,
-								fieldImage,
+								fieldImage: fieldImageFor(currentResult),
 								includeTelemetry: videoTelemetry,
 							},
 							targetFormat,
@@ -2536,14 +2706,14 @@ function bootWebview() {
 				}
 
 				const now = performance.now();
-				const scopeKey = `${parsed.autoClass}::${parsed.scope}::${parsed.activeSegmentId}::${parsed.alliance}`;
+				const scopeKey = `${parsed.autoClass}::${parsed.scope}::${parsed.activeSegmentId}::${parsed.alliance}::${parsed.align?.instance ?? ''}`;
 				const scopeChanged = scopeKey !== lastScopeKey;
 				lastScopeKey = scopeKey;
 
 				const selected =
 					typeof msg.cursorLine === 'number' ? findWaypointForSourceLine(parsed.waypoints, msg.cursorLine) : null;
 				activeWaypointIndex = selected?.index ?? null;
-				const targetVp = boundsToViewport(computeAutoCropBounds(parsed, 1.0));
+				const targetVp = fitViewport(parsed);
 				const firstResult = !hasInitializedCamera;
 				if (firstResult) {
 					camera.snapTo(targetVp);

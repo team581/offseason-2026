@@ -30,7 +30,7 @@ void test('resolves cursor line to active segment and resolves Git branch baseli
 	assert.equal(segments.length, 3);
 	assert.deepEqual(
 		segments.map((s) => s.id),
-		['right-trench-cycle-1', 'right-trench-cycle-2', 'right-trench-cycle-3'],
+		['cycle-1', 'cycle-2', 'cycle-3'],
 	);
 
 	const lines = source.split(/\r?\n/);
@@ -47,7 +47,7 @@ void test('resolves cursor line to active segment and resolves Git branch baseli
 	}
 	assert.deepEqual(resolveCursorTarget(segments, lineFor('drive(CYCLE_2_SEGMENT)'), false, null), {
 		scope: 'SEGMENT',
-		segmentId: 'right-trench-cycle-2',
+		segmentId: 'cycle-2',
 	});
 	assert.deepEqual(resolveCursorTarget(segments, lineFor('public final class RightTrenchAuto'), false, null), {
 		scope: 'WHOLE_AUTO',
@@ -86,6 +86,6 @@ void test('previews auto align targets like autos, one segment chip per enum con
 	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/)), 'HUB_FRONT');
 	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/) + 2), 'HUB_FRONT');
 	assert.equal(at(lineOf(/^\s*RIGHT_TRENCH\(/)), 'RIGHT_TRENCH');
-	assert.equal(at(lineOf(/^\s*RIGHT_CLIMB_TOWER\(/) + 3), 'RIGHT_CLIMB_TOWER');
+	assert.equal(at(lineOf(/^\s*RIGHT_CLIMB_TOWER\(/) + 2), 'RIGHT_CLIMB_TOWER');
 	assert.equal(at(lineOf(/public static AutoAlignTarget closest/)), null);
 });

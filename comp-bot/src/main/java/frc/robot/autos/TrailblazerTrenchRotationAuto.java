@@ -1,11 +1,11 @@
 package frc.robot.autos;
 
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import frc.robot.config.CompAutoField;
+import frc.robot.robot_manager.RobotManager;
 
 /**
  * Leaves the trench perimeter and rotates 180 degrees counterclockwise while strafing toward the
@@ -24,10 +24,10 @@ final class TrailblazerTrenchRotationAuto
       new Pose2d(START.getX(), START.getY() + 3.0, START.getRotation().plus(Rotation2d.k180deg));
 
   static final AutoSegment SEGMENT =
-      Trailblazer.segment("trench-rotation").stopAt(END, Goal::counterClockwise).build();
+      Trailblazer.segment("trench-rotation").stopAt(END).counterClockwise().build();
 
-  TrailblazerTrenchRotationAuto(AutoContext context) {
-    super(State.DRIVE_AND_TURN, START, context, SEGMENT);
+  TrailblazerTrenchRotationAuto(RobotManager robot, Trailblazer trailblazer) {
+    super(State.DRIVE_AND_TURN, START, robot, trailblazer, SEGMENT);
   }
 
   @Override

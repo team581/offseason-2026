@@ -1,13 +1,14 @@
 package com.team581.trailblazer3.preview;
 
 import com.google.common.collect.ImmutableList;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.TickResult;
+import com.team581.trailblazer3.TickResult.LimitingFactor;
+import com.team581.trailblazer3.field.FieldClearance;
 import com.team581.trailblazer3.math.DrivetrainLimits;
+import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.PathBuilder;
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.FieldClearance;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.TickResult;
-import com.team581.trailblazer3.model.TickResult.LimitingFactor;
 import com.team581.trailblazer3.preview.PreviewRunner.RobotProfile;
 import com.team581.trailblazer3.preview.PreviewSchema.AppliedDisturbanceEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
@@ -22,7 +23,6 @@ import com.team581.trailblazer3.preview.PreviewSchema.StateSpanEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.TrajectorySample;
 import com.team581.trailblazer3.preview.PreviewSchema.WaypointEntry;
 import com.team581.trailblazer3.preview.SourceSpanAnalyzer.WaypointSpan;
-import com.team581.trailblazer3.runtime.Trailblazer;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -47,7 +47,7 @@ final class PreviewSim {
     final int index;
     final SegmentSource source;
     final PathBuilder.Path path;
-    final Trailblazer follower;
+    final Follower follower;
     final double maxSpeed;
     final double[] closestPass;
     final Set<Enum<?>> recordedMarkers = new LinkedHashSet<>();
@@ -61,17 +61,14 @@ final class PreviewSim {
         int index,
         SegmentSource source,
         PathBuilder.Path path,
-        Trailblazer follower) {
+        Follower follower) {
       this.segment = segment;
       this.index = index;
       this.source = source;
       this.path = path;
       this.follower = follower;
       maxSpeed =
-          Math.max(
-              0.1,
-              DrivetrainLimits.derive(profile.spec(), profile.calibration(), dt, segment.limits())
-                  .maxSpeed());
+          Math.max(0.1, DrivetrainLimits.derive(profile.config(), dt, segment.limits()).maxSpeed());
       closestPass = new double[segment.goals().size()];
       for (int g = 0; g < closestPass.length; g++) {
         closestPass[g] =
@@ -181,7 +178,7 @@ final class PreviewSim {
     this.checkCancelled = checkCancelled;
     this.waypointSpans =
         recording ? SourceSpanAnalyzer.waypointSpans(sourceText) : ImmutableList.of();
-    responseAlpha = -Math.expm1(-dt / profile.calibration().driveResponseLagSeconds());
+    responseAlpha = -Math.expm1(-dt / profile.config().carpet().driveResponseLagSeconds());
     int n = this.disturbances.size();
     eventStarted = new boolean[n];
     eventFinished = new boolean[n];
@@ -389,11 +386,7 @@ final class PreviewSim {
    * @return false if the path could not be built (a PATH_BUILD_ERROR diagnostic is recorded)
    */
   boolean beginSegment(
-      AutoSegment segment,
-      int index,
-      SegmentSource source,
-      Pose2d pathStart,
-      Trailblazer follower) {
+      AutoSegment segment, int index, SegmentSource source, Pose2d pathStart, Follower follower) {
     long planStart = System.nanoTime();
     PathBuilder.Path builtPath;
     try {
@@ -401,7 +394,7 @@ final class PreviewSim {
           PathBuilder.build(
               pathStart.getTranslation(),
               segment.goals(),
-              profile.calibration().maxBrakingDeceleration(),
+              profile.config().carpet().maxBrakingDeceleration(),
               clearance);
     } catch (RuntimeException ex) {
       diagnostics.add(
@@ -457,7 +450,7 @@ final class PreviewSim {
       mathAnchors.add(PreviewSchema.round6(cumulativeLength + anchor));
     }
 
-    Pose2d[] sampled = Trailblazer.sampleSegmentPoses(pathStart, builtPath, segment.goals(), 0.05);
+    Pose2d[] sampled = Follower.sampleSegmentPoses(pathStart, builtPath, segment.goals(), 0.05);
     int sampleCount = sampled.length;
     for (int i = 0; i < sampleCount; i++) {
       if (segmentsBegun > 0 && i == 0 && !sampledMathPoses.isEmpty()) {
@@ -510,7 +503,7 @@ final class PreviewSim {
       return;
     }
 
-    for (Trailblazer.HeadingArrival arrival : current.follower.headingArrivals()) {
+    for (Follower.HeadingArrival arrival : current.follower.headingArrivals()) {
       headingArrivals.add(
           new HeadingArrivalEntry(
               segId,

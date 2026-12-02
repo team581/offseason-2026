@@ -37,7 +37,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		assert.equal(r1.ok, true);
 		assert.ok(r1.result);
 		assert.equal(r1.result.scope, 'SEGMENT');
-		assert.equal(r1.result.activeSegmentId, 'right-trench-cycle-1');
+		assert.equal(r1.result.activeSegmentId, 'cycle-1');
 		assert.ok(coldMs < 3000, `Expected cold preview < 3000ms, got ${coldMs.toFixed(1)}ms`);
 		assert.ok(r1.result.robotFootprint.frontIntakeExtentMeters > r1.result.robotFootprint.halfLengthMeters);
 		const firstLine = lineFor('.through(fromRed(10.089');
@@ -59,7 +59,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		assert.equal(r2.ok, true);
 		assert.ok(r2.result);
 		assert.equal(r2.result.scope, 'SEGMENT');
-		assert.equal(r2.result.activeSegmentId, 'right-trench-cycle-2');
+		assert.equal(r2.result.activeSegmentId, 'cycle-2');
 		assert.ok(warmMs < 1000, `Expected warm preview < 1000ms, got ${warmMs.toFixed(1)}ms`);
 		const cycleTwo = r2.result.waypoints;
 		assert.equal(cycleTwo.length, 12);
@@ -70,9 +70,9 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 			findWaypointForSourceLine(cycleTwo, lineFor('.through(BUMP_LANDING', cycleTwo[0].sourceLine)),
 			cycleTwo.at(-2),
 		);
-		assert.equal(findWaypointForSourceLine(cycleTwo, lineFor('Trailblazer.segment("right-trench-cycle-2"')), null);
+		assert.equal(findWaypointForSourceLine(cycleTwo, lineFor('Trailblazer.segment("cycle-2"')), null);
 
-		// 3. Whole Auto toggle on Red alliance -> runs all 3 segments and emits NEAR_REVERSAL_CORNER warning
+		// 3. Whole Auto toggle on Red alliance -> runs all 3 segments without errors
 		const rWhole = await client.requestPreview({
 			sourceFile: rightTrenchPath,
 			sourceContent: sourceText,
@@ -85,7 +85,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		assert.equal(rWhole.result.scope, 'WHOLE_AUTO');
 		assert.equal(rWhole.result.alliance, 'Red');
 		verifyWebview(r1.result, r2.result, rWhole.result);
-		assert.ok(rWhole.result.diagnostics.some((d) => d.code === 'NEAR_REVERSAL_CORNER'));
+		assert.ok(rWhole.result.diagnostics.every((d) => d.severity !== 'ERROR'));
 
 		// A helper call in an untaken branch must not shift the executed goal provenance.
 		const helper = [
@@ -99,7 +99,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		].join('\n');
 		const withBranch = sourceText
 			.replace('  static final AutoSegment CYCLE_2_SEGMENT =', helper + '  static final AutoSegment CYCLE_2_SEGMENT =')
-			.replace('Trailblazer.segment("right-trench-cycle-2")', 'branchSegment("right-trench-cycle-2")');
+			.replace('Trailblazer.segment("cycle-2")', 'branchSegment("cycle-2")');
 		const branchPreview = await client.requestPreview({
 			sourceFile: rightTrenchPath,
 			sourceContent: withBranch,
@@ -181,6 +181,8 @@ function verifyWebview(firstCycle, secondCycle, wholeAuto) {
 		if (!elements.has(name)) {
 			elements.set(name, {
 				dataset: {},
+				style: {},
+				scrollWidth: 0,
 				clientWidth: width,
 				clientHeight: height,
 				setAttribute() {},

@@ -12,7 +12,7 @@ import com.team581.math.MathHelpers;
 import com.team581.mechanisms.PowerManaged;
 import com.team581.swerve.SwerveAssist;
 import com.team581.swerve.XboxControllerDriveSource;
-import com.team581.trailblazer3.model.TickResult.VelocityStep;
+import com.team581.trailblazer3.TickResult.VelocityStep;
 import com.team581.util.FieldUtil;
 import com.team581.util.FmsUtil;
 import com.team581.util.state_machines.StateMachineSubsystem;
@@ -42,6 +42,7 @@ import frc.robot.health.HealthManager;
 import frc.robot.util.AimParameterUtil.AimingParameters;
 import frc.robot.util.scheduling.SubsystemPriority;
 import java.util.Optional;
+import java.util.concurrent.ForkJoinPool;
 import org.jspecify.annotations.Nullable;
 
 @SuppressWarnings("unused")
@@ -84,11 +85,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
       new PhoenixPIDController(15, 0, 0);
 
   private static final double MIN_AIMED_TOLERANCE = 2.0;
-
-  /** Pre-warms {@link InterpolatedTrajectoryRequest} off the main loop during robot init. */
-  public static void warmUpTrajectoryRequest() {
-    InterpolatedTrajectoryRequest.warmUp();
-  }
 
   private boolean useLooseTolerance = false;
 
@@ -194,6 +190,8 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     super(SubsystemPriority.SWERVE, SwerveState.MANUAL);
     this.drivetrain = drivetrain;
     this.health = health;
+    // Loads and compiles the trajectory request off the main loop before autonomous.
+    ForkJoinPool.commonPool().execute(InterpolatedTrajectoryRequest::warmUp);
 
     if (Utils.isSimulation()) {
       startSimThread();

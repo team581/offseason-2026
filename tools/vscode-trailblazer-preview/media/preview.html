@@ -8,7 +8,7 @@
 		/>
 		<link rel="stylesheet" href="{{stylesheet}}" />
 	</head>
-	<body data-field-image="{{fieldImage}}">
+	<body data-field-image="{{fieldImage}}" data-field-image-2025="{{fieldImage2025}}">
 		<div class="app">
 			<div class="left">
 				<div class="pane-card">
@@ -27,6 +27,10 @@
 						</div>
 
 						<div class="hud-anchor hud-top-left">
+							<div id="align-view" class="segmented-control hud-surface" role="group" aria-label="Frame" hidden>
+								<button id="view-target" type="button" title="The target's frame, end heading up">Target</button>
+								<button id="view-field" type="button" title="The field as it is">Field</button>
+							</div>
 							<div class="toolbar-actions hud-surface" role="group" aria-label="Cursor mode">
 								<button
 									id="mode-cursor"

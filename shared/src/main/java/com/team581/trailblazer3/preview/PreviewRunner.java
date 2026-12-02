@@ -3,18 +3,18 @@ package com.team581.trailblazer3.preview;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
-import com.team581.trailblazer3.config.Field2026;
-import com.team581.trailblazer3.config.TrailblazerConfig;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.HeadingPlan;
+import com.team581.trailblazer3.TickResult;
+import com.team581.trailblazer3.TickResult.LimitingFactor;
+import com.team581.trailblazer3.TrailblazerConfig;
+import com.team581.trailblazer3.field.Field2025;
+import com.team581.trailblazer3.field.Field2026;
+import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.FieldGeometry;
+import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.PathBuilder;
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.EmpiricalDriveCalibration;
-import com.team581.trailblazer3.model.FieldClearance;
-import com.team581.trailblazer3.model.FieldGeometry;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.HeadingPlan;
-import com.team581.trailblazer3.model.RobotDrivetrainSpec;
-import com.team581.trailblazer3.model.TickResult;
-import com.team581.trailblazer3.model.TickResult.LimitingFactor;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DisturbanceEvent;
@@ -29,38 +29,41 @@ import com.team581.trailblazer3.preview.PreviewSchema.RobotFootprint;
 import com.team581.trailblazer3.preview.PreviewSchema.SegmentDescriptor;
 import com.team581.trailblazer3.preview.PreviewSchema.WaypointEntry;
 import com.team581.trailblazer3.preview.SourceSpanAnalyzer.WaypointSpan;
-import com.team581.trailblazer3.runtime.Trailblazer;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.util.Units;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.util.function.DoubleFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Shared desktop preview runner executing the exact robot {@link PathBuilder} and closed-loop
- * {@link Trailblazer} follower in single-segment or whole-auto mode across {@code Blue}/{@code Red}
- * alliances and robot configurations ({@code 581}, {@code 9991}, {@code 9981}).
+ * {@link Follower} in single-segment or whole-auto mode across {@code Blue}/{@code Red} alliances
+ * and robot configurations ({@code 581}, {@code 9991}, {@code 9981}).
  */
 @SuppressWarnings("EmptyCatch")
 public final class PreviewRunner {
+  /** A field the preview can run on: its name for the webview, geometry, and keepouts. */
+  public record PreviewField(
+      String name, FieldGeometry geometry, DoubleFunction<FieldClearance> clearance) {
+    static final PreviewField FIELD_2026 =
+        new PreviewField("2026", Field2026.FIELD_2026, Field2026::clearance);
+    static final PreviewField FIELD_2025 =
+        new PreviewField("2025", Field2025.FIELD_2025, Field2025::clearance);
+  }
+
   /** Parameters for a single preview execution. */
   public record PreviewRequest(
       String autoClassName,
@@ -150,8 +153,7 @@ public final class PreviewRunner {
    */
   public record RobotProfile(
       String id,
-      RobotDrivetrainSpec spec,
-      EmpiricalDriveCalibration calibration,
+      TrailblazerConfig config,
       double wheelBaseMeters,
       double trackWidthMeters,
       double bumperHalfLengthMeters,
@@ -169,9 +171,9 @@ public final class PreviewRunner {
   }
 
   public static final FieldGeometry FIELD_2026 = Field2026.FIELD_2026;
-
   static final double DT_SECONDS = 0.020;
   private static final double MAX_SEGMENT_SIM_SECONDS = 25.0;
+
   private static final List<String> KEEPOUT_NAMES =
       List.of(
           "blue-right-barrier",
@@ -197,26 +199,9 @@ public final class PreviewRunner {
       case "9991" -> {
         double modX = Units.inchesToMeters(10.0);
         double modY = Units.inchesToMeters(12.0);
-        var spec =
-            new RobotDrivetrainSpec(
-                59.0,
-                4.95,
-                Units.inchesToMeters(2.0),
-                7.846153846153847,
-                11.314285714285717,
-                ImmutableList.of(
-                    new Translation2d(modX, modY),
-                    new Translation2d(modX, -modY),
-                    new Translation2d(-modX, modY),
-                    new Translation2d(-modX, -modY)),
-                DCMotor.getKrakenX60Foc(1),
-                DCMotor.getKrakenX44Foc(1),
-                120.0,
-                0.20);
         yield new RobotProfile(
             "9991",
-            spec,
-            TrailblazerConfig.OFFSEASON,
+            TrailblazerConfig.OFFSEASON_BOT,
             modX * 2.0,
             modY * 2.0,
             modX + bumperSideThickness,
@@ -227,26 +212,9 @@ public final class PreviewRunner {
       case "9981" -> {
         double modX = Units.inchesToMeters(11.0);
         double modY = Units.inchesToMeters(11.75);
-        var spec =
-            new RobotDrivetrainSpec(
-                56.0,
-                4.80,
-                Units.inchesToMeters(2.0),
-                7.673684210526316,
-                12.1,
-                ImmutableList.of(
-                    new Translation2d(modX, modY),
-                    new Translation2d(modX, -modY),
-                    new Translation2d(-modX, modY),
-                    new Translation2d(-modX, -modY)),
-                DCMotor.getKrakenX60(1),
-                DCMotor.getKrakenX44(1),
-                90.0,
-                0.20);
         yield new RobotProfile(
             "9981",
-            spec,
-            TrailblazerConfig.NEW_MEMBER,
+            TrailblazerConfig.NEW_MEMBER_BOT,
             modX * 2.0,
             modY * 2.0,
             modX + bumperSideThickness,
@@ -257,26 +225,9 @@ public final class PreviewRunner {
       default -> {
         double modX = Units.inchesToMeters(11.0);
         double modY = Units.inchesToMeters(11.75);
-        var spec =
-            new RobotDrivetrainSpec(
-                61.2,
-                5.20,
-                Units.inchesToMeters(2.0),
-                7.673684210526316,
-                12.1,
-                ImmutableList.of(
-                    new Translation2d(modX, modY),
-                    new Translation2d(modX, -modY),
-                    new Translation2d(-modX, modY),
-                    new Translation2d(-modX, -modY)),
-                DCMotor.getKrakenX60Foc(1),
-                DCMotor.getKrakenX44Foc(1),
-                120.0,
-                0.20);
         yield new RobotProfile(
             "581",
-            spec,
-            TrailblazerConfig.COMP,
+            TrailblazerConfig.COMP_BOT,
             modX * 2.0,
             modY * 2.0,
             modX + bumperSideThickness,
@@ -312,7 +263,7 @@ public final class PreviewRunner {
     }
     ExtractedAuto extracted =
         AutoSegment.Builder.captureGoalSources(
-            autoClass.getName(), capturedLines::put, () -> extractAuto(autoClass, profile));
+            autoClass.getName(), capturedLines::put, () -> extractAuto(autoClass));
     List<DiagnosticEntry> diagnostics = new ArrayList<>(extracted.diagnostics());
 
     List<Map.Entry<String, String>> knownPairs = new ArrayList<>();
@@ -320,7 +271,14 @@ public final class PreviewRunner {
       knownPairs.add(Map.entry(ns.fieldName(), ns.segment().id()));
     }
     List<SegmentDescriptor> segmentDescriptors =
-        SourceSpanAnalyzer.analyze(request.sourceText(), knownPairs);
+        SourceSpanAnalyzer.analyze(request.sourceText(), knownPairs).stream()
+            .map(descriptor ->
+                extracted.segments().stream()
+                    .filter(ns -> ns.segment().id().equals(descriptor.id()))
+                    .findFirst()
+                    .map(ns -> descriptor.withLimits(ns.segment().limits().describe()))
+                    .orElse(descriptor))
+            .toList();
 
     Map<String, List<Integer>> waypointLinesByField = new LinkedHashMap<>();
     if (extracted.segments().stream()
@@ -381,10 +339,10 @@ public final class PreviewRunner {
               PathBuilder.build(
                   entryPose.getTranslation(),
                   priorSeg.goals(),
-                  profile.calibration().maxBrakingDeceleration(),
+                  profile.config().carpet().maxBrakingDeceleration(),
                   clearance);
           Pose2d[] sampled =
-              Trailblazer.sampleSegmentPoses(entryPose, priorPath, priorSeg.goals(), 0.10);
+              Follower.sampleSegmentPoses(entryPose, priorPath, priorSeg.goals(), 0.10);
           entryPose =
               sampled.length > 0
                   ? sampled[sampled.length - 1]
@@ -431,13 +389,7 @@ public final class PreviewRunner {
               ? segmentDescriptors.get(segIdx).declarationStartLine()
               : null;
 
-      Trailblazer follower =
-          new Trailblazer(
-              () -> sim.simTime,
-              profile.spec(),
-              profile.calibration(),
-              DT_SECONDS,
-              Optional.of(clearance));
+      var follower = new Follower(profile.config(), DT_SECONDS);
       follower.activate(segment, clearance);
       if (!sim.beginSegment(
           segment,
@@ -468,16 +420,8 @@ public final class PreviewRunner {
         entryPose,
         sim,
         startNs,
+        "2026",
         null);
-  }
-
-  private static Object allocateWithoutConstructor(Class<?> clazz) throws Exception {
-    Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
-    Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe");
-    theUnsafe.setAccessible(true);
-    Object unsafe = theUnsafe.get(null);
-    Method allocateInstance = unsafeClass.getMethod("allocateInstance", Class.class);
-    return allocateInstance.invoke(unsafe, clazz);
   }
 
   private static KeepoutSet buildKeepoutSet(FieldClearance clearance) {
@@ -525,7 +469,7 @@ public final class PreviewRunner {
     return new KeepoutSet(PreviewSchema.round6(margin), hardPolygons, marginPolygons);
   }
 
-  private static ExtractedAuto extractAuto(Class<?> autoClass, RobotProfile profile) {
+  private static ExtractedAuto extractAuto(Class<?> autoClass) {
     List<DiagnosticEntry> diagnostics = new ArrayList<>();
     Map<String, AutoSegment> staticSegmentsByField = new LinkedHashMap<>();
     Pose2d discoveredStartPose = null;
@@ -555,64 +499,8 @@ public final class PreviewRunner {
       }
     }
 
+    // Static AutoSegment fields, in the order the auto declares them.
     List<NamedSegment> orderedSegments = new ArrayList<>();
-
-    try {
-      ClassLoader cl = autoClass.getClassLoader();
-      Class<?> autoContextClass = Class.forName("frc.robot.autos.AutoContext", true, cl);
-      Class<?> robotManagerClass = Class.forName("frc.robot.robot_manager.RobotManager", true, cl);
-      Class<?> tbAutoBaseClass = Class.forName("frc.robot.autos.TrailblazerAuto", true, cl);
-      if (tbAutoBaseClass.isAssignableFrom(autoClass)) {
-        Constructor<?> autoCtor = autoClass.getDeclaredConstructor(autoContextClass);
-        autoCtor.setAccessible(true);
-        Object dummyRobot = allocateWithoutConstructor(robotManagerClass);
-        Trailblazer dummyTb =
-            new Trailblazer(() -> 0.0, profile.spec(), profile.calibration(), DT_SECONDS);
-        Constructor<?> ctxCtor =
-            autoContextClass.getDeclaredConstructor(
-                robotManagerClass, Trailblazer.class, Alliance.class);
-        ctxCtor.setAccessible(true);
-        Object ctx = ctxCtor.newInstance(dummyRobot, dummyTb, Alliance.Blue);
-        Object autoInstance = autoCtor.newInstance(ctx);
-
-        Method startPoseMethod = tbAutoBaseClass.getDeclaredMethod("startPose");
-        startPoseMethod.setAccessible(true);
-        Object optPose = startPoseMethod.invoke(autoInstance);
-        if (optPose instanceof Optional<?> opt
-            && opt.isPresent()
-            && opt.get() instanceof Pose2d p) {
-          discoveredStartPose = p;
-        }
-
-        Field previewSegsField = tbAutoBaseClass.getDeclaredField("alliancePreviewSegments");
-        previewSegsField.setAccessible(true);
-        Object segListObj = previewSegsField.get(autoInstance);
-        if (segListObj instanceof List<?> segList) {
-          Set<String> matchedFields = new LinkedHashSet<>();
-          for (Object item : segList) {
-            if (item instanceof AutoSegment seg) {
-              String matchedFieldName = null;
-              for (Map.Entry<String, AutoSegment> entry : staticSegmentsByField.entrySet()) {
-                if (!matchedFields.contains(entry.getKey())
-                    && (Objects.equals(entry.getValue(), seg)
-                        || entry.getValue().id().equals(seg.id()))) {
-                  matchedFieldName = entry.getKey();
-                  matchedFields.add(matchedFieldName);
-                  break;
-                }
-              }
-              if (matchedFieldName == null) {
-                matchedFieldName = seg.id();
-              }
-              var authored = staticSegmentsByField.getOrDefault(matchedFieldName, seg);
-              orderedSegments.add(new NamedSegment(matchedFieldName, seg, authored));
-            }
-          }
-        }
-      }
-    } catch (Throwable ex) {
-
-    }
 
     for (Map.Entry<String, AutoSegment> entry : staticSegmentsByField.entrySet()) {
       boolean alreadyPresent =
@@ -710,6 +598,12 @@ public final class PreviewRunner {
     return terminal.pose();
   }
 
+  /** Builds a field's clearance model for the given robot profile and alliance. */
+  static FieldClearance buildClearance(
+      RobotProfile profile, Alliance alliance, PreviewField field) {
+    return field.clearance().apply(profile.clearanceHalfSizeMeters()).forAlliance(alliance);
+  }
+
   /** Packages a finished simulation as a {@link PreviewResult}. */
   static PreviewResult buildResult(
       Class<?> autoClass,
@@ -722,6 +616,7 @@ public final class PreviewRunner {
       Pose2d startPose,
       PreviewSim sim,
       long startNs,
+      String fieldName,
       PreviewSchema.@Nullable AlignSummary align) {
     sim.finish();
     String dominantLimiter = "TOP_SPEED";
@@ -786,6 +681,7 @@ public final class PreviewRunner {
         PreviewSchema.round6(resolvedMinClearance),
         PreviewSchema.round6(sim.maxCrossTrackErrorMeters),
         sim.stateSpans,
+        fieldName,
         align);
   }
 
@@ -867,6 +763,26 @@ public final class PreviewRunner {
         PreviewSchema.round6(closestPassMeters),
         sourceSpan != null ? sourceSpan.startLine() : null,
         sourceSpan != null ? sourceSpan.endLine() : null);
+  }
+
+  /**
+   * The field a class runs on: 2025 when it declares a static {@code FieldGeometry} equal to {@link
+   * Field2025#FIELD_2025}, otherwise 2026.
+   */
+  static PreviewField fieldFor(Class<?> cls) {
+    for (Field field : cls.getDeclaredFields()) {
+      if (Modifier.isStatic(field.getModifiers()) && field.getType() == FieldGeometry.class) {
+        try {
+          field.setAccessible(true);
+          if (Field2025.FIELD_2025.equals(field.get(null))) {
+            return PreviewField.FIELD_2025;
+          }
+        } catch (ReflectiveOperationException ignored) {
+          // Fall back to 2026.
+        }
+      }
+    }
+    return PreviewField.FIELD_2026;
   }
 
   static PoseEntry toPoseEntry(Pose2d pose) {

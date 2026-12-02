@@ -1,4 +1,4 @@
-package com.team581.trailblazer3.model;
+package com.team581.trailblazer3;
 
 import static com.google.common.base.Preconditions.checkArgument;
 

@@ -1762,3 +1762,35 @@ button:focus-visible {
 .align-presets button {
 	padding: 0 2px;
 }
+.align-instances {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.align-instances[hidden] {
+	display: none;
+}
+.align-instances button {
+	min-width: 28px;
+	height: 24px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--muted-surface);
+	color: var(--ink);
+	font-weight: 600;
+	cursor: pointer;
+}
+.align-instances button[aria-pressed='true'] {
+	background: var(--accent);
+	color: var(--accent-fg);
+}
+.align-instances button[data-never='true'] {
+	color: var(--error-fg);
+}
+
+.segment-option .segment-limits {
+	display: block;
+	font-size: 0.85em;
+	opacity: 0.7;
+}

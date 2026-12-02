@@ -17,6 +17,10 @@ import org.jspecify.annotations.Nullable;
  * preview runner ({@code ./gradlew previewAuto}).
  */
 public final class PreviewSchema {
+  /** One placement of an align target, such as one reef branch. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record AlignInstance(String name, PoseEntry pose) {}
+
   /**
    * Auto align preview settings: where the driver presses align (in the target's approach frame,
    * whose +x points from the first point toward the final pose), and how the robot behaves while it
@@ -34,13 +38,24 @@ public final class PreviewSchema {
       boolean coldJvm,
       String hold,
       double loopMs,
-      boolean sweep) {
+      boolean sweep,
+      String instance,
+      boolean others) {
     public static final AlignOptions DEFAULT =
-        new AlignOptions(-1.8, 0.7, 0.0, 0.0, 0.0, 450.0, 0.0, false, "ZERO", 20.0, false);
+        new AlignOptions(-1.8, 0.7, 0.0, 0.0, 0.0, 450.0, 0.0, false, "ZERO", 20.0, true, "", true);
 
     public AlignOptions {
       hold = "COAST".equalsIgnoreCase(hold) ? "COAST" : "ZERO";
+      instance = instance == null ? "" : instance;
       loopMs = Double.isFinite(loopMs) && loopMs >= 5.0 ? loopMs : 20.0;
+    }
+  }
+
+  /** Where the robot went when aligning to another placement from the same press. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record AlignRun(String instance, List<PointEntry> path, @Nullable Double alignedSeconds) {
+    public AlignRun {
+      path = List.copyOf(path);
     }
   }
 
@@ -48,7 +63,10 @@ public final class PreviewSchema {
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignSummary(
       String target,
+      String instance,
+      List<AlignInstance> instances,
       boolean waits,
+      PoseEntry placement,
       PoseEntry approachFrame,
       PoseEntry start,
       double mechanismReadySeconds,
@@ -58,12 +76,17 @@ public final class PreviewSchema {
       @Nullable Double firstActivateSeconds,
       @Nullable Double waitArrivalSeconds,
       @Nullable Double alignedSeconds,
-      List<SweepCell> sweep) {
+      List<SweepCell> sweep,
+      List<AlignRun> others) {
     public AlignSummary {
       requireNonNull(target);
+      requireNonNull(instance);
+      requireNonNull(placement);
       requireNonNull(approachFrame);
       requireNonNull(start);
+      instances = List.copyOf(instances);
       sweep = List.copyOf(sweep);
+      others = List.copyOf(others);
     }
   }
 
@@ -261,6 +284,7 @@ public final class PreviewSchema {
       double minClearanceMeters,
       double maxCrossTrackErrorMeters,
       List<StateSpanEntry> stateSpans,
+      String field,
       @Nullable AlignSummary align) {
     public PreviewResult {
       checkArgument(
@@ -334,17 +358,44 @@ public final class PreviewSchema {
 
   /** Metadata and source spans for one segment in an auto class. */
   @JsonIgnoreProperties(ignoreUnknown = true)
+  /**
+   * A segment in the previewed file. {@code limits} is "robot maximum" or the speed limits the
+   * segment sets, so autos show which segments drive slower on purpose.
+   */
   public record SegmentDescriptor(
       String id,
       String fieldName,
       int index,
       int declarationStartLine,
       int declarationEndLine,
-      List<SourceSpan> relatedSpans) {
+      List<SourceSpan> relatedSpans,
+      String limits) {
     public SegmentDescriptor {
       requireNonNull(id);
       requireNonNull(fieldName);
       relatedSpans = List.copyOf(relatedSpans);
+      limits = limits == null ? "" : limits;
+    }
+
+    public SegmentDescriptor(
+        String id,
+        String fieldName,
+        int index,
+        int declarationStartLine,
+        int declarationEndLine,
+        List<SourceSpan> relatedSpans) {
+      this(id, fieldName, index, declarationStartLine, declarationEndLine, relatedSpans, "");
+    }
+
+    public SegmentDescriptor withLimits(String segmentLimits) {
+      return new SegmentDescriptor(
+          id,
+          fieldName,
+          index,
+          declarationStartLine,
+          declarationEndLine,
+          relatedSpans,
+          segmentLimits);
     }
   }
 

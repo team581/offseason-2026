@@ -28,6 +28,7 @@ void test('webview template has no PIN word badge, includes Diff and timeline co
 		stylesheet: 'https://vscode-resource.test/preview.css?a=1&b=2',
 		script: 'https://vscode-resource.test/preview".bundle.js',
 		fieldImage: 'https://vscode-resource.test/field.png',
+		fieldImage2025: 'https://vscode-resource.test/field-2025.png',
 	});
 
 	assert.match(html, /script-src 'nonce-nonce-123'/);

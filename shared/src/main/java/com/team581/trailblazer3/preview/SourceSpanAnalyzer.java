@@ -61,12 +61,12 @@ public final class SourceSpanAnalyzer {
   private static final Pattern CASE_START =
       Pattern.compile("^\\s*case\\s+([A-Za-z0-9_,\\s]+?)(?:->|:)");
   private static final Pattern DRIVE_CALL =
-      Pattern.compile("\\bdrive(?:WithoutClearance)?\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)");
+      Pattern.compile("\\bdrive\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)");
   private static final Pattern LITERAL_ID =
-      Pattern.compile("(?:Trailblazer\\.segment|returnToTrench|segment)\\s*\\(\\s*\"([^\"]+)\"");
+      Pattern.compile("(?:Trailblazer\\.segment|segment)\\s*\\(\\s*\"([^\"]+)\"");
 
   private static final Pattern WAYPOINT_CALL =
-      Pattern.compile("\\.(?:through|stopAt|finishThrough|addGoal)\\s*\\(");
+      Pattern.compile("\\.(?:through|stopAt|finishThrough|waitAt)\\s*\\(");
 
   /**
    * Builds {@link SegmentDescriptor} entries with declaration, helper, and state-branch line spans.
@@ -485,7 +485,8 @@ public final class SourceSpanAnalyzer {
     for (WaypointSpan span : spans) {
       if (span.startLine() <= line && line <= span.endLine()) {
         if (match != null) {
-          return null;
+          // Several points written on one line: point at the line itself.
+          return new WaypointSpan(line, line);
         }
         match = span;
       }

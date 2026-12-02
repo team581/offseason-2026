@@ -58,7 +58,7 @@ final class PreviewWorkerIntegrationTest {
     assertThat(r1.ok()).isTrue();
     assertThat(r1.result()).isNotNull();
     assertEquals("SEGMENT", r1.result().scope());
-    assertEquals("right-trench-cycle-1", r1.result().activeSegmentId());
+    assertEquals("cycle-1", r1.result().activeSegmentId());
 
     var p2 = MAPPER.createObjectNode();
     p2.put("sourceFile", rightTrenchFile.toString());
@@ -73,7 +73,7 @@ final class PreviewWorkerIntegrationTest {
     assertThat(r2.ok()).isTrue();
     assertThat(r2.result()).isNotNull();
     assertEquals("SEGMENT", r2.result().scope());
-    assertEquals("right-trench-cycle-2", r2.result().activeSegmentId());
+    assertEquals("cycle-2", r2.result().activeSegmentId());
     assertThat(warmMs).isLessThan(1000.0);
 
     var expectedShoot =
@@ -94,7 +94,7 @@ final class PreviewWorkerIntegrationTest {
     assertThat(r3.ok()).isTrue();
     assertThat(r3.result()).isNotNull();
     assertEquals("SEGMENT", r3.result().scope());
-    assertEquals("right-trench-cycle-3", r3.result().activeSegmentId());
+    assertEquals("cycle-3", r3.result().activeSegmentId());
 
     var pWhole = MAPPER.createObjectNode();
     pWhole.put("sourceFile", rightTrenchFile.toString());
@@ -131,16 +131,19 @@ final class PreviewWorkerIntegrationTest {
     assertThat(preview.diagnostics())
         .noneMatch(diagnostic -> diagnostic.severity().equals("ERROR"));
     var robotGoal =
-        CompAutoField.segment(RightTrenchAuto.CYCLE_1_SEGMENT, Alliance.Red).goals().get(2);
+        RightTrenchAuto.CYCLE_1_SEGMENT
+            .forAlliance(Alliance.Red, CompAutoField.FIELD)
+            .goals()
+            .get(2);
     assertEquals(robotGoal.pose().getX(), preview.waypoints().get(2).x(), 1e-6);
 
-    int cycleTwoOffset = source.indexOf("Trailblazer.segment(\"right-trench-cycle-2\")");
+    int cycleTwoOffset = source.indexOf("Trailblazer.segment(\"cycle-2\")");
     int returnOffset = source.indexOf("13.2, RED_TRENCH_Y", cycleTwoOffset);
     int returnLine =
         (int) source.substring(0, returnOffset).chars().filter(c -> c == '\n').count() + 1;
     var returnWaypoint =
         preview.waypoints().stream()
-            .filter(waypoint -> waypoint.segmentId().equals("right-trench-cycle-2"))
+            .filter(waypoint -> waypoint.segmentId().equals("cycle-2"))
             .findFirst()
             .orElseThrow();
     assertEquals(returnLine, returnWaypoint.sourceLine());

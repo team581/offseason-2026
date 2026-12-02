@@ -2,6 +2,7 @@ import {
 	FIELD_2026_CONFIG,
 	type AlignOptions,
 	type AlignSummary,
+	type FieldCalibration,
 	type AppliedDisturbanceEntry,
 	type CameraViewport,
 	type DisturbanceEvent,
@@ -11,6 +12,7 @@ import {
 	type TrajectorySample,
 	type WaypointEntry,
 	easeOutQuint,
+	fieldCalibration,
 	heatmapColor,
 	sampleTrajectoryAtTime,
 } from '../schema.ts';
@@ -102,6 +104,10 @@ export interface ScreenTransform {
 	toScreenY: (fieldY: number) => number;
 	toFieldX: (screenX: number) => number;
 	toFieldY: (screenY: number) => number;
+	/** Clockwise rotation of the drawing about the canvas center; screen points must be unrotated first */
+	rotationRadians: number;
+	/** Maps a pointer position on the canvas to the unrotated canvas pixels the to/from functions use */
+	unrotate: (px: number, py: number) => { px: number; py: number };
 }
 
 /** Builds the field-meter <-> CSS-pixel screen transform for a canvas and camera viewport. */
@@ -110,6 +116,7 @@ export function createScreenTransform(
 	heightCssPx: number,
 	dpr: number,
 	viewport: CameraViewport,
+	rotationRadians = 0,
 ): ScreenTransform {
 	const w = Math.max(1, widthCssPx);
 	const h = Math.max(1, heightCssPx);
@@ -129,6 +136,14 @@ export function createScreenTransform(
 		toScreenY: (fieldY: number) => cy - (fieldY - viewport.centerY) * scalePxPerMeter,
 		toFieldX: (screenX: number) => viewport.centerX + (screenX - cx) / scalePxPerMeter,
 		toFieldY: (screenY: number) => viewport.centerY - (screenY - cy) / scalePxPerMeter,
+		rotationRadians,
+		unrotate: (px: number, py: number) => {
+			const c = Math.cos(-rotationRadians);
+			const s = Math.sin(-rotationRadians);
+			const dx = px - cx;
+			const dy = py - cy;
+			return { px: cx + dx * c - dy * s, py: cy + dx * s + dy * c };
+		},
 	};
 }
 
@@ -239,9 +254,9 @@ export function drawAlignOverlay(
 			});
 			ctx.closePath();
 			if (cell.alignedSeconds === null) {
-				ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+				ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
 			} else {
-				ctx.globalAlpha = 0.34;
+				ctx.globalAlpha = 0.6;
 				ctx.fillStyle = heatmapColor(hi > lo ? 1 - (cell.alignedSeconds - lo) / (hi - lo) : 1);
 			}
 			ctx.fill();
@@ -249,6 +264,23 @@ export function drawAlignOverlay(
 		}
 		ctx.restore();
 	}
+
+	// The other placements' runs from the same press, faint
+	ctx.save();
+	ctx.lineWidth = 1.4;
+	for (const run of summary.others) {
+		if (run.path.length < 2) continue;
+		ctx.strokeStyle = run.alignedSeconds === null ? 'rgba(244, 63, 94, 0.55)' : 'rgba(226, 232, 240, 0.4)';
+		ctx.beginPath();
+		run.path.forEach((p, i) => {
+			if (i === 0) ctx.moveTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+			else ctx.lineTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+		});
+		ctx.stroke();
+	}
+	ctx.restore();
+
+	drawAlignInstanceMarkers(ctx, transform, summary);
 
 	const start = pressDrag
 		? { x: pressDrag.x, y: pressDrag.y, headingRadians: summary.start.headingRadians }
@@ -261,21 +293,121 @@ export function drawAlignOverlay(
 	drawRobotFootprintWithIntake(ctx, transform, start.x, start.y, start.headingRadians, footprint, false);
 	ctx.restore();
 
-	if (options.speedMetersPerSec > 0.05) {
-		const toTarget = Math.atan2(frame.y - start.y, frame.x - start.x);
-		const angle = toTarget + (options.speedAngleDegrees * Math.PI) / 180;
-		const len = options.speedMetersPerSec * 0.35;
-		drawScreenArrow(
-			ctx,
-			transform.toScreenX(start.x),
-			transform.toScreenY(start.y),
-			transform.toScreenX(start.x + Math.cos(angle) * len),
-			transform.toScreenY(start.y + Math.sin(angle) * len),
-			PRESS_COLOR,
-			2,
-			8,
-		);
+	const tip = alignVelocityTip(frame, start, options);
+	if (tip) {
+		const tipX = transform.toScreenX(tip.x);
+		const tipY = transform.toScreenY(tip.y);
+		drawScreenArrow(ctx, transform.toScreenX(start.x), transform.toScreenY(start.y), tipX, tipY, PRESS_COLOR, 2, 8);
+		// Hollow handle at the tip: drag it to set the entry speed and aim
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc(tipX, tipY, VELOCITY_HANDLE_RADIUS_PX, 0, Math.PI * 2);
+		ctx.fillStyle = 'rgba(17, 13, 13, 0.85)';
+		ctx.fill();
+		ctx.lineWidth = 2;
+		ctx.strokeStyle = PRESS_COLOR;
+		ctx.stroke();
+		ctx.restore();
 	}
+}
+
+const INSTANCE_MARKER_RADIUS_PX = 9;
+
+/** Draws a selectable marker at every placement of the target, with its name. */
+function drawAlignInstanceMarkers(ctx: CanvasRenderingContext2D, transform: ScreenTransform, summary: AlignSummary) {
+	if (summary.instances.length < 2) return;
+	ctx.save();
+	ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	for (const instance of summary.instances) {
+		const x = transform.toScreenX(instance.pose.x);
+		const y = transform.toScreenY(instance.pose.y);
+		const selected = instance.name === summary.instance;
+		ctx.beginPath();
+		ctx.arc(x, y, INSTANCE_MARKER_RADIUS_PX, 0, Math.PI * 2);
+		ctx.fillStyle = selected ? '#ff891f' : 'rgba(15, 23, 42, 0.78)';
+		ctx.fill();
+		ctx.lineWidth = 1.5;
+		ctx.strokeStyle = selected ? '#ffffff' : 'rgba(255, 137, 31, 0.85)';
+		ctx.stroke();
+		ctx.fillStyle = selected ? '#111827' : '#f8fafc';
+		ctx.save();
+		ctx.translate(x, y);
+		// Labels stay upright when the view is rotated
+		ctx.rotate(-transform.rotationRadians);
+		ctx.fillText(instance.name, 0, 0.5);
+		ctx.restore();
+	}
+	ctx.restore();
+}
+
+/** Returns the placement whose marker is under (px, py), in unrotated canvas pixels. */
+export function hitTestAlignInstance(summary: AlignSummary, transform: ScreenTransform, px: number, py: number) {
+	if (summary.instances.length < 2) return null;
+	return (
+		summary.instances.find(
+			(i) =>
+				Math.hypot(px - transform.toScreenX(i.pose.x), py - transform.toScreenY(i.pose.y)) <=
+				INSTANCE_MARKER_RADIUS_PX + 3,
+		) ?? null
+	);
+}
+
+/** Seconds of travel the press velocity arrow shows: its length is speed times this */
+const VELOCITY_ARROW_SECONDS = 0.35;
+const VELOCITY_HANDLE_RADIUS_PX = 5;
+/** Fastest entry speed the velocity handle can set (m/s) */
+export const MAX_PRESS_SPEED_METERS_PER_SEC = 5;
+
+type PoseLike = { x: number; y: number };
+
+/** Field position of the press velocity arrow's tip, or null when the press is (nearly) still. */
+export function alignVelocityTip(
+	frame: PoseLike,
+	start: PoseLike,
+	options: Pick<AlignOptions, 'speedMetersPerSec' | 'speedAngleDegrees'>,
+): { x: number; y: number } | null {
+	if (options.speedMetersPerSec <= 0.05) return null;
+	const toTarget = Math.atan2(frame.y - start.y, frame.x - start.x);
+	const angle = toTarget + (options.speedAngleDegrees * Math.PI) / 180;
+	const len = options.speedMetersPerSec * VELOCITY_ARROW_SECONDS;
+	return { x: start.x + Math.cos(angle) * len, y: start.y + Math.sin(angle) * len };
+}
+
+/**
+ * The press speed and aim that put the arrow's tip at field point (x, y). Aim is measured from the
+ * line toward the target, the way AlignPreview applies it.
+ */
+export function alignVelocityFromPoint(
+	frame: PoseLike,
+	start: PoseLike,
+	x: number,
+	y: number,
+): { speedMetersPerSec: number; speedAngleDegrees: number } {
+	const dx = x - start.x;
+	const dy = y - start.y;
+	const speed = Math.min(MAX_PRESS_SPEED_METERS_PER_SEC, Math.hypot(dx, dy) / VELOCITY_ARROW_SECONDS);
+	const rounded = Math.round(speed * 20) / 20;
+	if (rounded <= 0.05) return { speedMetersPerSec: 0, speedAngleDegrees: 0 };
+	const toTarget = Math.atan2(frame.y - start.y, frame.x - start.x);
+	let aim = ((Math.atan2(dy, dx) - toTarget) * 180) / Math.PI;
+	aim = ((((aim + 180) % 360) + 360) % 360) - 180;
+	return { speedMetersPerSec: rounded, speedAngleDegrees: Math.round(aim) };
+}
+
+/** Hit-tests the press velocity arrow's tip handle. */
+export function hitTestAlignVelocity(
+	summary: AlignSummary,
+	options: AlignOptions,
+	transform: ScreenTransform,
+	px: number,
+	py: number,
+	start: PoseLike = summary.start,
+): boolean {
+	const tip = alignVelocityTip(summary.approachFrame, start, options);
+	if (!tip) return false;
+	return Math.hypot(px - transform.toScreenX(tip.x), py - transform.toScreenY(tip.y)) <= VELOCITY_HANDLE_RADIUS_PX + 7;
 }
 
 /** Hit-tests the press robot, which can be dragged to move where align is pressed. */
@@ -295,6 +427,10 @@ export interface RenderFieldOptions {
 	showStartGrab?: boolean;
 	/** Auto align press and sweep, when the file is an align target */
 	align?: AlignOverlay | null;
+	/** Fade the field image back so the heatmap and path stand out */
+	fieldFade?: boolean;
+	/** Turns the drawing clockwise about the canvas center, for the target's frame */
+	viewRotationRadians?: number;
 	viewport: CameraViewport;
 	revealProgress: number;
 	activeTimeSeconds: number | null;
@@ -400,7 +536,8 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 		canvas.height = targetBackingH;
 	}
 
-	const transform = createScreenTransform(cssWidth, cssHeight, dpr, options.viewport);
+	const rotation = options.viewRotationRadians ?? 0;
+	const transform = createScreenTransform(cssWidth, cssHeight, dpr, options.viewport, rotation);
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return transform;
 
@@ -409,10 +546,28 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 	ctx.imageSmoothingEnabled = true;
 	ctx.imageSmoothingQuality = 'high';
 
-	// 1. High-resolution 2026 AdvantageScope field image (wall-blue calibration)
-	drawFieldBackdrop(ctx, transform, cssWidth, cssHeight, options.fieldImage, options.stale);
-
 	const result = options.result;
+	ctx.fillStyle = '#110d0d';
+	ctx.fillRect(0, 0, cssWidth, cssHeight);
+	if (rotation !== 0) {
+		ctx.translate(cssWidth / 2, cssHeight / 2);
+		ctx.rotate(rotation);
+		ctx.translate(-cssWidth / 2, -cssHeight / 2);
+	}
+
+	// 1. High-resolution AdvantageScope field image (wall-blue calibration) for the result's season
+	drawFieldBackdrop(
+		ctx,
+		transform,
+		cssWidth,
+		cssHeight,
+		options.fieldImage,
+		options.stale,
+		fieldCalibration(result?.field),
+		options.fieldFade ?? false,
+		rotation !== 0,
+	);
+
 	if (!result) {
 		ctx.restore();
 		return transform;
@@ -517,11 +672,15 @@ export function drawFieldBackdrop(
 	heightCssPx: number,
 	fieldImage: HTMLImageElement | null,
 	stale = false,
+	cfg: FieldCalibration = FIELD_2026_CONFIG,
+	fade = false,
+	skipClear = false,
 ): void {
-	ctx.fillStyle = '#110d0d';
-	ctx.fillRect(0, 0, widthCssPx, heightCssPx);
+	if (!skipClear) {
+		ctx.fillStyle = '#110d0d';
+		ctx.fillRect(0, 0, widthCssPx, heightCssPx);
+	}
 
-	const cfg = FIELD_2026_CONFIG;
 	const originScreenX = transform.toScreenX(0);
 	const originScreenY = transform.toScreenY(0);
 	const fieldEndScreenX = transform.toScreenX(cfg.fieldLengthMeters);
@@ -536,7 +695,8 @@ export function drawFieldBackdrop(
 		ctx.save();
 		ctx.translate(originScreenX, originScreenY);
 		ctx.scale(-transform.scalePxPerMeter / pxPerMeterX, -transform.scalePxPerMeter / pxPerMeterY);
-		ctx.globalAlpha = stale ? 0.55 : 0.88;
+		ctx.globalAlpha = fade ? 0.2 : stale ? 0.55 : 0.88;
+		if (fade) ctx.filter = 'grayscale(1)';
 		ctx.drawImage(fieldImage, -rightPx, -topPx);
 		ctx.restore();
 	} else {

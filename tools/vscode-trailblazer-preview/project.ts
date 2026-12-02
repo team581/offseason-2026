@@ -6,9 +6,7 @@ import type { SegmentDescriptor, SourceSpan } from './schema';
 const NON_PREVIEW_BASENAMES = new Set([
 	'TrailblazerAuto.java',
 	'AutoActions.java',
-	'AutoContext.java',
 	'AutoSelection.java',
-	'AutoTelemetry.java',
 	'Autos.java',
 	'DoNothingAuto.java',
 	'BaseImperativeAuto.java',

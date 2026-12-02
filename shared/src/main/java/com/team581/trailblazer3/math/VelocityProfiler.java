@@ -3,8 +3,8 @@ package com.team581.trailblazer3.math;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import com.google.common.collect.ImmutableList;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.TickResult.LimitingFactor;
+import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.TickResult.LimitingFactor;
 import edu.wpi.first.math.MathUtil;
 import java.util.Arrays;
 import java.util.List;

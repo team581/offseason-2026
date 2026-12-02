@@ -1,9 +1,7 @@
-package com.team581.trailblazer3.config;
+package com.team581.trailblazer3.field;
 
 import com.google.common.collect.ImmutableList;
-import com.team581.trailblazer3.model.FieldClearance;
-import com.team581.trailblazer3.model.FieldGeometry;
-import com.team581.trailblazer3.model.FieldSymmetry;
+import com.team581.trailblazer3.field.FieldGeometry.Symmetry;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.util.Units;
@@ -12,8 +10,7 @@ import java.util.List;
 /** Shared 2026 field dimensions and keepouts for robot code and previews. */
 public final class Field2026 {
   public static final FieldGeometry FIELD_2026 =
-      new FieldGeometry(
-          FieldUtil.FIELD_LENGTH_X, FieldUtil.FIELD_WIDTH_Y, FieldSymmetry.ROTATIONAL_180);
+      new FieldGeometry(FieldUtil.FIELD_LENGTH_X, FieldUtil.FIELD_WIDTH_Y, Symmetry.ROTATIONAL_180);
 
   private static final double CLEARANCE_MARGIN_METERS = 0.04;
 

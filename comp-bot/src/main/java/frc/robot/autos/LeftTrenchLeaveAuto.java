@@ -1,8 +1,9 @@
 package frc.robot.autos;
 
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
 import frc.robot.config.CompAutoField;
+import frc.robot.robot_manager.RobotManager;
 
 /** Drives straight out of the left (depot-side) trench toward the alliance wall. */
 public final class LeftTrenchLeaveAuto extends TrailblazerAuto<LeftTrenchLeaveAuto.State> {
@@ -18,8 +19,13 @@ public final class LeftTrenchLeaveAuto extends TrailblazerAuto<LeftTrenchLeaveAu
           .stopAt(CompAutoField.offset(CompAutoField.LEFT_TRENCH_START, -TRAVEL_METERS, 0.0))
           .build();
 
-  LeftTrenchLeaveAuto(AutoContext context) {
-    super(State.LEAVE_TRENCH, CompAutoField.LEFT_TRENCH_START, context, LEAVE_TRENCH_SEGMENT);
+  LeftTrenchLeaveAuto(RobotManager robot, Trailblazer trailblazer) {
+    super(
+        State.LEAVE_TRENCH,
+        CompAutoField.LEFT_TRENCH_START,
+        robot,
+        trailblazer,
+        LEAVE_TRENCH_SEGMENT);
   }
 
   @Override

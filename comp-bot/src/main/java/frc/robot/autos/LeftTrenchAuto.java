@@ -2,15 +2,12 @@ package frc.robot.autos;
 
 import static frc.robot.config.CompAutoField.fromRed;
 
-import com.team581.trailblazer3.model.AutoSegment;
-import com.team581.trailblazer3.model.Goal;
-import com.team581.trailblazer3.model.HeadingPlan;
-import com.team581.trailblazer3.model.MotionLimits;
-import com.team581.trailblazer3.runtime.Trailblazer;
+import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
+import frc.robot.robot_manager.RobotManager;
 
 /**
  * Three-cycle left-trench autonomous: sweeps neutral zone fuel across three loops through the left
@@ -45,74 +42,143 @@ public final class LeftTrenchAuto extends TrailblazerAuto<LeftTrenchAuto.State> 
 
   static final Pose2d START = fromRed(12.1, 0.469, 90);
 
-  private static final MotionLimits CYCLE_LIMITS =
-      MotionLimits.robotMaximum()
-          .withMaxAngularSpeedDegrees(210)
-          .withMaxAngularAccelerationDegrees(320);
-
   static final AutoSegment CYCLE_1_SEGMENT =
       Trailblazer.segment("left-trench-cycle-1")
-          .withLimits(CYCLE_LIMITS)
-          .through(fromRed(10.089, RED_TRENCH_Y, 90), 0.15, 15)
-          .through(fromRed(8.744, 2.020, 115), 0.30, 5)
-          .through(fromRed(8.016, 3.124, 115), 0.55, 35)
+          .maxAngularSpeed(210)
+          .maxAngularAcceleration(320)
+          .through(fromRed(10.089, RED_TRENCH_Y, 90))
+          .within(0.15)
+          .headingTolerance(15)
+          .through(fromRed(8.744, 2.020, 115))
+          .within(0.30)
+          .headingTolerance(5)
+          .through(fromRed(8.016, 3.124, 115))
+          .within(0.55)
+          .headingTolerance(35)
           .mark(Marker.PRIORITIZE_INTAKE)
-          .through(fromRed(8.856, 3.624, 40), 0.20, 30)
-          .through(fromRed(9.356, 3.824, 0), 0.20, 35)
-          .through(fromRed(9.756, 3.524, -35), 0.30, 15)
-          .through(fromRed(10.15, RED_BUMP_Y, 0), 0.20, 15)
-          .through(fromRed(10.6, RED_BUMP_Y, 0), 0.30, 5)
+          .through(fromRed(8.856, 3.624, 40))
+          .within(0.20)
+          .headingTolerance(30)
+          .through(fromRed(9.356, 3.824, 0))
+          .within(0.20)
+          .headingTolerance(35)
+          .through(fromRed(9.756, 3.524, -35))
+          .within(0.30)
+          .headingTolerance(15)
+          .through(fromRed(10.15, RED_BUMP_Y, 0))
+          .within(0.20)
+          .headingTolerance(15)
+          .through(fromRed(10.6, RED_BUMP_Y, 0))
+          .within(0.30)
+          .headingTolerance(5)
           .mark(Marker.PREPARE_BUMP)
-          .through(BUMP_LANDING, 0.25, LeftTrenchAuto::holdBumpHeading)
-          .stopAt(SHOOT_POINT, Goal::faceHub)
+          .through(BUMP_LANDING)
+          .within(0.25)
+          .face(180)
+          .reachHeadingBefore(0.25)
+          .headingTolerance(12)
+          .stopAt(SHOOT_POINT)
+          .faceHub()
           .build();
 
   static final AutoSegment CYCLE_2_SEGMENT =
       Trailblazer.segment("left-trench-cycle-2")
-          .withLimits(CYCLE_LIMITS)
-          .through(fromRed(13.2, RED_TRENCH_Y, -175), 0.35, 15)
-          .through(fromRed(12.5, RED_TRENCH_Y, -179), 0.20, 5)
+          .maxAngularSpeed(210)
+          .maxAngularAcceleration(320)
+          .through(fromRed(13.2, RED_TRENCH_Y, -175))
+          .within(0.35)
+          .headingTolerance(15)
+          .through(fromRed(12.5, RED_TRENCH_Y, -179))
+          .within(0.20)
+          .headingTolerance(5)
           .mark(Marker.START_INTAKE)
-          .through(fromRed(10.9, RED_TRENCH_Y, -179), 0.30, 15)
-          .through(fromRed(10.228, 1.269, 140), 0.40, 10)
-          .through(fromRed(9.040, 2.516, 135), 0.40, 10)
-          .through(fromRed(8.300, 3.259, 100), 0.50, 25)
-          .through(fromRed(9.156, 3.814, 10), 0.40, 15)
-          .through(fromRed(10.556, 4.024, 0), 0.20, 15)
-          .through(fromRed(9.556, 2.924, -15), 0.20, 25)
-          .through(fromRed(10.5, RED_BUMP_Y, 0), 0.20, 25)
+          .through(fromRed(10.9, RED_TRENCH_Y, -179))
+          .within(0.30)
+          .headingTolerance(15)
+          .through(fromRed(10.228, 1.269, 140))
+          .within(0.40)
+          .headingTolerance(10)
+          .through(fromRed(9.040, 2.516, 135))
+          .within(0.40)
+          .headingTolerance(10)
+          .through(fromRed(8.300, 3.259, 100))
+          .within(0.50)
+          .headingTolerance(25)
+          .through(fromRed(9.156, 3.814, 10))
+          .within(0.40)
+          .headingTolerance(15)
+          .through(fromRed(10.556, 4.024, 0))
+          .within(0.20)
+          .headingTolerance(15)
+          .through(fromRed(9.556, 2.924, -15))
+          .within(0.20)
+          .headingTolerance(25)
+          .through(fromRed(10.5, RED_BUMP_Y, 0))
+          .within(0.20)
+          .headingTolerance(25)
           .mark(Marker.PREPARE_BUMP)
-          .through(BUMP_LANDING, 0.25, LeftTrenchAuto::holdBumpHeading)
-          .stopAt(SHOOT_POINT, Goal::faceHub)
+          .through(BUMP_LANDING)
+          .within(0.25)
+          .face(180)
+          .reachHeadingBefore(0.25)
+          .headingTolerance(12)
+          .stopAt(SHOOT_POINT)
+          .faceHub()
           .build();
 
   static final AutoSegment CYCLE_3_SEGMENT =
       Trailblazer.segment("left-trench-cycle-3")
-          .withLimits(CYCLE_LIMITS)
-          .through(fromRed(13.2, RED_TRENCH_Y, -175), 0.35, 15)
-          .through(fromRed(12.5, RED_TRENCH_Y, -179), 0.20, 5)
+          .maxAngularSpeed(210)
+          .maxAngularAcceleration(320)
+          .through(fromRed(13.2, RED_TRENCH_Y, -175))
+          .within(0.35)
+          .headingTolerance(15)
+          .through(fromRed(12.5, RED_TRENCH_Y, -179))
+          .within(0.20)
+          .headingTolerance(5)
           .mark(Marker.START_INTAKE)
-          .through(fromRed(10.9, RED_TRENCH_Y, -179), 0.20, 15)
-          .through(fromRed(9.6, 1.716, 130), 0.40, 25)
-          .through(fromRed(8.7, 2.476, 90), 0.30, 25)
-          .through(fromRed(8.600, 3.759, 70), 0.30, 25)
-          .through(fromRed(9.31, 3.769, -32), 0.30, 25)
-          .through(fromRed(9.7, RED_BUMP_Y, 0), 0.30, 25)
-          .through(fromRed(10.6, RED_BUMP_Y, 0), 0.30, 25)
+          .through(fromRed(10.9, RED_TRENCH_Y, -179))
+          .within(0.20)
+          .headingTolerance(15)
+          .through(fromRed(9.6, 1.716, 130))
+          .within(0.40)
+          .headingTolerance(25)
+          .through(fromRed(8.7, 2.476, 90))
+          .within(0.30)
+          .headingTolerance(25)
+          .through(fromRed(8.600, 3.759, 70))
+          .within(0.30)
+          .headingTolerance(25)
+          .through(fromRed(9.31, 3.769, -32))
+          .within(0.30)
+          .headingTolerance(25)
+          .through(fromRed(9.7, RED_BUMP_Y, 0))
+          .within(0.30)
+          .headingTolerance(25)
+          .through(fromRed(10.6, RED_BUMP_Y, 0))
+          .within(0.30)
+          .headingTolerance(25)
           .mark(Marker.PREPARE_BUMP)
-          .through(BUMP_LANDING, 0.25, LeftTrenchAuto::holdBumpHeading)
-          .stopAt(SHOOT_POINT, Goal::faceHub)
+          .through(BUMP_LANDING)
+          .within(0.25)
+          .face(180)
+          .reachHeadingBefore(0.25)
+          .headingTolerance(12)
+          .stopAt(SHOOT_POINT)
+          .faceHub()
           .build();
-
-  private static Goal holdBumpHeading(Goal goal) {
-    return goal.heading(
-        HeadingPlan.to(Rotation2d.k180deg).before(0.25).tolerance(Rotation2d.fromDegrees(12)));
-  }
 
   private final AutoSegment scoreSegment;
 
-  public LeftTrenchAuto(AutoContext context) {
-    super(State.INTAKE_CYCLE_1, START, context, CYCLE_1_SEGMENT, CYCLE_2_SEGMENT, CYCLE_3_SEGMENT);
+  public LeftTrenchAuto(RobotManager robot, Trailblazer trailblazer) {
+    super(
+        State.INTAKE_CYCLE_1,
+        START,
+        robot,
+        trailblazer,
+        CYCLE_1_SEGMENT,
+        CYCLE_2_SEGMENT,
+        CYCLE_3_SEGMENT);
     scoreSegment = AutoActions.scoreSegment(CYCLE_1_SEGMENT);
   }
 

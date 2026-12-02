@@ -10,8 +10,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.math.PathBuilder;
-import com.team581.trailblazer3.model.Goal;
 import com.team581.trailblazer3.preview.ClasspathManifestManager.ClasspathManifest;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
@@ -432,7 +432,7 @@ public final class WarmPreviewWorker {
         PathBuilder.build(
             new Translation2d(1.0, 1.0),
             ImmutableList.of(Goal.stop(new Pose2d(2.0, 1.0, Rotation2d.kZero))),
-            profile.calibration().maxBrakingDeceleration(),
+            profile.config().carpet().maxBrakingDeceleration(),
             clearance);
     warmPath.sample(0.5);
   }

@@ -1,4 +1,4 @@
-package com.team581.trailblazer3.model;
+package com.team581.trailblazer3.field;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Collections.reverse;
@@ -197,7 +197,7 @@ public final class FieldClearance {
       for (var vertex : polygon) {
         transformed.add(field.flipPoint(vertex));
       }
-      if (field.symmetry() == FieldSymmetry.MIRROR_X) {
+      if (field.symmetry() == FieldGeometry.Symmetry.MIRROR_X) {
 
         reverse(transformed);
       }
