@@ -1,6 +1,5 @@
 package com.team581.trailblazer3;
 
-import static com.google.common.base.Preconditions.checkState;
 import static java.util.Objects.requireNonNull;
 
 import com.team581.math.MathHelpers;
@@ -169,8 +168,9 @@ public final class Trailblazer {
    * measured speed instead.
    */
   public void drive(AutoSegment blue, Alliance alliance) {
-    checkState(
-        (finished(blue, alliance) instanceof Ready ready), blue.id() + " is not planned yet");
+    if (!(finished(blue, alliance) instanceof Ready ready)) {
+      throw new IllegalStateException(blue.id() + " is not planned yet");
+    }
     if (!follower.isStaged(ready.path())) {
       follower.activate(ready.path());
     }

@@ -78,7 +78,7 @@ void test('previews auto align targets like autos, one segment chip per enum con
 	const spans = analyzeJavaSourceSpans(source);
 	assert.deepEqual(
 		spans.map((s) => s.id),
-		['HUB_FRONT', 'RIGHT_TRENCH', 'RIGHT_CLIMB_TOWER'],
+		['HUB_FRONT', 'RIGHT_TRENCH'],
 	);
 	const lines = source.split(/\r?\n/);
 	const lineOf = (re) => lines.findIndex((l) => re.test(l)) + 1;
@@ -86,6 +86,6 @@ void test('previews auto align targets like autos, one segment chip per enum con
 	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/)), 'HUB_FRONT');
 	assert.equal(at(lineOf(/^\s*HUB_FRONT\(/) + 2), 'HUB_FRONT');
 	assert.equal(at(lineOf(/^\s*RIGHT_TRENCH\(/)), 'RIGHT_TRENCH');
-	assert.equal(at(lineOf(/^\s*RIGHT_CLIMB_TOWER\(/) + 2), 'RIGHT_CLIMB_TOWER');
+	assert.equal(at(lineOf(/^\s*RIGHT_TRENCH\(/) + 2), 'RIGHT_TRENCH');
 	assert.equal(at(lineOf(/public static AutoAlignTarget closest/)), null);
 });

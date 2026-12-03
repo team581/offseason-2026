@@ -72,7 +72,9 @@ subprojects {
 
 		// Exclude specific Refaster rules (these can't be disabled with disable(), they require NamePattern)
 		// SequencedCollectionGetFirst, SequencedCollectionGetLast, and MathClamp suggest Java 21+ APIs.
-		options.errorprone.errorproneArgs.add "-XepOpt:Refaster:NamePattern=^(?!.*(SequencedCollectionGet(First|Last)|MathClamp)).*"
+		// Check(Argument|State)Not* turn `if (!(x instanceof Foo foo)) throw ...` into checkState(...),
+		// which drops the `foo` pattern binding out of scope and breaks compilation.
+		options.errorprone.errorproneArgs.add "-XepOpt:Refaster:NamePattern=^(?!.*(SequencedCollectionGet(First|Last)|MathClamp|Check(Argument|State)Not)).*"
 
 		// Set the ERRORPRONE_AUTOFIX environment variable to fix files in place
 		if (System.getenv().containsKey("ERRORPRONE_AUTOFIX")) {
