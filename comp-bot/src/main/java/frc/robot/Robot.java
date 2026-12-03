@@ -1,22 +1,17 @@
 package frc.robot;
 
+import com.ctre.phoenix6.Utils;
 import com.team581.Base581Robot;
 import com.team581.GlobalConfig;
 import com.team581.controller.ControllerBindings;
-import com.team581.math.PoseErrorTolerance;
-import com.team581.trailblazer.Trailblazer;
-import com.team581.trailblazer.followers.PidPathFollower;
-import com.team581.trailblazer.trackers.HeuristicPathTracker;
+import com.team581.trailblazer3.Trailblazer;
+import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.util.FieldUtil;
-import com.team581.util.FmsUtil;
-import com.team581.util.profiling.DiagnosticCadence;
 import com.team581.util.profiling.LoopTiming;
-import dev.doglog.DogLog;
-import edu.wpi.first.math.controller.PIDController;
 import edu.wpi.first.wpilibj.RobotBase;
+import frc.robot.auto_align.AutoAlign;
 import frc.robot.autos.Autos;
-import frc.robot.autos.BumpCrossingFollower;
-import frc.robot.config.FeatureFlags;
+import frc.robot.config.CompAutoField;
 import frc.robot.conveyor.Conveyor;
 import frc.robot.deploy.Deploy;
 import frc.robot.feeder.Feeder;
@@ -53,20 +48,7 @@ public class Robot extends Base581Robot {
 
   private final Imu imu = new Imu(hardware.drivetrain);
 
-  private final Trailblazer trailblazer =
-      new Trailblazer(
-          new HeuristicPathTracker(new PoseErrorTolerance(0.5, 10)),
-          new BumpCrossingFollower(
-              new PidPathFollower(
-                  new PIDController(3.5, 0, 0),
-                  new PIDController(
-                      Swerve.ORIGINAL_HEADING_PID.getP(),
-                      Swerve.ORIGINAL_HEADING_PID.getI(),
-                      Swerve.ORIGINAL_HEADING_PID.getD())),
-              imu.bumpCrossingTracker));
-
-  private final Swerve swerve =
-      new Swerve(hardware.drivetrain, health, hardware.driverController, trailblazer);
+  private final Swerve swerve = new Swerve(hardware.drivetrain, health, hardware.driverController);
 
   private final ShooterHood shooterHood = new ShooterHood(hardware.shooterHoodMotor);
   private final Shooter shooter =
@@ -103,15 +85,20 @@ public class Robot extends Base581Robot {
           hardware.driverController,
           health,
           hubActivity,
-          trailblazer,
           hardware,
           powerManager);
+
+  private final Trailblazer trailblazer =
+      new Trailblazer(
+          TrailblazerConfig.COMP_BOT, CompAutoField.CLEARANCE, Utils::getCurrentTimeSeconds);
 
   @SuppressWarnings("unused") // Registers itself as a subsystem
   private final Autos autos = new Autos(robotManager, trailblazer);
 
+  @SuppressWarnings("unused") // Registers itself as a subsystem
+  private final AutoAlign autoAlign = new AutoAlign(robotManager, trailblazer);
+
   public Robot() {
-    DiagnosticCadence.setEnabled(true);
     LoopTiming.setEnabled(true);
 
     logMetadata(
@@ -143,17 +130,10 @@ public class Robot extends Base581Robot {
 
   @Override
   public void robotPeriodic() {
-    DiagnosticCadence.beginLoop();
     LoopTiming.recordClockOverhead();
     long loopStart = LoopTiming.start();
 
     super.robotPeriodic();
-
-    if (FeatureFlags.CLAMPED_AUTO_POINTS.getAsBoolean() && !FmsUtil.isRedAlliance()) {
-      DogLog.logFault("Clamped auto points are enabled but current alliance is blue");
-    } else {
-      DogLog.clearFault("Clamped auto points are enabled but current alliance is blue");
-    }
 
     LoopTiming.end("Scheduler/RobotPeriodicExecution", loopStart);
   }
@@ -183,6 +163,11 @@ public class Robot extends Base581Robot {
         .leftBumper()
         .onPress(() -> hopperManager.setDriverWantsEject(true))
         .onRelease(() -> hopperManager.setDriverWantsEject(false));
+
+    operator
+        .a()
+        .onPress(robotManager::autoAlignRequest)
+        .onRelease(robotManager::cancelAutoAlignRequest);
 
     operator.start().onPress(() -> hopperManager.deploy.homingRequest());
 

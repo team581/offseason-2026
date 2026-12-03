@@ -1,6 +1,7 @@
 package frc.robot.shooter_hood;
 
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.controls.DynamicMotionMagicVoltage;
 import com.ctre.phoenix6.controls.NeutralOut;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
@@ -52,13 +53,22 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
       case IDLE -> ShooterHoodGoalStatus.IDLE;
       case FEEDING ->
           getAngleStatus(clamp(goalAngle), currentAngle, ShooterHoodConfig.FEEDING_TOLERANCE);
-      case SCORING -> getAngleStatus(clamp(goalAngle), currentAngle, ShooterHoodConfig.TOLERANCE);
+      case SCORING, ALIGN_DEMO ->
+          getAngleStatus(clamp(goalAngle), currentAngle, ShooterHoodConfig.TOLERANCE);
     };
   }
 
   private final TalonFX motor;
   private final PositionVoltage positionVoltageRequest =
       new PositionVoltage(0).withEnableFOC(false);
+  // Dynamic Motion Magic carries its own slow profile, so scoring and feeding configs are
+  // untouched.
+  private final DynamicMotionMagicVoltage alignDemoRequest =
+      new DynamicMotionMagicVoltage(
+              0,
+              ShooterHoodConfig.ALIGN_DEMO_CRUISE_VELOCITY,
+              ShooterHoodConfig.ALIGN_DEMO_ACCELERATION)
+          .withEnableFOC(false);
   private final NeutralOut neutralRequest = new NeutralOut();
 
   private final VoltageOut voltageRequest = new VoltageOut(0).withEnableFOC(false);
@@ -86,6 +96,16 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
     statorCurrentSignal = motor.getStatorCurrent(false);
     motorVoltageSignal = motor.getMotorVoltage(false);
     Signals.forDevice(motor).addSignals(positionSignal, statorCurrentSignal, motorVoltageSignal);
+  }
+
+  /** Starts the slow auto align demo move; ignored until homed. */
+  public void alignDemoRequest() {
+    switch (getState()) {
+      case UNHOMED, HOMING -> {
+        // Do nothing, we aren't homed
+      }
+      default -> setStateFromRequest(ShooterHoodState.ALIGN_DEMO);
+    }
   }
 
   @Override
@@ -128,6 +148,12 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
     }
   }
 
+  /** Whether the auto align demo move has arrived, using the normal at-goal check. */
+  public boolean isAlignDemoReady() {
+    return getState() == ShooterHoodState.ALIGN_DEMO
+        && getGoalStatus() == ShooterHoodGoalStatus.READY;
+  }
+
   public void scoreRequest(double distance) {
     this.scoreDistance = distance;
     switch (getState()) {
@@ -164,6 +190,7 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
       case IDLE -> ShooterHoodConfig.IDLE_ANGLE;
       case SCORING -> distanceToScoringAngle(scoreDistance);
       case FEEDING -> distanceToFeedingAngle(feedDistance);
+      case ALIGN_DEMO -> ShooterHoodConfig.ALIGN_DEMO_ANGLE;
     };
   }
 
@@ -173,6 +200,10 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
       case HOMING -> motor.setControl(voltageRequest.withOutput(ShooterHoodConfig.HOMING_VOLTAGE));
 
       case UNHOMED -> motor.setControl(neutralRequest);
+
+      case ALIGN_DEMO ->
+          motor.setControl(
+              alignDemoRequest.withPosition(Units.degreesToRotations(clamp(getGoalAngle()))));
 
       default ->
           motor.setControl(
@@ -217,7 +248,7 @@ public class ShooterHood extends StateMachineSubsystem<ShooterHoodState> impleme
       case SCORING, FEEDING ->
           motor.setControl(
               positionVoltageRequest.withPosition(Units.degreesToRotations(clamp(goalAngle))));
-      case IDLE -> {
+      case IDLE, ALIGN_DEMO -> {
         // Static setpoint applied on transition
       }
       case UNHOMED, HOMING -> {

@@ -2,13 +2,11 @@ package frc.robot.robot_manager;
 
 import static edu.wpi.first.units.Units.Meters;
 
-import com.team581.autos.Point;
 import com.team581.math.MathHelpers;
 import com.team581.swerve.SwerveAssist;
 import com.team581.trailblazer.Trailblazer;
 import com.team581.util.FeedLocation;
 import com.team581.util.FieldUtil;
-import com.team581.util.profiling.DiagnosticCadence;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.MathUtil;
@@ -415,12 +413,9 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
 
     isMoving = velocity > 0.2 || !MathUtil.isNear(0, speeds.omegaRadiansPerSecond, 0.2);
 
-    // If using clamped points FF we are using the HOME FIELD
     nearTrench =
         !trenchOverride
-            && ((Point.CLAMPED_POINTS_FEATURE_FLAG.getAsBoolean()
-                    ? FieldUtil.inHomeFieldTrench(robotPose.getTranslation())
-                    : FieldUtil.inTrench(robotPose.getTranslation()))
+            && (FieldUtil.inTrench(robotPose.getTranslation())
                 || SwerveAssist.ableToTrenchAssist(robotPose, speeds));
 
     Pose2d robotPoseUsedForScoring =
@@ -661,12 +656,8 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
 
     swerve.setUseLooseTolerance(getState().isFeeding() && timeout(1.0));
 
-    if (DiagnosticCadence.shouldLogRoutine()) {
-      DogLog.log("RobotManager/Feeding/FeedLocation", feedLocation);
-    }
-    if (DiagnosticCadence.shouldLogHeavy()) {
-      DogLog.log("RobotManager/Feeding/FeedParameters", feedingParameters);
-      DogLog.log("RobotManager/Scoring/ScoringParameters", scoringParameters);
-    }
+    DogLog.log("RobotManager/Feeding/FeedLocation", feedLocation);
+    DogLog.log("RobotManager/Feeding/FeedParameters", feedingParameters);
+    DogLog.log("RobotManager/Scoring/ScoringParameters", scoringParameters);
   }
 }

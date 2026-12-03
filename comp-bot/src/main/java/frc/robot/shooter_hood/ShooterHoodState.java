@@ -5,5 +5,7 @@ public enum ShooterHoodState {
   HOMING,
   IDLE,
   SCORING,
-  FEEDING;
+  FEEDING,
+  /** Slow Motion Magic move that stands in for a slow mechanism during auto align. */
+  ALIGN_DEMO;
 }

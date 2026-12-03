@@ -6,7 +6,6 @@ import com.team581.config.LimelightModel;
 import com.team581.mechanisms.vision.CameraHealth;
 import com.team581.util.FmsUtil;
 import com.team581.util.ReusableOptional;
-import com.team581.util.profiling.DiagnosticCadence;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import com.team581.vision.limelight.LimelightHelpers;
 import com.team581.vision.limelight.LimelightHelpers.PoseEstimate;
@@ -24,9 +23,11 @@ import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.RobotBase;
 import edu.wpi.first.wpilibj.Timer;
 import frc.robot.util.scheduling.SubsystemPriority;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.OptionalDouble;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 public class Limelight extends StateMachineSubsystem<LimelightState> {
   private static final double USE_MT1_ROTATION_THRESHOLD_INCHES = 40;
@@ -82,6 +83,10 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
   private boolean latestEstimateTrusted = false;
   // Reused every loop to avoid allocating a new Matrix/Vector for stddevs.
   private final Vector<N3> reusableStdDevs = new Vector<>(N3.instance);
+  private int lastThrottle = Integer.MIN_VALUE;
+  private int lastPipelineIndex = Integer.MIN_VALUE;
+  private int lastImuMode = Integer.MIN_VALUE;
+  private int @Nullable [] lastFiducialFilters = null;
 
   public Limelight(String name, LimelightState initialState, CameraConfig config) {
     super(SubsystemPriority.VISION, initialState);
@@ -157,10 +162,10 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
         updatedLimelightPos = true;
       }
       if (config.model() == LimelightModel.FOUR) {
-        LimelightHelpers.SetThrottle(limelightTableName, 10);
+        setThrottleIfChanged(10);
       }
     } else {
-      LimelightHelpers.SetThrottle(limelightTableName, 0);
+      setThrottleIfChanged(0);
     }
     DogLog.log(stateKey, getState());
 
@@ -174,24 +179,22 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
       DogLog.clearFault(noTagsFault);
     }
 
-    LimelightHelpers.setPipelineIndex(limelightTableName, getState().pipelineIndex);
+    setPipelineIndexIfChanged(getState().pipelineIndex);
     switch (getState()) {
       case TAGS -> {
-        LimelightHelpers.SetFiducialIDFiltersOverride(limelightTableName, VALID_APRILTAGS);
+        setFiducialFiltersIfChanged(VALID_APRILTAGS);
         updateHealth(tagResult);
       }
       case HUB_TAGS -> {
-        LimelightHelpers.SetFiducialIDFiltersOverride(limelightTableName, getActiveHubTags());
+        setFiducialFiltersIfChanged(getActiveHubTags());
         updateHealth(tagResult);
       }
       case OFF -> {}
     }
 
-    if (DiagnosticCadence.shouldLogRoutine()) {
-      DogLog.log(healthKey, cameraHealth);
-    }
+    DogLog.log(healthKey, cameraHealth);
 
-    LimelightHelpers.SetIMUMode(limelightTableName, 0);
+    setImuModeIfChanged(0);
   }
 
   public boolean seeingHubTag() {
@@ -241,9 +244,7 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
     latestEstimateTrusted = false;
 
     if (getState() != LimelightState.TAGS && getState() != LimelightState.HUB_TAGS) {
-      if (DiagnosticCadence.shouldLogHeavy()) {
-        DogLog.log(rawPoseKey, Pose2d.kZero);
-      }
+      DogLog.log(rawPoseKey, Pose2d.kZero);
       return tagResult.empty();
     }
     // here
@@ -251,9 +252,7 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
     latestEstimate = mT1Estimate;
 
     if (!poseEstimateValidator.shouldTrust(mT1Estimate, angularVelocity, robotHeading)) {
-      if (DiagnosticCadence.shouldLogHeavy()) {
-        DogLog.log(rawPoseKey, Pose2d.kZero);
-      }
+      DogLog.log(rawPoseKey, Pose2d.kZero);
       return tagResult.empty();
     }
 
@@ -274,9 +273,7 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
           LimelightHelpers.getBotPoseEstimate_wpiBlue_MegaTag2(limelightTableName);
       // here
       if (!poseEstimateValidator.shouldTrust(mT2Estimate, angularVelocity, robotHeading)) {
-        if (DiagnosticCadence.shouldLogHeavy()) {
-          DogLog.log(rawPoseKey, Pose2d.kZero);
-        }
+        DogLog.log(rawPoseKey, Pose2d.kZero);
         return tagResult.empty();
       }
 
@@ -295,13 +292,9 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
     reusableStdDevs.set(1, 0, xyDev);
     reusableStdDevs.set(2, 0, thetaDev);
 
-    if (DiagnosticCadence.shouldLogRoutine()) {
-      DogLog.log(timestampDifferenceKey, Timer.getFPGATimestamp() - mTEstimateTimestamp);
-      DogLog.log(mtTimestampKey, mTEstimateTimestamp);
-    }
-    if (DiagnosticCadence.shouldLogHeavy()) {
-      DogLog.log(rawPoseKey, mTPose);
-    }
+    DogLog.log(timestampDifferenceKey, Timer.getFPGATimestamp() - mTEstimateTimestamp);
+    DogLog.log(mtTimestampKey, mTEstimateTimestamp);
+    DogLog.log(rawPoseKey, mTPose);
     return tagResult.update(mTPose, mTEstimateTimestamp, reusableStdDevs);
   }
 
@@ -313,11 +306,37 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
     return FmsUtil.isRedAlliance() ? RED_HUB_TAGS_SET : BLUE_HUB_TAGS_SET;
   }
 
+  private void setFiducialFiltersIfChanged(int[] fiducials) {
+    if (!Arrays.equals(lastFiducialFilters, fiducials)) {
+      LimelightHelpers.SetFiducialIDFiltersOverride(limelightTableName, fiducials);
+      lastFiducialFilters = fiducials;
+    }
+  }
+
+  private void setImuModeIfChanged(int imuMode) {
+    if (lastImuMode != imuMode) {
+      LimelightHelpers.SetIMUMode(limelightTableName, imuMode);
+      lastImuMode = imuMode;
+    }
+  }
+
+  private void setPipelineIndexIfChanged(int pipelineIndex) {
+    if (lastPipelineIndex != pipelineIndex) {
+      LimelightHelpers.setPipelineIndex(limelightTableName, pipelineIndex);
+      lastPipelineIndex = pipelineIndex;
+    }
+  }
+
+  private void setThrottleIfChanged(int throttle) {
+    if (lastThrottle != throttle) {
+      LimelightHelpers.SetThrottle(limelightTableName, throttle);
+      lastThrottle = throttle;
+    }
+  }
+
   private void updateHealth(boolean hasTargets) {
     var newHeartbeat = LimelightHelpers.getHeartbeat(limelightTableName);
-    if (DiagnosticCadence.shouldLogRoutine()) {
-      DogLog.log(heartbeatKey, newHeartbeat);
-    }
+    DogLog.log(heartbeatKey, newHeartbeat);
     if (limelightHeartbeat != newHeartbeat) {
       limelightTimer.restart();
     }
