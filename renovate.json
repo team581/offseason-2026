@@ -14,6 +14,11 @@
       "groupName": "CAD Python dependencies",
       "matchFileNames": ["tools/cad/pyproject.toml"],
       "separateMajorMinor": true
+    },
+    {
+      "groupName": "Hipparchus monorepo",
+      "matchSourceUrls": ["https://github.com/Hipparchus-Math/hipparchus"],
+      "separateMajorMinor": true
     }
   ],
   "semanticCommits": "disabled"
