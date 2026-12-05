@@ -1,6 +1,7 @@
 package com.team581.trailblazer3.math;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static com.team581.trailblazer3.math.DrivetrainLimits.responseDelaySeconds;
 import static com.team581.trailblazer3.math.DrivetrainLimits.translationResponseSeconds;
 import static com.team581.trailblazer3.math.HeadingSchedule.turnDelta;
 import static java.util.Objects.requireNonNull;
@@ -224,6 +225,7 @@ public final class Follower {
       DrivetrainLimits limits,
       double profileSpeed,
       PathBuilder.Sample tangent,
+      double centripetalLead,
       double crossTrack,
       double absCrossTrack,
       double excess,
@@ -252,7 +254,9 @@ public final class Follower {
             .plus(
                 tangent
                     .normal()
-                    .times(MathUtil.clamp(-crossTrack / tau, -crossTrackCap, crossTrackCap)));
+                    .times(
+                        MathUtil.clamp(-crossTrack / tau, -crossTrackCap, crossTrackCap)
+                            + centripetalLead));
     double terminalSpeed =
         stopPositionLatched
             ? 0.0
@@ -764,8 +768,16 @@ public final class Follower {
     }
 
     double traction = limits.availableTraction(heading.velocity(), referenceAlpha);
-    var tangent = path.sample(profile.tangentProgress());
+    var tangent =
+        progress <= barrier.progress() ? projected.sample() : path.sample(barrier.progress());
     double tau = translationResponseSeconds(limits.lag(), filteredDt);
+    // The drive reaches a commanded speed one response delay late, so command the path's
+    // centripetal acceleration that much early (first-order lag inverse: v + delay * a).
+    double centripetalLead =
+        responseDelaySeconds(limits.lag(), filteredDt)
+            * profile.speed()
+            * profile.speed()
+            * tangent.curvature();
     double baseCrossTrackCap = Math.min(CORRIDOR / tau, 0.30 * limits.maxSpeed());
     double absCrossTrack = Math.abs(projected.crossTrack());
     double excess = Math.max(0.0, absCrossTrack - CORRIDOR);
@@ -795,6 +807,7 @@ public final class Follower {
             limits,
             profile.speed(),
             tangent,
+            centripetalLead,
             projected.crossTrack(),
             absCrossTrack,
             excess,
@@ -827,6 +840,7 @@ public final class Follower {
               limits,
               profile.speed(),
               tangent,
+              centripetalLead,
               projected.crossTrack(),
               absCrossTrack,
               excess,
@@ -864,6 +878,7 @@ public final class Follower {
                   limits,
                   profile.speed(),
                   tangent,
+                  centripetalLead,
                   projected.crossTrack(),
                   absCrossTrack,
                   excess,

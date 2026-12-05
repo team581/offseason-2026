@@ -17,7 +17,7 @@ public enum AutoAlignTarget {
   HUB_FRONT(
       Trailblazer.segment("auto-align-hub_front")
           .through(-1.0, 0.0)
-          .within(0.15)
+          .within(0.25)
           .waitAt(-0.127, 0.0, 180.0)
           .stopAt(0.0, 0.0, 180.0)
           .alignAt(HUB_FRONT_SHOT)),

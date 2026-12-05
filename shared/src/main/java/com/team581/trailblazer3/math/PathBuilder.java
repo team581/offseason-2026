@@ -28,10 +28,10 @@ public final class PathBuilder {
       for (int i = 0; i < pieces.size(); i++) {
         var piece = pieces.get(i);
         if (s <= piece.end()) {
-          return piece.curvature();
+          return piece.curvatureAt(s);
         }
       }
-      return pieces.isEmpty() ? 0 : pieces.get(pieces.size() - 1).curvature();
+      return pieces.isEmpty() ? 0 : pieces.get(pieces.size() - 1).curvatureAt(length);
     }
 
     public Sample sample(double s) {
@@ -95,14 +95,43 @@ public final class PathBuilder {
     }
   }
 
+  /**
+   * A line ({@code curvature == 0}), an arc, or an Euler spiral ({@code sharpness != 0}, curvature
+   * changing linearly with distance). {@code curvature} is the curvature at {@code entry}.
+   */
   public record Piece(
-      double start, double length, Translation2d entry, Translation2d direction, double curvature) {
+      double start,
+      double length,
+      Translation2d entry,
+      Translation2d direction,
+      double curvature,
+      double sharpness) {
+    /** A line or an arc. */
+    public Piece(
+        double start,
+        double length,
+        Translation2d entry,
+        Translation2d direction,
+        double curvature) {
+      this(start, length, entry, direction, curvature, 0);
+    }
+
     public double end() {
       return start + length;
     }
 
+    public double curvatureAt(double s) {
+      return curvature + sharpness * MathUtil.clamp(s - start, 0, length);
+    }
+
     public Sample sample(double s) {
       double local = MathUtil.clamp(s - start, 0, length);
+      if (sharpness != 0) {
+        var out = new double[5];
+        spiralInto(local, out);
+        return new Sample(
+            new Translation2d(out[0], out[1]), new Translation2d(out[2], out[3]), out[4]);
+      }
       if (curvature == 0) {
         return new Sample(entry.plus(direction.times(local)), direction, 0);
       }
@@ -115,6 +144,10 @@ public final class PathBuilder {
     /** Zero-allocation sample filling {@code out = [x, y, tx, ty, curvature]}. */
     public void sampleInto(double s, double[] out) {
       double local = MathUtil.clamp(s - start, 0, length);
+      if (sharpness != 0) {
+        spiralInto(local, out);
+        return;
+      }
       double dx = direction.getX();
       double dy = direction.getY();
       if (curvature == 0) {
@@ -143,8 +176,11 @@ public final class PathBuilder {
       return project(point.getX(), point.getY(), lower, upper);
     }
 
-    /** Zero-allocation point projection onto this piece within {@code [lower, upper]}. */
+    /** Point projection onto this piece within {@code [lower, upper]}. */
     public double project(double px, double py, double lower, double upper) {
+      if (sharpness != 0) {
+        return projectSpiral(px, py, lower, upper);
+      }
       double dx = direction.getX();
       double dy = direction.getY();
       if (curvature == 0) {
@@ -174,6 +210,11 @@ public final class PathBuilder {
 
     private double distanceToSample(double px, double py, double s) {
       double local = MathUtil.clamp(s - start, 0, length);
+      if (sharpness != 0) {
+        var out = new double[5];
+        spiralInto(local, out);
+        return Math.hypot(px - out[0], py - out[1]);
+      }
       double dx = direction.getX();
       double dy = direction.getY();
       double sx;
@@ -194,6 +235,68 @@ public final class PathBuilder {
       }
       return Math.hypot(px - sx, py - sy);
     }
+
+    /**
+     * Spiral pose {@code local} meters in: the turn is {@code curvature * u + sharpness * u² / 2},
+     * and the position is the integral of the tangent (Gauss-Legendre; exact to rounding for the at
+     * most quarter-turn spirals the builder makes).
+     */
+    private void spiralInto(double local, double[] out) {
+      double dx = direction.getX();
+      double dy = direction.getY();
+      double half = 0.5 * local;
+      double along = 0;
+      double across = 0;
+      for (int i = 0; i < GAUSS_NODES.length; i++) {
+        double u = half * (1 + GAUSS_NODES[i]);
+        double turn = u * (curvature + 0.5 * sharpness * u);
+        along += GAUSS_WEIGHTS[i] * Math.cos(turn);
+        across += GAUSS_WEIGHTS[i] * Math.sin(turn);
+      }
+      along *= half;
+      across *= half;
+      double turn = local * (curvature + 0.5 * sharpness * local);
+      double cos = Math.cos(turn);
+      double sin = Math.sin(turn);
+      out[0] = entry.getX() + dx * along - dy * across;
+      out[1] = entry.getY() + dy * along + dx * across;
+      out[2] = dx * cos - dy * sin;
+      out[3] = dx * sin + dy * cos;
+      out[4] = curvature + sharpness * local;
+    }
+
+    /** Closest spiral point: the best of a coarse scan, refined by Newton on (p - c)·t = 0. */
+    private double projectSpiral(double px, double py, double lower, double upper) {
+      var out = new double[5];
+      double best = lower;
+      double bestDistance = Double.POSITIVE_INFINITY;
+      for (int i = 0; i <= SPIRAL_SCAN; i++) {
+        double s = lower + (upper - lower) * i / SPIRAL_SCAN;
+        spiralInto(s - start, out);
+        double distance = Math.hypot(px - out[0], py - out[1]);
+        if (distance < bestDistance) {
+          best = s;
+          bestDistance = distance;
+        }
+      }
+      double s = best;
+      for (int iteration = 0; iteration < 8; iteration++) {
+        spiralInto(s - start, out);
+        double ex = px - out[0];
+        double ey = py - out[1];
+        double slope = -1 + out[4] * (-ex * out[3] + ey * out[2]);
+        if (slope > -1e-6) {
+          break;
+        }
+        double next = MathUtil.clamp(s - (ex * out[2] + ey * out[3]) / slope, lower, upper);
+        if (Math.abs(next - s) < 1e-12) {
+          break;
+        }
+        s = next;
+      }
+      spiralInto(s - start, out);
+      return Math.hypot(px - out[0], py - out[1]) <= bestDistance ? s : best;
+    }
   }
 
   public record Projection(double progress, Sample sample, double crossTrack, double distance) {}
@@ -205,6 +308,36 @@ public final class PathBuilder {
   }
 
   private static final double EPSILON = 1e-9;
+  private static final int SPIRAL_SCAN = 8;
+  private static final double[] GAUSS_NODES = {
+    -0.9602898564975363,
+    -0.7966664774136267,
+    -0.5255324099163290,
+    -0.1834346424956498,
+    0.1834346424956498,
+    0.5255324099163290,
+    0.7966664774136267,
+    0.9602898564975363
+  };
+  private static final double[] GAUSS_WEIGHTS = {
+    0.1012285362903763,
+    0.2223810344533745,
+    0.3137066458778873,
+    0.3626837833783620,
+    0.3626837833783620,
+    0.3137066458778873,
+    0.2223810344533745,
+    0.1012285362903763
+  };
+
+  /**
+   * How much of a corner its two spirals turn; the circular arc between them turns the rest. The
+   * spirals ramp curvature up from and back down to the straight legs, so the robot's sideways
+   * acceleration never has to jump: a drive with response lag can't make a jump, so on a plain
+   * circular fillet it always comes out of the corner off the line. Half keeps the peak curvature,
+   * and so the corner speed, close to a circular fillet's.
+   */
+  private static final double SPIRAL_SHARE = 0.5;
 
   public static Path build(Translation2d origin, List<Goal> goals, double braking) {
     return build(origin, goals, braking, null);
@@ -218,6 +351,7 @@ public final class PathBuilder {
     var lengths = new double[count];
     var turns = new double[count];
     var tangents = new double[count];
+    var fillets = new double[count][];
     var scale = new double[count];
     var warnings = new ArrayList<String>();
     points[0] = origin;
@@ -246,10 +380,11 @@ public final class PathBuilder {
         warnings.add("NEAR_REVERSAL_CORNER goal-" + i);
       }
       double deviation = Math.max(0.5 * goal.withinMeters(), goal.withinMeters() - 0.05);
-      double sine = Math.sin(magnitude / 4);
-      double radius = deviation * Math.cos(magnitude / 2) / (2 * sine * sine);
+      fillets[i] = unitFillet(magnitude);
       tangents[i] =
-          Math.min(radius * Math.tan(magnitude / 2), 0.85 * Math.min(lengths[i], lengths[i + 1]));
+          Math.min(
+              deviation * fillets[i][0] / fillets[i][1],
+              0.85 * Math.min(lengths[i], lengths[i + 1]));
       turns[i] = turn;
     }
     if (clearance != null) {
@@ -276,10 +411,10 @@ public final class PathBuilder {
           cosH = avgNorm > EPSILON ? avgDir.getX() / avgNorm : directions[i].getX();
           sinH = avgNorm > EPSILON ? avgDir.getY() / avgNorm : directions[i].getY();
         }
-        double tanQuarter = Math.tan(Math.abs(turns[i]) / 4.0);
+        double deviationPerTangent = fillets[i][1] / fillets[i][0];
         double tOrig = tangents[i];
-        var arcMid = points[i + 1].plus(bisector.times(tOrig * tanQuarter));
-        double midClearance = clearance.clearance(arcMid.getX(), arcMid.getY(), cosH, sinH);
+        var filletMid = points[i + 1].plus(bisector.times(tOrig * deviationPerTangent));
+        double midClearance = clearance.clearance(filletMid.getX(), filletMid.getY(), cosH, sinH);
         double vertexClearance =
             clearance.clearance(points[i + 1].getX(), points[i + 1].getY(), cosH, sinH);
         if (midClearance < clearance.margin()
@@ -289,7 +424,7 @@ public final class PathBuilder {
           double hi = tOrig;
           for (int iter = 0; iter < 6; iter++) {
             double mid = 0.5 * (lo + hi);
-            var probe = points[i + 1].plus(bisector.times(mid * tanQuarter));
+            var probe = points[i + 1].plus(bisector.times(mid * deviationPerTangent));
             if (clearance.clearance(probe.getX(), probe.getY(), cosH, sinH) >= clearance.margin()) {
               lo = mid;
             } else {
@@ -324,18 +459,36 @@ public final class PathBuilder {
       if (turns[i] == 0) {
         anchors.add(progress);
       } else {
-        double radius = tangents[i] / Math.tan(Math.abs(turns[i]) / 2);
-        checkArgument(radius > EPSILON, "Unresolved fillet at goal-%s", i);
-        double length = radius * Math.abs(turns[i]);
-        pieces.add(
+        double size = tangents[i] / fillets[i][0];
+        checkArgument(size > EPSILON, "Unresolved fillet at goal-%s", i);
+        double peak = Math.copySign(1 / size, turns[i]);
+        double spiralLength = fillets[i][2] * size;
+        double arcLength = fillets[i][3] * size;
+        var entering =
             new Piece(
                 progress,
-                length,
+                spiralLength,
                 entry.minus(directions[i].times(tangents[i])),
                 directions[i],
-                Math.copySign(1 / radius, turns[i])));
-        anchors.add(progress + length / 2);
-        progress += length;
+                0,
+                peak / spiralLength);
+        var arcStart = entering.sample(entering.end());
+        var arc =
+            new Piece(entering.end(), arcLength, arcStart.position(), arcStart.tangent(), peak);
+        var arcEnd = arc.sample(arc.end());
+        var leaving =
+            new Piece(
+                arc.end(),
+                spiralLength,
+                arcEnd.position(),
+                arcEnd.tangent(),
+                peak,
+                -peak / spiralLength);
+        pieces.add(entering);
+        pieces.add(arc);
+        pieces.add(leaving);
+        anchors.add(arc.start() + arcLength / 2);
+        progress = leaving.end();
         entry = entry.plus(directions[i + 1].times(tangents[i]));
       }
     }
@@ -393,6 +546,28 @@ public final class PathBuilder {
 
   private static Translation2d left(Translation2d direction) {
     return new Translation2d(-direction.getY(), direction.getX());
+  }
+
+  /**
+   * Corner fillet at peak curvature 1 turning {@code turn} radians: {tangent length (corner point
+   * to where the fillet starts), deviation (corner point to the fillet's middle), length of each
+   * spiral, length of the arc}.
+   */
+  private static double[] unitFillet(double turn) {
+    // A spiral reaching curvature 1 over length L turns L / 2.
+    double spiral = SPIRAL_SHARE * turn;
+    double arc = turn - spiral;
+    var entering =
+        new Piece(0, spiral, Translation2d.kZero, new Translation2d(1, 0), 0, 1 / spiral);
+    var end = entering.sample(spiral);
+    var middle = new Piece(0, arc / 2, end.position(), end.tangent(), 1).sample(arc / 2).position();
+    double halfTurn = turn / 2;
+    return new double[] {
+      middle.getX() + middle.getY() * Math.tan(halfTurn),
+      middle.getY() / Math.cos(halfTurn),
+      spiral,
+      arc
+    };
   }
 
   private PathBuilder() {}

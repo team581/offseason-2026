@@ -80,14 +80,17 @@ export interface WaypointEntry {
 
 export interface MathPieceEntry {
 	segmentId: string;
-	type: 'LINE' | 'ARC';
+	type: 'LINE' | 'ARC' | 'SPIRAL';
 	startProgress: number;
 	lengthMeters: number;
 	entryX: number;
 	entryY: number;
 	directionX: number;
 	directionY: number;
+	/** At the piece's start. */
 	curvature: number;
+	/** Curvature change per meter; nonzero only on a SPIRAL. */
+	curvatureRate: number;
 }
 
 export interface SampledMathPose {

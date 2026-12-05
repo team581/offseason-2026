@@ -219,7 +219,8 @@ public final class PreviewSchema {
       double entryY,
       double directionX,
       double directionY,
-      double curvature) {
+      double curvature,
+      double curvatureRate) {
     public MathPieceEntry {
       requireNonNull(segmentId);
       requireNonNull(type);

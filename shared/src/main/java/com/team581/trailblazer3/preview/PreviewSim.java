@@ -437,14 +437,17 @@ final class PreviewSim {
       mathPieces.add(
           new MathPieceEntry(
               segId,
-              Math.abs(piece.curvature()) < 1e-9 ? "LINE" : "ARC",
+              piece.sharpness() != 0
+                  ? "SPIRAL"
+                  : (Math.abs(piece.curvature()) < 1e-9 ? "LINE" : "ARC"),
               PreviewSchema.round6(cumulativeLength + piece.start()),
               PreviewSchema.round6(piece.length()),
               PreviewSchema.round6(piece.entry().getX()),
               PreviewSchema.round6(piece.entry().getY()),
               PreviewSchema.round6(piece.direction().getX()),
               PreviewSchema.round6(piece.direction().getY()),
-              PreviewSchema.round6(piece.curvature())));
+              PreviewSchema.round6(piece.curvature()),
+              PreviewSchema.round6(piece.sharpness())));
     }
     for (Double anchor : builtPath.anchors()) {
       mathAnchors.add(PreviewSchema.round6(cumulativeLength + anchor));

@@ -108,7 +108,7 @@ final class TrailblazerTest {
   }
 
   @Test
-  void adjacentFilletsFitToleranceAndShareTangent() {
+  void adjacentFilletsFitToleranceAndShareTangentAndCurvature() {
     var goals =
         Trailblazer.segment("adjacent-fillets")
             .through(1, 0)
@@ -119,7 +119,8 @@ final class TrailblazerTest {
             .build()
             .goals();
     var path = PathBuilder.build(Translation2d.kZero, goals, 3);
-    assertEquals(5, path.pieces().size());
+    // line, spiral-arc-spiral, line, spiral-arc-spiral, line
+    assertEquals(9, path.pieces().size());
     for (int i = 0; i < 2; i++) {
       var anchor = path.sample(path.anchors().get(i));
       assertThat(anchor.position().getDistance(goals.get(i).pose().getTranslation()))
@@ -132,10 +133,11 @@ final class TrailblazerTest {
     for (int i = 1; i < path.pieces().size(); i++) {
       var before = path.pieces().get(i - 1);
       var after = path.pieces().get(i);
-      assertEquals(
-          0,
-          before.sample(before.end()).tangent().getDistance(after.sample(after.start()).tangent()),
-          1e-8);
+      var end = before.sample(before.end());
+      var start = after.sample(after.start());
+      assertEquals(0, end.position().getDistance(start.position()), 1e-9);
+      assertEquals(0, end.tangent().getDistance(start.tangent()), 1e-8);
+      assertEquals(end.curvature(), start.curvature(), 1e-9);
     }
   }
 
@@ -369,6 +371,43 @@ final class TrailblazerTest {
   }
 
   @Test
+  void filletIsCurvatureContinuousAndKeepsItsCornerDeviation() {
+    for (double degrees : new double[] {10, 45, 90, 130}) {
+      double turn = Math.toRadians(degrees);
+      var corner = new Translation2d(20, 0);
+      var goals =
+          Trailblazer.segment("fillet-" + degrees)
+              .through(corner)
+              .within(0.25)
+              .stopAt(
+                  new Pose2d(
+                      corner.plus(new Translation2d(20, new Rotation2d(turn))), Rotation2d.kZero))
+              .build()
+              .goals();
+      var path = PathBuilder.build(Translation2d.kZero, goals, 3);
+      double peak = 0;
+      double previous = path.curvatureAt(0);
+      for (double s = 0; s <= path.length(); s += 0.001) {
+        double curvature = path.curvatureAt(s);
+        peak = Math.max(peak, Math.abs(curvature));
+        assertThat(Math.abs(curvature - previous)).isLessThan(0.05);
+        previous = curvature;
+      }
+      assertEquals(0, path.curvatureAt(0), 1e-12);
+      assertEquals(0, path.curvatureAt(path.length()), 1e-12);
+      var middle = path.sample(path.anchors().get(0));
+      assertThat(Math.abs(middle.curvature())).isGreaterThanOrEqualTo(peak);
+      assertEquals(0.20, middle.position().getDistance(corner), 1e-9);
+      assertEquals(turn / 2, middle.tangent().getAngle().getRadians(), 1e-9);
+      for (double s = 0; s <= path.length(); s += 0.05) {
+        var sample = path.sample(s);
+        var nudged = sample.position().plus(sample.normal().times(0.03));
+        assertEquals(s, path.project(nudged, 0, path.length()).progress(), 1e-7);
+      }
+    }
+  }
+
+  @Test
   void finishThroughKeepsMovingAfterMarkerAndStopsOnOverrun() {
     var sim = new Simulation(0.020);
     // The builder has no overrun option; build the 1.5 m overrun finish directly.
@@ -552,6 +591,55 @@ final class TrailblazerTest {
     assertThat(rotating.planner.headingArrivals())
         .hasSize(2)
         .allMatch(Follower.HeadingArrival::withinTolerance);
+  }
+
+  /**
+   * An auto align style approach: through a point in front of the target, then straight in. With a
+   * lagging drive (like the preview's), the robot must come out of the corner on the final line
+   * instead of swinging past it to the far side.
+   */
+  @Test
+  void laggedDriveDoesNotSwingWideOutOfACorner() {
+    var configs =
+        ImmutableList.of(
+            TrailblazerConfig.COMP_BOT,
+            TrailblazerConfig.OFFSEASON_BOT,
+            TrailblazerConfig.NEW_MEMBER_BOT);
+    double dt = 0.02;
+    double[][] starts = {{-4, -2, 0}, {-3, 1.5, 90}, {-2.5, -2.5, 180}, {-1.8, -1.2, 180}};
+    for (var config : configs) {
+      double response = -Math.expm1(-dt / config.carpet().driveResponseLagSeconds());
+      for (double within : new double[] {0.10, 0.25}) {
+        for (var start : starts) {
+          var follower = new Follower(config, dt);
+          follower.activate(
+              Trailblazer.segment("swing")
+                  .through(-1, 0)
+                  .within(within)
+                  .stopAt(pose(-0.127, 0, 180))
+                  .build(),
+              null);
+          var pose = pose(start[0], start[1], start[2]);
+          var speed = new ChassisSpeeds();
+          double farSide = 0;
+          for (double time = 0; time < 8 && !follower.atGoal(); time += dt) {
+            var command = follower.update(time, pose, speed).commandedFieldSpeeds();
+            speed = speed.plus(command.minus(speed).times(response));
+            pose =
+                new Pose2d(
+                    pose.getX() + speed.vxMetersPerSecond * dt,
+                    pose.getY() + speed.vyMetersPerSecond * dt,
+                    pose.getRotation()
+                        .plus(Rotation2d.fromRadians(speed.omegaRadiansPerSecond * dt)));
+            if (pose.getX() > -1) {
+              farSide = Math.max(farSide, -Math.signum(start[1]) * pose.getY());
+            }
+          }
+          assertThat(follower.atGoal()).isTrue();
+          assertThat(farSide).isLessThan(0.005);
+        }
+      }
+    }
   }
 
   @Test

@@ -16,8 +16,7 @@ public final class VelocityProfiler {
     void evaluate(double nodeProgress, double[] outSpeedAndTraction);
   }
 
-  public record Result(
-      double speed, double tangentProgress, boolean infeasible, LimitingFactor limitingFactor) {}
+  public record Result(double speed, boolean infeasible, LimitingFactor limitingFactor) {}
 
   /** Reuses the fixed path grid, its heading limits, and per-tick scratch buffers. */
   public static final class Workspace {
@@ -165,10 +164,7 @@ public final class VelocityProfiler {
     if (path.length() <= 1e-9 || measured >= barrier - 1e-9) {
       boolean overspeed = startSpeed > limits.braking() * dt + 1e-3;
       return new Result(
-          0,
-          barrier,
-          overspeed,
-          overspeed ? LimitingFactor.INFEASIBLE : LimitingFactor.GOAL_DECELERATION);
+          0, overspeed, overspeed ? LimitingFactor.INFEASIBLE : LimitingFactor.GOAL_DECELERATION);
     }
     checkArgument(path.length() <= 100, "Path exceeds profile capacity");
     workspace.prepareFixedNodes(path, headingSchedules, limits);
@@ -177,10 +173,7 @@ public final class VelocityProfiler {
     if (n < 2) {
       boolean overspeed = startSpeed > limits.braking() * dt + 1e-3;
       return new Result(
-          0,
-          barrier,
-          overspeed,
-          overspeed ? LimitingFactor.INFEASIBLE : LimitingFactor.GOAL_DECELERATION);
+          0, overspeed, overspeed ? LimitingFactor.INFEASIBLE : LimitingFactor.GOAL_DECELERATION);
     }
 
     double[] u = workspace.u;
@@ -204,7 +197,9 @@ public final class VelocityProfiler {
     }
     int segmentCount = n - 1;
     for (int i = 0; i < segmentCount; i++) {
-      double k = Math.abs(path.curvatureAt((s[i] + s[i + 1]) * 0.5));
+      // Curvature is continuous and linear along each piece, and piece ends are nodes, so the
+      // sharper end of an interval is the sharpest point in it.
+      double k = Math.max(Math.abs(path.curvatureAt(s[i])), Math.abs(path.curvatureAt(s[i + 1])));
       curvature[i] = k;
       if (k > 0) {
         double turn = limits.turnRate() / k;
@@ -259,7 +254,7 @@ public final class VelocityProfiler {
     double speed = Math.sqrt(u[0]);
     double deceleration = Math.min(limits.braking(), traction[0]);
     if (deceleration <= 1e-6) {
-      return new Result(0, measured, true, LimitingFactor.INFEASIBLE);
+      return new Result(0, true, LimitingFactor.INFEASIBLE);
     }
     double lag = lookaheadDt + limits.lag();
     double taper = Math.max(0.30, u[0] / (2 * deceleration));
@@ -316,7 +311,6 @@ public final class VelocityProfiler {
     }
     return new Result(
         Math.sqrt(Math.max(0, target)),
-        Math.min(barrier, measured + 0.5 * speed * lag),
         infeasible,
         infeasible ? LimitingFactor.INFEASIBLE : limitingFactor);
   }

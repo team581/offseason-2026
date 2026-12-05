@@ -107,16 +107,26 @@ public record DrivetrainLimits(
         carpet.headingD());
   }
 
+  /**
+   * Seconds from a command to the drive following it: the response lag plus half a loop, since each
+   * command is held for one loop.
+   */
+  public static double responseDelaySeconds(double lagSeconds, double periodSeconds) {
+    return lagSeconds + periodSeconds / 2;
+  }
+
   /** Heading P: the carpet gain, capped so the robot can respond within three drive lags. */
   public static double headingGain(double headingP, double lagSeconds, double periodSeconds) {
-    return Math.min(headingP, 1 / (HEADING_RESPONSE_MULTIPLIER * (lagSeconds + periodSeconds / 2)));
+    return Math.min(
+        headingP,
+        1 / (HEADING_RESPONSE_MULTIPLIER * responseDelaySeconds(lagSeconds, periodSeconds)));
   }
 
   /** Translation response time in seconds; its inverse is the position error gain. */
   public static double translationResponseSeconds(double lagSeconds, double periodSeconds) {
     return Math.max(
         MIN_TRANSLATION_RESPONSE_SECONDS,
-        TRANSLATION_RESPONSE_MULTIPLIER * (lagSeconds + periodSeconds / 2));
+        TRANSLATION_RESPONSE_MULTIPLIER * responseDelaySeconds(lagSeconds, periodSeconds));
   }
 
   /**
