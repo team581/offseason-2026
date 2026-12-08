@@ -110,7 +110,9 @@ def heading_overshoot(result):
             continue
         headings = [samples[0]["headingRadians"]]
         for sample in samples[1:]:
-            headings.append(headings[-1] + wrap(sample["headingRadians"] - headings[-1]))
+            headings.append(
+                headings[-1] + wrap(sample["headingRadians"] - headings[-1])
+            )
         # The heading the segment settled on, unwrapped, so half turns have a direction.
         target = headings[-1]
         turn = target - headings[0]
@@ -197,19 +199,50 @@ def disturbance_events(name, reference):
         "triggerRelatch": False,
     }
     if name == "push-along":
-        return [dict(base, kind="PUSH", dxMeters=0.2 * ux, dyMeters=0.2 * uy,
-                     dvxMetersPerSec=0.8 * ux, dvyMetersPerSec=0.8 * uy)]
+        return [
+            dict(
+                base,
+                kind="PUSH",
+                dxMeters=0.2 * ux,
+                dyMeters=0.2 * uy,
+                dvxMetersPerSec=0.8 * ux,
+                dvyMetersPerSec=0.8 * uy,
+            )
+        ]
     if name == "push-across":
-        return [dict(base, kind="PUSH", dxMeters=-0.15 * uy, dyMeters=0.15 * ux,
-                     dvxMetersPerSec=-0.8 * uy, dvyMetersPerSec=0.8 * ux)]
+        return [
+            dict(
+                base,
+                kind="PUSH",
+                dxMeters=-0.15 * uy,
+                dyMeters=0.15 * ux,
+                dvxMetersPerSec=-0.8 * uy,
+                dvyMetersPerSec=0.8 * ux,
+            )
+        ]
     if name == "push-back-keepout":
-        return [dict(base, kind="PUSH", dxMeters=-0.3 * ux, dyMeters=-0.3 * uy,
-                     dvxMetersPerSec=-1.0 * ux, dvyMetersPerSec=-1.0 * uy)]
+        return [
+            dict(
+                base,
+                kind="PUSH",
+                dxMeters=-0.3 * ux,
+                dyMeters=-0.3 * uy,
+                dvxMetersPerSec=-1.0 * ux,
+                dvyMetersPerSec=-1.0 * uy,
+            )
+        ]
     if name == "spin":
         return [dict(base, kind="PUSH", dThetaDegrees=20.0, dOmegaDegreesPerSec=180.0)]
     if name == "vision-position-jump":
-        return [dict(base, kind="VISION_JUMP", durationSeconds=0.0,
-                     dxMeters=-0.15 * uy, dyMeters=0.15 * ux)]
+        return [
+            dict(
+                base,
+                kind="VISION_JUMP",
+                durationSeconds=0.0,
+                dxMeters=-0.15 * uy,
+                dyMeters=0.15 * ux,
+            )
+        ]
     if name == "vision-heading-jump":
         return [dict(base, kind="VISION_JUMP", durationSeconds=0.0, dThetaDegrees=10.0)]
     raise ValueError(name)
@@ -304,7 +337,11 @@ def run_cases(root, cases, references, raw_dir=None):
                 events = disturbance_events(disturbance, reference)
             result, failure = worker.preview(auto, alliance, robot, events)
             if result is None:
-                rows[key] = {"failure": failure, "errors": ["PREVIEW_FAILED"], "errorCount": 1}
+                rows[key] = {
+                    "failure": failure,
+                    "errors": ["PREVIEW_FAILED"],
+                    "errorCount": 1,
+                }
                 continue
             if disturbance == "none":
                 references.setdefault((auto, alliance, robot), result)
@@ -363,7 +400,9 @@ def main():
     )
     robots = args.robot or ROBOTS
     disturbances = ["none"] + ([] if args.no_disturbances else DISTURBANCES)
-    undisturbed = [(a, side, r, "none") for a in autos for side in ALLIANCES for r in robots]
+    undisturbed = [
+        (a, side, r, "none") for a in autos for side in ALLIANCES for r in robots
+    ]
     disturbed = [
         (a, side, r, d)
         for a in autos
@@ -389,7 +428,10 @@ def main():
         # Undisturbed runs must come first: they place the disturbances.
         need = sorted(set(missing) | set(undisturbed), key=lambda c: c[3] != "none")
         rows = run_cases(
-            base_root, need, references, args.raw_dir / "before" if args.raw_dir else None
+            base_root,
+            need,
+            references,
+            args.raw_dir / "before" if args.raw_dir else None,
         )
         for key, row in rows.items():
             cached["|".join(key)] = row
@@ -417,7 +459,9 @@ def main():
 
     failed = []
     print(f"\nBaseline: {revision[:12]} ({args.ref})\n")
-    print("| Auto | Alliance | Robot | Disturbance | Metric | Before | After | Change |")
+    print(
+        "| Auto | Alliance | Robot | Disturbance | Metric | Before | After | Change |"
+    )
     print("|---|---|---|---|---|---:|---:|---:|")
     report = []
     for case in wanted:

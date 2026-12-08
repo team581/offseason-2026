@@ -700,7 +700,7 @@ final class TrailblazerTest {
       finish[run] = time;
     }
     double wait = (Math.PI / 2) / steerRate;
-    assertThat(creeping[0]).isZero();
+    assertThat(creeping[0]).isEqualTo(0);
     assertEquals(Math.ceil(wait / dt), creeping[1], 1);
     assertEquals(finish[0] + wait, finish[1], 2 * dt + 0.02);
   }

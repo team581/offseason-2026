@@ -227,7 +227,7 @@ public record DrivetrainLimits(
   public static final double STEER_DEADBAND = 0.05;
 
   /**
-   * Steering for one loop: a wheel now moving at {@code wheel} (field frame) on a robot turning at
+   * Steering for one loop: a wheel now moving at {@code wheelX} (field frame) on a robot turning at
    * {@code omega} may point its next velocity w at most steerRate·dt from where it points now, or
    * slow down through the deadband to reverse. That is {@code n·w <= 0} for the two normals written
    * to {@code out} as {@code [n1x, n1y, n2x, n2y]}. Returns false when the wheel is too slow to
