@@ -20,7 +20,7 @@ public final class VelocityProfiler {
 
   /** Reuses the fixed path grid, its heading limits, and per-tick scratch buffers. */
   public static final class Workspace {
-    private static final int HEADING_BUDGET_WIDTH = 4;
+    private static final int HEADING_BUDGET_WIDTH = 5;
 
     private PathBuilder.Path fixedPath;
     private DrivetrainLimits fixedLimits;
@@ -36,8 +36,14 @@ public final class VelocityProfiler {
     private double[] yawSlope = new double[256];
     private double[] yawLeft = new double[256];
     private double[] yawRight = new double[256];
-    private final double[] budgetScratch = new double[5];
-    private final double[] fixedBudgetScratch = new double[5];
+    private double[] yawAngle = new double[256];
+    private double[] tangentX = new double[256];
+    private double[] tangentY = new double[256];
+    private double[] signedCurvature = new double[256];
+    private final double[] budgetScratch = new double[6];
+    private final double[] fixedBudgetScratch = new double[6];
+    private final double[] range = new double[2];
+    private final double[] coefficients = new double[6];
     private final double[] geometryScratch = new double[5];
 
     // Pre-computes the fixed path grid and heading budget buffers off the active enable tick.
@@ -58,16 +64,16 @@ public final class VelocityProfiler {
       int offset = source * HEADING_BUDGET_WIDTH;
       if (Double.isNaN(headingBudgets[offset])) {
         fixedBudgetScratch[0] = Double.POSITIVE_INFINITY;
-        Arrays.fill(fixedBudgetScratch, 2, 5, 0);
+        Arrays.fill(fixedBudgetScratch, 2, 6, 0);
         for (var schedule : schedules) {
           schedule.constrain(rawNodes[node], path, limits, fixedBudgetScratch, geometryScratch);
         }
         headingBudgets[offset] = fixedBudgetScratch[0];
-        System.arraycopy(fixedBudgetScratch, 2, headingBudgets, offset + 1, 3);
+        System.arraycopy(fixedBudgetScratch, 2, headingBudgets, offset + 1, 4);
       }
       if (headingBudgets[offset] != Double.POSITIVE_INFINITY) {
         budgetScratch[0] = Math.min(budgetScratch[0], headingBudgets[offset]);
-        System.arraycopy(headingBudgets, offset + 1, budgetScratch, 2, 3);
+        System.arraycopy(headingBudgets, offset + 1, budgetScratch, 2, 4);
       }
     }
 
@@ -85,6 +91,10 @@ public final class VelocityProfiler {
       yawSlope = new double[nextCapacity];
       yawLeft = new double[nextCapacity];
       yawRight = new double[nextCapacity];
+      yawAngle = new double[nextCapacity];
+      tangentX = new double[nextCapacity];
+      tangentY = new double[nextCapacity];
+      signedCurvature = new double[nextCapacity];
     }
 
     private void prepareFixedNodes(
@@ -182,8 +192,9 @@ public final class VelocityProfiler {
     double[] traction = workspace.traction;
     double[] budgetScratch = workspace.budgetScratch;
 
+    double[] geometry = workspace.geometryScratch;
     for (int i = 0; i < n; i++) {
-      Arrays.fill(budgetScratch, 2, 5, 0);
+      Arrays.fill(budgetScratch, 2, 6, 0);
       budgets.evaluate(s[i], budgetScratch);
       if (!headingSchedules.isEmpty()) {
         workspace.applyHeadingBudgets(i, path, headingSchedules, limits);
@@ -191,9 +202,19 @@ public final class VelocityProfiler {
       workspace.yawSlope[i] = budgetScratch[2];
       workspace.yawLeft[i] = budgetScratch[3];
       workspace.yawRight[i] = budgetScratch[4];
+      workspace.yawAngle[i] = budgetScratch[5];
+      path.sampleInto(s[i], geometry);
+      workspace.tangentX[i] = geometry[2];
+      workspace.tangentY[i] = geometry[3];
+      workspace.signedCurvature[i] = geometry[4];
       u[i] = budgetScratch[0] * budgetScratch[0];
       traction[i] = budgetScratch[1];
       factors[i] = LimitingFactor.TOP_SPEED;
+      double cap = nodeCap(workspace, limits, i);
+      if (cap < u[i]) {
+        u[i] = cap;
+        factors[i] = LimitingFactor.CORNER_CENTRIPETAL;
+      }
     }
     int segmentCount = n - 1;
     for (int i = 0; i < segmentCount; i++) {
@@ -207,15 +228,12 @@ public final class VelocityProfiler {
             Math.min(
                 Math.min(Math.min(traction[i], traction[i + 1]), limits.lateral()) / k,
                 turn * turn);
-        double first = yawCornerCap(Math.min(cap, u[i]), k, i, traction[i], workspace, limits);
-        double second =
-            yawCornerCap(Math.min(cap, u[i + 1]), k, i + 1, traction[i + 1], workspace, limits);
-        if (first < u[i]) {
-          u[i] = first;
+        if (cap < u[i]) {
+          u[i] = cap;
           factors[i] = LimitingFactor.CORNER_CENTRIPETAL;
         }
-        if (second < u[i + 1]) {
-          u[i + 1] = second;
+        if (cap < u[i + 1]) {
+          u[i + 1] = cap;
           factors[i + 1] = LimitingFactor.CORNER_CENTRIPETAL;
         }
       }
@@ -236,10 +254,15 @@ public final class VelocityProfiler {
     for (int i = n - 2; i >= 0; i--) {
       double ds = s[i + 1] - s[i];
       double backward =
-          Math.min(
-              u[i + 1] + 2 * ds * limits.braking(),
-              frictionRoot(u[i + 1], ds, curvature[i], Math.min(traction[i], traction[i + 1])));
-      backward = coupledReach(workspace, limits, i, u[i + 1], Math.min(u[i], backward), false);
+          reach(
+              workspace,
+              limits,
+              i,
+              ds,
+              u[i + 1],
+              Math.min(u[i], u[i + 1] + 2 * ds * limits.braking()),
+              false,
+              0);
       if (backward < u[i]) {
         u[i] = backward;
         factors[i] = factors[i + 1];
@@ -273,31 +296,15 @@ public final class VelocityProfiler {
     // to propagate acceleration to the two nodes used in the command interpolation.
     for (int i = 0; i <= interval; i++) {
       double ds = s[i + 1] - s[i];
-      u[i + 1] =
-          Math.min(
-              u[i + 1],
-              frictionRoot(u[i], ds, curvature[i], Math.min(traction[i], traction[i + 1])));
-      u[i + 1] = coupledReach(workspace, limits, i, u[i], u[i + 1], true);
-      if (u[i + 1] <= u[i]) {
-        continue;
-      }
-      double lower = u[i];
-      double upper = Math.min(u[i + 1], lower + 2 * ds * limits.acceleration(Math.sqrt(lower)));
-      if (upper - lower > 2 * ds * limits.acceleration(Math.sqrt(upper))) {
-        for (int iteration = 0; iteration < 4; iteration++) {
-          double midpoint = (lower + upper) / 2;
-          if (midpoint - u[i] <= 2 * ds * limits.acceleration(Math.sqrt(midpoint))) {
-            lower = midpoint;
-          } else {
-            upper = midpoint;
-          }
-        }
-        upper = lower;
-      }
-      if (upper + 1e-9 < u[i + 1]) {
+      double cap = Math.min(u[i + 1], u[i] + 2 * ds * limits.accelerationCeiling());
+      // The motor limit depends on the speed reached; evaluating it at a first estimate of that
+      // speed (higher than the answer) is conservative.
+      double estimate = reach(workspace, limits, i, ds, u[i], cap, true, u[i]);
+      double forward = reach(workspace, limits, i, ds, u[i], cap, true, estimate);
+      if (forward + 1e-9 < u[i + 1]) {
         factors[i + 1] = LimitingFactor.MOTOR_ACCELERATION;
+        u[i + 1] = forward;
       }
-      u[i + 1] = upper;
     }
     double ds = s[interval + 1] - s[interval];
     double target =
@@ -340,89 +347,136 @@ public final class VelocityProfiler {
         workspace);
   }
 
-  private static double coupledReach(
-      Workspace w, DrivetrainLimits limits, int i, double from, double cap, boolean accelerating) {
-    if (cap <= from
-        || (w.yawSlope[i] == 0
-            && w.yawSlope[i + 1] == 0
-            && w.yawRight[i] == 0
-            && w.yawLeft[i + 1] == 0)) {
-      return cap;
-    }
-    double low = from;
-    double high = cap;
-    double ds = w.rawNodes[i + 1] - w.rawNodes[i];
-    for (int k = 0; k < 10; k++) {
-      double u = k == 0 ? cap : (low + high) / 2;
-      double a = (u - from) / (2 * ds);
-      if (!accelerating) {
-        a = -a;
-      }
-      double left = accelerating ? from : u;
-      double right = accelerating ? u : from;
-      if (yawFits(left, a, w.curvature[i], w.yawSlope[i], w.yawRight[i], w.traction[i], limits)
-          && yawFits(
-              right,
-              a,
-              w.curvature[i],
-              w.yawSlope[i + 1],
-              w.yawLeft[i + 1],
-              w.traction[i + 1],
-              limits)) {
-        if (k == 0) {
-          return cap;
+  /**
+   * Per-module coefficients at node {@code i}: with path speed² u and path acceleration x, module
+   * {@code m}'s wheel moves along g·ṡ and is pushed with A·x + B·u. Writes {@code [gx, gy, Ax, Ay,
+   * Bx, By]}; {@code right} picks the heading curvature on the far side of the node.
+   */
+  private static void coefficients(
+      Workspace w, DrivetrainLimits limits, int i, int m, boolean right, double[] out) {
+    double tx = w.tangentX[i];
+    double ty = w.tangentY[i];
+    double slope = w.yawSlope[i];
+    double bend = right ? w.yawRight[i] : w.yawLeft[i];
+    double cos = Math.cos(w.yawAngle[i]);
+    double sin = Math.sin(w.yawAngle[i]);
+    double ex = limits.leverX(m, cos, sin);
+    double ey = limits.leverY(m, cos, sin);
+    double c = limits.inertiaShare();
+    double k = w.signedCurvature[i];
+    out[0] = tx + slope * ex;
+    out[1] = ty + slope * ey;
+    out[2] = tx + c * slope * ex;
+    out[3] = ty + c * slope * ey;
+    out[4] = -k * ty + c * bend * ex;
+    out[5] = k * tx + c * bend * ey;
+  }
+
+  /** Modules whose limits differ at node {@code i}: all of them while turning, else one. */
+  private static int modules(Workspace w, DrivetrainLimits limits, int i) {
+    boolean turning = w.yawSlope[i] != 0 || w.yawLeft[i] != 0 || w.yawRight[i] != 0;
+    return turning ? limits.moduleCount() : 1;
+  }
+
+  /** Highest speed² at node {@code i} that every module's traction and steering allow. */
+  private static double nodeCap(Workspace w, DrivetrainLimits limits, int i) {
+    double cap = Double.POSITIVE_INFINITY;
+    double[] k = w.coefficients;
+    for (int m = 0; m < modules(w, limits, i); m++) {
+      for (int side = 0; side < 2; side++) {
+        coefficients(w, limits, i, m, side == 1, k);
+        // Some x fits |A·x + B·u| <= F only while u·|A × B| <= F·|A|.
+        double a = Math.hypot(k[2], k[3]);
+        double cross = Math.abs(k[2] * k[5] - k[3] * k[4]);
+        if (a < 1e-9) {
+          cap = Math.min(cap, w.traction[i] / Math.max(1e-9, Math.hypot(k[4], k[5])));
+        } else if (cross > 1e-12) {
+          cap = Math.min(cap, w.traction[i] * a / cross);
         }
-        low = u;
-      } else {
-        high = u;
+        // Steering: the wheel's direction changes by (g × g')/|g|² per meter; near |g| = 0 the
+        // wheel reverses its drive instead of steering.
+        double bend = side == 1 ? w.yawRight[i] : w.yawLeft[i];
+        double cos = Math.cos(w.yawAngle[i]);
+        double sin = Math.sin(w.yawAngle[i]);
+        double ex = limits.leverX(m, cos, sin);
+        double ey = limits.leverY(m, cos, sin);
+        double slope = w.yawSlope[i];
+        double gx = k[0];
+        double gy = k[1];
+        double dx = -w.signedCurvature[i] * w.tangentY[i] + bend * ex - slope * slope * ey;
+        double dy = w.signedCurvature[i] * w.tangentX[i] + bend * ey + slope * slope * ex;
+        double length = gx * gx + gy * gy;
+        double sweep = Math.abs(gx * dy - gy * dx) / Math.max(length, 1e-12);
+        if (length > 1e-4 && sweep > 1e-9) {
+          double speed = limits.steerRate() / sweep;
+          cap = Math.min(cap, speed * speed);
+        }
       }
     }
-    return low;
+    return cap;
   }
 
-  private static double frictionRoot(double u, double ds, double curvature, double traction) {
-    double stretch = 1 + 4 * ds * ds * curvature * curvature;
-    return (u
-            + 2
-                * ds
-                * Math.sqrt(
-                    Math.max(0, stretch * traction * traction - curvature * curvature * u * u)))
-        / stretch;
-  }
-
-  private static double yawCornerCap(
-      double cap, double curvature, int i, double traction, Workspace w, DrivetrainLimits limits) {
-    if (yawFits(cap, 0, curvature, w.yawSlope[i], w.yawLeft[i], traction, limits)
-        && yawFits(cap, 0, curvature, w.yawSlope[i], w.yawRight[i], traction, limits)) {
-      return cap;
-    }
-    double low = 0;
-    double high = cap;
-    for (int k = 0; k < 10; k++) {
-      double mid = (low + high) / 2;
-      if (yawFits(mid, 0, curvature, w.yawSlope[i], w.yawLeft[i], traction, limits)
-          && yawFits(mid, 0, curvature, w.yawSlope[i], w.yawRight[i], traction, limits)) {
-        low = mid;
-      } else {
-        high = mid;
+  /**
+   * The highest speed² reachable over one step in closed form. Braking ({@code accelerating}
+   * false): the highest speed² at node i from which node i + 1's {@code known} speed² can still be
+   * reached. Accelerating: the highest speed² at node i + 1 reachable from node i's {@code known}
+   * speed², with each motor evaluated at the speed {@code estimate}. Each module's traction is
+   * checked at both ends of the step.
+   */
+  private static double reach(
+      Workspace w,
+      DrivetrainLimits limits,
+      int i,
+      double ds,
+      double known,
+      double cap,
+      boolean accelerating,
+      double estimate) {
+    double[] range = w.range;
+    range[0] = 0;
+    range[1] = cap;
+    double h = 1 / (2 * ds);
+    // x = (u - known)·h when accelerating, (known - u)·h when braking.
+    double sign = accelerating ? 1 : -1;
+    for (int end = 0; end < 2; end++) {
+      int node = i + end;
+      // Is this end's speed² the unknown u, or the known one?
+      boolean unknownHere = accelerating == (end == 1);
+      double[] k = w.coefficients;
+      for (int m = 0; m < modules(w, limits, node); m++) {
+        coefficients(w, limits, node, m, end == 0, k);
+        // Force = A·x + B·u_node = P·u + Q.
+        double px = sign * k[2] * h + (unknownHere ? k[4] : 0);
+        double py = sign * k[3] * h + (unknownHere ? k[5] : 0);
+        double qx = -sign * k[2] * h * known + (unknownHere ? 0 : k[4] * known);
+        double qy = -sign * k[3] * h * known + (unknownHere ? 0 : k[5] * known);
+        DrivetrainLimits.within(px, py, qx, qy, w.traction[node], range);
+        double wheel = Math.hypot(k[0], k[1]);
+        if (accelerating && wheel > 1e-9) {
+          double dx = k[0] / wheel;
+          double dy = k[1] / wheel;
+          double speed = wheel * Math.sqrt(Math.max(0, unknownHere ? estimate : known));
+          DrivetrainLimits.below(
+              px * dx + py * dy, qx * dx + qy * dy, limits.moduleMotor(speed), range);
+        }
+      }
+      double slope = w.yawSlope[node];
+      double bend = end == 0 ? w.yawRight[node] : w.yawLeft[node];
+      if (slope != 0 || bend != 0) {
+        // Turn acceleration θ''·u + θ'·x stays within maxAlpha.
+        DrivetrainLimits.within(
+            sign * slope * h + (unknownHere ? bend : 0),
+            0,
+            -sign * slope * h * known + (unknownHere ? 0 : bend * known),
+            0,
+            limits.maxAlpha(),
+            range);
       }
     }
-    return low;
-  }
-
-  private static boolean yawFits(
-      double u,
-      double a,
-      double curvature,
-      double slope,
-      double bend,
-      double traction,
-      DrivetrainLimits limits) {
-    double alpha = bend * u + slope * a;
-    double omega = slope * Math.sqrt(u);
-    return Math.abs(alpha) <= limits.maxAlpha() + 1e-9
-        && Math.hypot(a, curvature * u)
-            <= Math.min(traction, limits.availableTraction(omega, alpha)) + 1e-9;
+    if (range[0] > range[1]) {
+      return Math.min(cap, known);
+    }
+    return Math.max(0, range[1]);
   }
 
   private VelocityProfiler() {}

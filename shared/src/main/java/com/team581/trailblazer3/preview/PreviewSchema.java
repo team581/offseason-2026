@@ -286,7 +286,8 @@ public final class PreviewSchema {
       double maxCrossTrackErrorMeters,
       List<StateSpanEntry> stateSpans,
       String field,
-      @Nullable AlignSummary align) {
+      @Nullable AlignSummary align,
+      int moduleAuditFailures) {
     public PreviewResult {
       checkArgument(
           schemaVersion == SCHEMA_VERSION,

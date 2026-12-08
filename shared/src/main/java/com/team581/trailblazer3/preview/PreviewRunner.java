@@ -682,7 +682,8 @@ public final class PreviewRunner {
         PreviewSchema.round6(sim.maxCrossTrackErrorMeters),
         sim.stateSpans,
         fieldName,
-        align);
+        align,
+        sim.moduleAuditFailures);
   }
 
   static WaypointEntry buildWaypointEntry(

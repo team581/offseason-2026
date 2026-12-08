@@ -355,6 +355,15 @@ public final class Trailblazer {
   }
 
   /**
+   * Runs one loop with the measured robot-relative wheel directions, so a segment that starts from
+   * rest waits for the wheels to point along the path before its references start.
+   */
+  public TickResult update(
+      Pose2d pose, ChassisSpeeds measuredFieldSpeeds, double[] moduleAnglesRadians) {
+    return follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds, moduleAnglesRadians);
+  }
+
+  /**
    * Plans and follows practice paths from {@code start} on the background thread, so the first real
    * path isn't slowed by Java loading and compiling Trailblazer.
    */

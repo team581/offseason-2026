@@ -17,10 +17,12 @@ import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.HeadingPlanner;
 import com.team581.trailblazer3.math.HeadingSchedule;
 import com.team581.trailblazer3.math.PathBuilder;
+import com.team581.trailblazer3.preview.ModuleAudit;
 import com.team581.trailblazer3.preview.PreviewRunner;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.system.plant.DCMotor;
@@ -41,6 +43,7 @@ final class TrailblazerTest {
     ChassisSpeeds speed = new ChassisSpeeds();
     final double maxAccel;
     final Follower planner;
+    final DrivetrainLimits limits;
 
     Simulation(double dt) {
       this(dt, new Carpet(5, 3, 0.040, 8, 0.4));
@@ -66,6 +69,9 @@ final class TrailblazerTest {
               80,
               0.20);
       planner = new Follower(new TrailblazerConfig(robot, carpet), dt);
+      limits =
+          DrivetrainLimits.derive(
+              new TrailblazerConfig(robot, carpet), dt, AutoSegment.Limits.ROBOT_MAXIMUM);
     }
 
     void activate(AutoSegment segment) {
@@ -76,6 +82,8 @@ final class TrailblazerTest {
       var previousSpeed = speed;
       var result = planner.update(time, pose, speed);
       assertNotEquals("KEEPOUT_VIOLATION", result.diagnostic());
+      // Every step fits each module's speed, traction, motor, and steering limits.
+      assertThat(ModuleAudit.check(limits, result, pose.getRotation().getRadians())).isNull();
       speed = result.commandedFieldSpeeds();
       if (result.status() == RuntimeStatus.RUNNING) {
         assertThat(
@@ -496,6 +504,7 @@ final class TrailblazerTest {
               0,
               0,
               0,
+              0,
               limits,
               0.02);
       if (calibration.headingP() == 0) {
@@ -658,6 +667,44 @@ final class TrailblazerTest {
     }
   }
 
+  /**
+   * A segment that starts with the wheels across the path holds its references while they turn,
+   * then drives as if launched aligned: it arrives one alignment time later, with no catch-up.
+   */
+  @Test
+  void launchWaitsForWheelsTurnedAcrossThePath() {
+    double dt = 0.02;
+    var config = TrailblazerConfig.COMP_BOT;
+    double steerRate =
+        DrivetrainLimits.derive(config, dt, AutoSegment.Limits.ROBOT_MAXIMUM).steerRate();
+    double[] finish = new double[2];
+    int[] creeping = new int[2];
+    double[][] angles = {{0, Math.PI, 0.01, -0.01}, {Math.PI / 2, -Math.PI / 2, 1.5, 1.6}};
+    for (int run = 0; run < 2; run++) {
+      var follower = new Follower(config, dt);
+      follower.activate(Trailblazer.segment("launch").stopAt(pose(2, 0, 0)).build(), null);
+      var pose = Pose2d.kZero;
+      var speed = new ChassisSpeeds();
+      double time = 0;
+      for (; time < 6 && !follower.atGoal(); time += dt) {
+        var command = follower.update(time, pose, speed, angles[run]).commandedFieldSpeeds();
+        if (Math.abs(command.vxMetersPerSecond - DrivetrainLimits.STEER_DEADBAND) < 1e-12
+            && command.vyMetersPerSecond == 0
+            && command.omegaRadiansPerSecond == 0) {
+          creeping[run]++;
+        }
+        speed = command;
+        pose = pose.plus(new Transform2d(speed.vxMetersPerSecond * dt, 0, Rotation2d.kZero));
+      }
+      assertThat(follower.atGoal()).isTrue();
+      finish[run] = time;
+    }
+    double wait = (Math.PI / 2) / steerRate;
+    assertThat(creeping[0]).isZero();
+    assertEquals(Math.ceil(wait / dt), creeping[1], 1);
+    assertEquals(finish[0] + wait, finish[1], 2 * dt + 0.02);
+  }
+
   @Test
   void marksLatestGoalAndPreservesPoseConfiguration() {
     var builder = Trailblazer.segment("configure-pose");
@@ -782,6 +829,39 @@ final class TrailblazerTest {
     follower.cancel();
     assertEquals(
         0, follower.update(1.32, Pose2d.kZero, measuredSpeeds).velocityStep().durationSeconds());
+  }
+
+  /**
+   * A heading over progress never goes backward: pushed back mid-turn, the robot holds the heading
+   * it had reached instead of unwinding toward the target for where it now is.
+   */
+  @Test
+  void pushedBackMidTurnHoldsTheHeadingItReached() {
+    var sim = new Simulation(0.02);
+    sim.activate(
+        Trailblazer.segment("turn-over-progress")
+            .maxSpeed(0.8)
+            .through(pose(2.5, 0, 90))
+            .within(0.2)
+            .headingTolerance(5)
+            .stopAt(pose(4, 0, 90))
+            .build());
+    while (sim.pose.getRotation().getDegrees() < 40 && sim.time < 6) {
+      sim.step();
+    }
+    assertThat(sim.pose.getRotation().getDegrees()).isBetween(40.0, 80.0);
+    double reached = sim.pose.getRotation().getDegrees();
+    sim.pose = new Pose2d(sim.pose.getX() - 0.4, sim.pose.getY(), sim.pose.getRotation());
+    double lowest = reached;
+    for (int i = 0; i < 25; i++) {
+      sim.step();
+      lowest = Math.min(lowest, sim.pose.getRotation().getDegrees());
+    }
+    // Sampling at where the robot now is instead would unwind about 5° here.
+    assertThat(lowest).isGreaterThan(reached - 1);
+    sim.untilGoal();
+    assertThat(sim.planner.atGoal()).isTrue();
+    assertEquals(90, sim.pose.getRotation().getDegrees(), 3);
   }
 
   @Test

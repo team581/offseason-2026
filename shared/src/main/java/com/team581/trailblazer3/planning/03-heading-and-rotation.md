@@ -7,13 +7,14 @@
 
 ## Scheduling
 
-- Fixed-heading through points with explicit angular tolerances use a continuous spatial schedule.
-- The schedule is indexed by measured path progress.
-- Other heading targets use the bounded heading reference in `HeadingPlanner.step`.
+- Fixed headings use a continuous spatial schedule over path progress.
+- The schedule is sampled at `max(progress, highWater)`: pushed back, the robot holds the heading it reached instead of unwinding.
+- Facing travel, facing a point, and turning in place use the time-based reference in `HeadingPlanner.step`. It cruises below the command cap so a robot that falls behind can catch up, and brakes from the measured heading and yaw rate with a lead of 1.5 drive lags plus half a loop.
 - Heading offsets move the anchor before or after the waypoint in meters.
 - `clockwise` and `counterClockwise` choose the turn direction; the default is shortest.
 - Clearance can delay the initial turn until the bumper sweep fits.
-- Heading demand reserves module speed and traction in the translation profile.
+- Time-based heading demand reserves module speed and traction in the translation profile (`RotationBudgetEstimator`); a heading over progress is a per-module limit in the profile itself.
+- A segment that starts from rest waits for the wheels: given measured module angles, the references hold for `max |Δφ| / steerRate` (modulo 180°) while the command points the wheels along the path at 0.05 m/s.
 
 ## Gates and completion
 

@@ -133,3 +133,14 @@ Margins (`0.91`, `0.85`) and the separate braking cap keep their values through 
 
 - How the headless run selects an auto. The chooser is on NetworkTables, which `wpilib-simulator` does not set; a default-auto override for simulation may be needed.
 - Whether the CTRE simulation models slip. Check before relying on it for anything but timing.
+
+## As built (Dec 7)
+
+- Steering limit uses `steerRate` (half the steer motor's free speed), a new derived field. `turnRate` stays the lag-based cap on how fast the path direction changes; using it for wheels slowed every corner.
+- The limiter drops the steering half-planes only when nothing else fits and the turn is already held (`omega == previousOmega`). At crawl speed a turn-rate change can point the wheel cone away from every traction disk.
+- The limiter weighs sideways error 3× speed error and also tries points along the desired direction. Plain nearest-point projection turned the velocity off the line when module disks were offset by a fast turn (rotation auto cross-track 1 mm → 6 mm).
+- `HeadingPlanner.step` brakes with a lead of `1.5 * lag + dt / 2`, not the `2 * lag` that `track` uses. With 2 lags `laggedDriveDoesNotSwingWideOutOfACorner` swung 5.04 mm (limit 5 mm, baseline 3.94 mm); with 1 lag `RightTrenchAuto` was slower and overshot more.
+- Planned turn: the heading command with its acceleration capped at the profile's reserve, `max(spatial ? |α_ref| : 0, rotationAccel(budget speed))`. Letting a heading outside its tolerance take the full command was tried for the vision heading jump and made more runs worse.
+- Stage 2: every fixed heading is a heading over progress (kept). Deleting `RotationBudgetEstimator`, `rotationSpeed`, and `rotationAccel` was reverted (see measurements.md); facing travel, facing a point, and turning in place still use them.
+- Launch wait divides by `steerRate`, not `turnRate`, for the same reason as the steering limit.
+

@@ -96,7 +96,12 @@ Everything tuned by hand is in `shared/src/main/java/com/team581/trailblazer3/Tr
 - `Robot`: mass, inertia, wheels, gearing, module positions, motors. Change when the robot changes.
 - `Carpet`: traction, braking, drive lag, heading P and D. Measure by driving on carpet.
 
-Everything else (top speed, acceleration, turn limits) is calculated in `math/DrivetrainLimits`.
+Everything else (top speed, acceleration, turn limits) is calculated in `math/DrivetrainLimits`, for each
+swerve module: its wheel speed, traction, motor force, and steering rate. A turn while driving fits only
+what each module has left, so a fast turn at speed slows the robot instead of slipping a wheel.
+
+A fixed heading (`through(pose)`, `stopAt(pose)`, `face(degrees)`) is planned over the path, so the profile
+already slows where the turn needs it. Facing travel or a point is planned in time and corrected each loop.
 
 ## Code map
 
@@ -113,9 +118,15 @@ python3 tools/compare_tb3.py
 ./gradlew :shared:test :comp-bot:test --tests 'frc.robot.autos.*'
 ```
 
+`compare_tb3.py` runs every auto on both alliances for all three robots (581, 9991, 9981), with and
+without a fixed set of disturbances (pushes, a spin, vision jumps), against a baseline commit (`--ref`).
+It reports drive time, peak speed, cross-track, clearance, heading overshoot, tolerance misses, errors,
+and per-module audit failures, and exits 1 if any run got worse. `--no-disturbances` is quicker.
+
 ## On the robot
 
 - `Autos/Step`: auto state. `Autos/AtExpectedStartPose`: within 0.25 m and 15° of the start.
 - `Trailblazer3/Status`, `Diagnostic`, `LimitingFactor`: what the follower is doing and why it is slow.
+  `MODULE_SPEED` and `MOTOR_ACCELERATION` mean a single module is at its limit.
 - `Trailblazer3/CommandedSpeed` vs `MeasuredSpeed`: tracking.
 - `Trailblazer3/PlannedPath` and `TargetPose`: the path and where on it the robot should be.

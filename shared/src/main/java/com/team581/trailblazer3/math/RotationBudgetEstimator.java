@@ -3,6 +3,11 @@ package com.team581.trailblazer3.math;
 import edu.wpi.first.math.MathUtil;
 import java.util.List;
 
+/**
+ * Predicts the turn rate and turn acceleration at a node ahead for time-based headings, whose
+ * direction relative to travel is not known ahead of time, and reports what the worst-aligned
+ * module then has left as {@code [speed, traction]}.
+ */
 public final class RotationBudgetEstimator {
   public record HeadingSpan(double startProgress, double endProgress, double deltaRadians) {}
 
@@ -62,9 +67,8 @@ public final class RotationBudgetEstimator {
         alpha = Math.max(alpha, alphaShare);
       }
     }
-    double remainingWheelSpeed = Math.max(0, limits.maxWheelSpeed() - omega * radius);
-    outSpeedAndTraction[0] = Math.min(coupled, remainingWheelSpeed);
-    outSpeedAndTraction[1] = limits.availableTraction(omega, alpha);
+    limits.worstCase(omega, alpha, outSpeedAndTraction);
+    outSpeedAndTraction[0] = Math.min(coupled, outSpeedAndTraction[0]);
   }
 
   private RotationBudgetEstimator() {}

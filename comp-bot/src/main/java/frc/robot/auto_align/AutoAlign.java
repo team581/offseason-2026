@@ -149,7 +149,9 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
       default -> {}
     }
     var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
-    var result = trailblazer.update(robot.localization.getPose(), measuredSpeeds);
+    var result =
+        trailblazer.update(
+            robot.localization.getPose(), measuredSpeeds, robot.swerve.getModuleAnglesRadians());
     robot.swerve.setTrajectoryCommand(result.commandedFieldSpeeds(), result.velocityStep());
     trailblazer.log(result.commandedFieldSpeeds(), measuredSpeeds);
   }

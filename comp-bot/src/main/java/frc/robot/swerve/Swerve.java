@@ -362,6 +362,19 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     return SwerveGoalStatus.WRONG_ANGLE;
   }
 
+  /** Measured robot-relative wheel directions, in radians. */
+  public double[] getModuleAnglesRadians() {
+    var states = drivetrainState.ModuleStates;
+    if (states == null) {
+      return new double[0];
+    }
+    var angles = new double[states.length];
+    for (int i = 0; i < states.length; i++) {
+      angles[i] = states[i].angle.getRadians();
+    }
+    return angles;
+  }
+
   public ChassisSpeeds getRequestedSpeeds() {
     if (DriverStation.isAutonomous()
         || (DriverStation.isDisabled() && hasTrajectoryCommand)

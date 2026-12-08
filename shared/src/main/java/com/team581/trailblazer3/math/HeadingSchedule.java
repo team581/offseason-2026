@@ -15,13 +15,10 @@ public final class HeadingSchedule {
   private record Anchor(double progress, double angle, double tolerance, TurnDirection direction) {}
 
   public static boolean applies(Goal goal) {
-    return goal.passType() == Goal.PassType.THROUGH
-        && goal.heading() != null
-        && goal.heading().explicitTolerance()
-        && goal.heading().target() instanceof HeadingPlan.Target.Fixed;
+    return goal.heading() != null && goal.heading().target() instanceof HeadingPlan.Target.Fixed;
   }
 
-  /** Builds one schedule for each consecutive run of heading tolerance points. */
+  /** Builds one schedule for each consecutive run of fixed headings. */
   public static List<HeadingSchedule> build(
       PathBuilder.Path path,
       List<Goal> goals,
@@ -273,6 +270,7 @@ public final class HeadingSchedule {
     budget[2] = yaw.slope();
     budget[3] = left;
     budget[4] = right;
+    budget[5] = yaw.angle();
   }
 
   double node(int index) {

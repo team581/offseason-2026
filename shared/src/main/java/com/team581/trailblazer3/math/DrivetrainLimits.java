@@ -18,6 +18,7 @@ import edu.wpi.first.math.MathUtil;
  * @param maxOmega top turn rate, in rad/s
  * @param maxAlpha top turn acceleration, in rad/s²
  * @param turnRate fastest the path direction can change, in rad/s
+ * @param steerRate fastest a module can steer, in rad/s (half the steer motor's free speed)
  * @param lag drive response time, in s
  * @param moduleRadius farthest module from robot center, in m
  * @param inertiaShare how much traction turning acceleration uses, 0 to 1
@@ -36,6 +37,7 @@ public record DrivetrainLimits(
     double maxOmega,
     double maxAlpha,
     double turnRate,
+    double steerRate,
     double lag,
     double moduleRadius,
     double inertiaShare,
@@ -83,6 +85,11 @@ public record DrivetrainLimits(
             robot.steerMotor().nominalVoltageVolts
                 - Math.min(
                     robot.staticFrictionVolts(), 0.5 * robot.steerMotor().nominalVoltageVolts));
+    double steerRate =
+        0.5
+            * steerEffectiveVoltage
+            * robot.steerMotor().KvRadPerSecPerVolt
+            / robot.steerGearRatio();
     return new DrivetrainLimits(
         robot,
         wheelSpeed,
@@ -93,12 +100,8 @@ public record DrivetrainLimits(
         0.85 * friction,
         0.85 * wheelSpeed / radius,
         0.85 * robot.massKg() * Math.min(raw, friction) * radius / robot.yawMoiKgMetersSq(),
-        Math.min(
-            0.5
-                * steerEffectiveVoltage
-                * robot.steerMotor().KvRadPerSecPerVolt
-                / robot.steerGearRatio(),
-            0.50 / (lag + nominalDt / 2)),
+        Math.min(steerRate, 0.50 / (lag + nominalDt / 2)),
+        steerRate,
         lag,
         radius,
         Math.min(1, 4 * robot.yawMoiKgMetersSq() / (robot.massKg() * squaredRadii)),
@@ -167,6 +170,7 @@ public record DrivetrainLimits(
         Math.min(maxOmega, caps.maxAngularSpeed()),
         Math.min(maxAlpha, caps.maxAngularAcceleration()),
         turnRate,
+        steerRate,
         lag,
         moduleRadius,
         inertiaShare,
@@ -179,9 +183,111 @@ public record DrivetrainLimits(
     return Math.min(accelerationCeiling, motorAcceleration(robot, freeSpeed, speed));
   }
 
-  public double availableTraction(double omega, double alpha) {
-    return Math.max(
-        0, friction - moduleRadius * Math.hypot(inertiaShare * alpha, 0.12 * omega * omega));
+  /*
+   * Per-module limits. Units are acceleration (a module's force divided by m/4), so friction is
+   * used as configured. Module i sits at field-frame lever e = perp(R(heading)·r); its wheel moves
+   * at v + ω·e and is pushed with a + inertiaShare·α·e, the force InterpolatedTrajectoryRequest
+   * sends it. The limits are: speed |v + ω·e| <= maxWheelSpeed, traction |a + c·α·e| <= friction,
+   * motor (force along the wheel) <= moduleMotor(wheel speed), and steering (the wheel's direction
+   * changes at most steerRate).
+   */
+
+  public int moduleCount() {
+    return robot.modulePositionsMeters().size();
+  }
+
+  /** Field-frame lever x of module {@code i} at a heading with this cosine and sine. */
+  public double leverX(int i, double cos, double sin) {
+    var r = robot.modulePositionsMeters().get(i);
+    return -(r.getX() * sin + r.getY() * cos);
+  }
+
+  /** Field-frame lever y of module {@code i} at a heading with this cosine and sine. */
+  public double leverY(int i, double cos, double sin) {
+    var r = robot.modulePositionsMeters().get(i);
+    return r.getX() * cos - r.getY() * sin;
+  }
+
+  /** Force along the wheel one module's motor gives at {@code wheelSpeed}, as acceleration. */
+  public double moduleMotor(double wheelSpeed) {
+    return motorAcceleration(robot, freeSpeed, Math.abs(wheelSpeed));
+  }
+
+  /**
+   * Speed and traction left for translation on the worst-aligned module while turning at {@code
+   * omega} and {@code alpha}, as {@code [speed, traction]}. For when the turn's direction relative
+   * to travel is not known ahead of time.
+   */
+  public void worstCase(double omega, double alpha, double[] out) {
+    out[0] = Math.max(0, maxWheelSpeed - Math.abs(omega) * moduleRadius);
+    out[1] = Math.max(0, friction - inertiaShare * Math.abs(alpha) * moduleRadius);
+  }
+
+  /** Below this wheel speed a module does not steer. */
+  public static final double STEER_DEADBAND = 0.05;
+
+  /**
+   * Steering for one loop: a wheel now moving at {@code wheel} (field frame) on a robot turning at
+   * {@code omega} may point its next velocity w at most steerRate·dt from where it points now, or
+   * slow down through the deadband to reverse. That is {@code n·w <= 0} for the two normals written
+   * to {@code out} as {@code [n1x, n1y, n2x, n2y]}. Returns false when the wheel is too slow to
+   * steer.
+   */
+  public boolean steerCone(double wheelX, double wheelY, double omega, double dt, double[] out) {
+    double speed = Math.hypot(wheelX, wheelY);
+    if (speed < STEER_DEADBAND) {
+      return false;
+    }
+    double turned = omega * dt;
+    double dx = (wheelX * Math.cos(turned) - wheelY * Math.sin(turned)) / speed;
+    double dy = (wheelX * Math.sin(turned) + wheelY * Math.cos(turned)) / speed;
+    double tan = Math.tan(Math.min(steerRate * dt, 1.4));
+    out[0] = dy - tan * dx;
+    out[1] = -dx - tan * dy;
+    out[2] = -dy - tan * dx;
+    out[3] = dx - tan * dy;
+    return true;
+  }
+
+  /**
+   * Narrows {@code range = [low, high]} to the t with {@code |P·t + Q| <= r} for vectors P, Q. A
+   * module's speed, traction, and turn limits all take this form in the quantity being solved for.
+   * An empty result has {@code low > high}.
+   */
+  public static void within(double px, double py, double qx, double qy, double r, double[] range) {
+    double pp = px * px + py * py;
+    double pq = px * qx + py * qy;
+    double qq = qx * qx + qy * qy - r * r;
+    if (pp < 1e-12) {
+      if (qq > 1e-12) {
+        range[0] = Double.POSITIVE_INFINITY;
+        range[1] = Double.NEGATIVE_INFINITY;
+      }
+      return;
+    }
+    double discriminant = pq * pq - pp * qq;
+    if (discriminant < 0) {
+      range[0] = Double.POSITIVE_INFINITY;
+      range[1] = Double.NEGATIVE_INFINITY;
+      return;
+    }
+    double root = Math.sqrt(discriminant);
+    range[0] = Math.max(range[0], (-pq - root) / pp);
+    range[1] = Math.min(range[1], (-pq + root) / pp);
+  }
+
+  /** Narrows {@code range} to the t with {@code p·t + q <= limit}. */
+  public static void below(double p, double q, double limit, double[] range) {
+    if (Math.abs(p) < 1e-12) {
+      if (q > limit + 1e-12) {
+        range[0] = Double.POSITIVE_INFINITY;
+        range[1] = Double.NEGATIVE_INFINITY;
+      }
+    } else if (p > 0) {
+      range[1] = Math.min(range[1], (limit - q) / p);
+    } else {
+      range[0] = Math.max(range[0], (limit - q) / p);
+    }
   }
 
   public double rotationSpeed(double velocity) {

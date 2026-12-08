@@ -400,6 +400,8 @@ public final class Follower {
 
   private final VectorLimiter.Workspace limiterWorkspace = new VectorLimiter.Workspace();
   private final double[] headingSampleScratch = new double[5];
+  private final double[] range = new double[2];
+  private final double[] cone = new double[4];
   private final List<HeadingArrival> headingArrivals = new ArrayList<>();
   private List<Goal> goals = ImmutableList.of();
   private Optional<FieldClearance> activeClearance = Optional.empty();
@@ -417,6 +419,7 @@ public final class Follower {
   private double divergence;
   private long velocitySequence;
   private double lastTime = Double.NaN;
+  private double launchWait;
   private double filteredDt;
   private int headingGoalIndex = -1;
   private double headingDwell;
@@ -562,6 +565,19 @@ public final class Follower {
 
   public TickResult update(
       double nowSeconds, Pose2d measuredPose, ChassisSpeeds measuredFieldSpeeds) {
+    return update(nowSeconds, measuredPose, measuredFieldSpeeds, null);
+  }
+
+  /**
+   * Runs one loop. {@code moduleAnglesRadians} are the measured robot-relative wheel directions, in
+   * any order; with them a segment that starts from rest waits for the wheels to turn to the launch
+   * direction before its references start.
+   */
+  public TickResult update(
+      double nowSeconds,
+      Pose2d measuredPose,
+      ChassisSpeeds measuredFieldSpeeds,
+      double @Nullable [] moduleAnglesRadians) {
     if (goals.isEmpty()) {
       result =
           new TickResult(
@@ -634,6 +650,30 @@ public final class Follower {
       previousMeasuredHeading = measuredPose.getRotation();
     }
 
+    if (firstTick) {
+      launchWait = launchAlignment(moduleAnglesRadians, measuredPose, measuredFieldSpeeds, dt);
+    }
+    if (launchWait > 1e-9) {
+      // The references wait while the wheels turn toward the launch direction, so the robot is not
+      // behind them once it moves; the wheels are pointed with a speed just past the steer
+      // deadband.
+      launchWait -= dt;
+      var creep = path.sample(highWater).tangent().times(DrivetrainLimits.STEER_DEADBAND);
+      var step = new VelocityStep(previous, dt, nowSeconds, ++velocitySequence);
+      previous = new ChassisSpeeds(creep.getX(), creep.getY(), 0);
+      result =
+          new TickResult(
+              previous,
+              RuntimeStatus.RUNNING,
+              false,
+              LimitingFactor.NONE,
+              generation,
+              highWater,
+              diagnostic,
+              step);
+      return result;
+    }
+
     double firstAllowed = goalIndex > 1 ? path.anchors().get(goalIndex - 2) : 0;
     double lastAllowed =
         goalIndex + 1 < activeGoals.size() ? path.anchors().get(goalIndex + 1) : path.length();
@@ -686,9 +726,14 @@ public final class Follower {
     double progress = projected.progress();
     double along = translation(previous).dot(projected.sample().tangent());
     var downstreamSpans = collectDownstreamHeadingSpans(progress, barrier.progress());
+    // A heading over progress never goes backward: after a push back it holds until the robot
+    // passes its furthest progress again, so the stretch in between needs no rotation.
+    double headingProgress = Math.max(progress, highWater);
     HeadingSchedule spatial = null;
     for (var section : pathHeadings) {
-      if (progress >= section.start() && progress < section.end() && !barrier.closed()) {
+      if (headingProgress >= section.start()
+          && headingProgress < section.end()
+          && !barrier.closed()) {
         spatial = section;
         break;
       }
@@ -739,7 +784,7 @@ public final class Follower {
       var turn =
           HeadingPlanner.track(
               spatial,
-              progress,
+              headingProgress,
               measured.dot(projected.sample().tangent()),
               along,
               measuredPose,
@@ -757,6 +802,7 @@ public final class Follower {
               targetHeading,
               targetDerivative,
               measuredPose.getRotation().getRadians(),
+              measuredFieldSpeeds.omegaRadiansPerSecond,
               previous.omegaRadiansPerSecond,
               profile.speed(),
               headingBudgetSpeed,
@@ -767,7 +813,23 @@ public final class Follower {
       omega = turn.command();
     }
 
-    double traction = limits.availableTraction(heading.velocity(), referenceAlpha);
+    // Each loop: the planned turn first, then translation, then heading feedback with whatever each
+    // module has left. The planned turn is the heading command with its turn acceleration capped at
+    // what the profile reserved for turning: the rotation share, or the reference's own turn
+    // acceleration for a heading over progress if that is more.
+    double reserved =
+        Math.max(
+                spatial != null ? Math.abs(referenceAlpha) : 0,
+                limits.rotationAccel(headingBudgetSpeed))
+            * dt;
+    double plannedOmega =
+        MathUtil.clamp(
+            omega,
+            previous.omegaRadiansPerSecond - reserved,
+            previous.omegaRadiansPerSecond + reserved);
+    double plannedAlpha = (plannedOmega - previous.omegaRadiansPerSecond) / dt;
+    limits.worstCase(plannedOmega, plannedAlpha, range);
+    double traction = range[1];
     var tangent =
         progress <= barrier.progress() ? projected.sample() : path.sample(barrier.progress());
     double tau = translationResponseSeconds(limits.lag(), filteredDt);
@@ -820,100 +882,35 @@ public final class Follower {
             traction);
 
     var oldVelocity = translation(previous);
-    double acceleration = limits.acceleration(oldVelocity.getNorm());
     var limited =
         VectorLimiter.project(
             demand,
             oldVelocity,
             measuredPose.getRotation(),
-            omega,
-            traction,
-            acceleration,
+            previous.omegaRadiansPerSecond,
+            plannedOmega,
+            plannedAlpha,
             limits,
             dt,
             limiterWorkspace);
-    if (limited.infeasible() && omega != previous.omegaRadiansPerSecond) {
-      double prevOmega = previous.omegaRadiansPerSecond;
-      double zeroAlphaTraction = limits.availableTraction(prevOmega, 0.0);
-      var zeroAlphaDemand =
-          computeTranslationDemand(
-              limits,
-              profile.speed(),
-              tangent,
-              centripetalLead,
-              projected.crossTrack(),
-              absCrossTrack,
-              excess,
-              baseCrossTrackCap,
-              tau,
-              error,
-              distance,
-              beta,
-              stopPositionLatched,
-              zeroAlphaTraction);
-      var retry =
+    if (limited.infeasible() && plannedOmega != previous.omegaRadiansPerSecond) {
+      // The turn rate change left no wheel speed for translation: hold the turn rate this loop.
+      plannedOmega = previous.omegaRadiansPerSecond;
+      limited =
           VectorLimiter.project(
-              zeroAlphaDemand,
+              demand,
               oldVelocity,
               measuredPose.getRotation(),
-              prevOmega,
-              zeroAlphaTraction,
-              acceleration,
+              plannedOmega,
+              plannedOmega,
+              0,
               limits,
               dt,
               limiterWorkspace);
-      if (!retry.infeasible()) {
-        double bestOmega = prevOmega;
-        double bestAlpha = 0.0;
-        var bestLimited = retry;
-        double lo = 0.0;
-        double hi = 1.0;
-        for (int iter = 0; iter < 6; iter++) {
-          double mid = 0.5 * (lo + hi);
-          double candOmega = prevOmega + mid * (omega - prevOmega);
-          double candAlpha = (candOmega - prevOmega) / dt;
-          double candTraction = limits.availableTraction(candOmega, candAlpha);
-          var candDemand =
-              computeTranslationDemand(
-                  limits,
-                  profile.speed(),
-                  tangent,
-                  centripetalLead,
-                  projected.crossTrack(),
-                  absCrossTrack,
-                  excess,
-                  baseCrossTrackCap,
-                  tau,
-                  error,
-                  distance,
-                  beta,
-                  stopPositionLatched,
-                  candTraction);
-          var candLimited =
-              VectorLimiter.project(
-                  candDemand,
-                  oldVelocity,
-                  measuredPose.getRotation(),
-                  candOmega,
-                  candTraction,
-                  acceleration,
-                  limits,
-                  dt,
-                  limiterWorkspace);
-          if (!candLimited.infeasible()) {
-            lo = mid;
-            bestOmega = candOmega;
-            bestAlpha = candAlpha;
-            bestLimited = candLimited;
-          } else {
-            hi = mid;
-          }
-        }
-        omega = bestOmega;
-        referenceAlpha = bestAlpha;
-        limited = bestLimited;
-      }
     }
+    omega =
+        correctHeading(
+            omega, plannedOmega, limited.velocity(), oldVelocity, measuredPose.getRotation(), dt);
     var velocity = limited.velocity();
 
     if (terminal.passType() == Goal.PassType.STOP) {
@@ -1019,6 +1016,63 @@ public final class Follower {
       spanStart = anchor;
     }
     return List.copyOf(spans);
+  }
+
+  /**
+   * The turn rate closest to {@code wanted} that every module fits with translation fixed at {@code
+   * velocity}: each module's traction and wheel speed limits are quadratics in omega, so the
+   * allowed rates are an interval. It contains the planned turn whenever translation was feasible.
+   */
+  private double correctHeading(
+      double wanted,
+      double plannedOmega,
+      Translation2d velocity,
+      Translation2d oldVelocity,
+      Rotation2d heading,
+      double dt) {
+    double previousOmega = previous.omegaRadiansPerSecond;
+    range[0] = Math.max(-limits.maxOmega(), previousOmega - limits.maxAlpha() * dt);
+    range[1] = Math.min(limits.maxOmega(), previousOmega + limits.maxAlpha() * dt);
+    double ax = (velocity.getX() - oldVelocity.getX()) / dt;
+    double ay = (velocity.getY() - oldVelocity.getY()) / dt;
+    double share = limits.inertiaShare() / dt;
+    for (int i = 0; i < limits.moduleCount(); i++) {
+      double ex = limits.leverX(i, heading.getCos(), heading.getSin());
+      double ey = limits.leverY(i, heading.getCos(), heading.getSin());
+      DrivetrainLimits.within(
+          share * ex,
+          share * ey,
+          ax - share * previousOmega * ex,
+          ay - share * previousOmega * ey,
+          limits.friction(),
+          range);
+      DrivetrainLimits.within(
+          ex, ey, velocity.getX(), velocity.getY(), limits.maxWheelSpeed(), range);
+      double wheelX = oldVelocity.getX() + previousOmega * ex;
+      double wheelY = oldVelocity.getY() + previousOmega * ey;
+      double wheel = Math.hypot(wheelX, wheelY);
+      if (wheel > 1e-3) {
+        double lever = share * (ex * wheelX + ey * wheelY) / wheel;
+        DrivetrainLimits.below(
+            lever,
+            (ax * wheelX + ay * wheelY) / wheel - lever * previousOmega,
+            limits.moduleMotor(wheel),
+            range);
+      }
+      if (limits.steerCone(wheelX, wheelY, previousOmega, dt, cone)) {
+        for (int side = 0; side < 4; side += 2) {
+          DrivetrainLimits.below(
+              cone[side] * ex + cone[side + 1] * ey,
+              cone[side] * velocity.getX() + cone[side + 1] * velocity.getY(),
+              0,
+              range);
+        }
+      }
+    }
+    if (range[0] > range[1]) {
+      return plannedOmega;
+    }
+    return MathUtil.clamp(wanted, range[0], range[1]);
   }
 
   private Barrier headingBarrier(
@@ -1184,6 +1238,27 @@ public final class Follower {
     previousMeasuredHeading = rebuildStartPose.getRotation();
     pathHeadings = geometry.headings();
     profilerWorkspace.prepare(path, pathHeadings, limits);
+  }
+
+  /**
+   * Seconds the wheels need to turn from their measured directions to the path tangent, modulo
+   * 180°, or 0 when the robot is moving, the angles are unknown, or the wheels align within a loop.
+   */
+  private double launchAlignment(
+      double @Nullable [] moduleAngles, Pose2d pose, ChassisSpeeds measured, double dt) {
+    if (moduleAngles == null
+        || Math.hypot(measured.vxMetersPerSecond, measured.vyMetersPerSecond)
+            > DrivetrainLimits.STEER_DEADBAND) {
+      return 0;
+    }
+    double launch =
+        path.sample(highWater).tangent().getAngle().getRadians() - pose.getRotation().getRadians();
+    double worst = 0;
+    for (double angle : moduleAngles) {
+      worst = Math.max(worst, Math.abs(Math.IEEEremainder(angle - launch, Math.PI)));
+    }
+    double wait = worst / limits.steerRate();
+    return wait > dt ? wait : 0;
   }
 
   private Barrier nextClosedGate(int from, double activation, double terminal) {

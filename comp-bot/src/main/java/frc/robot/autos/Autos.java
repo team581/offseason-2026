@@ -71,7 +71,7 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     var pose = robot.localization.getPose();
     var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
     long followerStart = LoopTiming.start();
-    var result = trailblazer.update(pose, measuredSpeeds);
+    var result = trailblazer.update(pose, measuredSpeeds, robot.swerve.getModuleAnglesRadians());
     LoopTiming.end("Scheduler/Autos/FollowerUpdate", followerStart);
 
     var crossing = robot.localization.imu.bumpCrossingTracker.getState();

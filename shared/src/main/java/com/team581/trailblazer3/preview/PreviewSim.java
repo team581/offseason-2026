@@ -49,6 +49,7 @@ final class PreviewSim {
     final PathBuilder.Path path;
     final Follower follower;
     final double maxSpeed;
+    final DrivetrainLimits limits;
     final double[] closestPass;
     final Set<Enum<?>> recordedMarkers = new LinkedHashSet<>();
     final Set<String> seenDiagnostics = new LinkedHashSet<>();
@@ -67,8 +68,8 @@ final class PreviewSim {
       this.source = source;
       this.path = path;
       this.follower = follower;
-      maxSpeed =
-          Math.max(0.1, DrivetrainLimits.derive(profile.config(), dt, segment.limits()).maxSpeed());
+      limits = DrivetrainLimits.derive(profile.config(), dt, segment.limits());
+      maxSpeed = Math.max(0.1, limits.maxSpeed());
       closestPass = new double[segment.goals().size()];
       for (int g = 0; g < closestPass.length; g++) {
         closestPass[g] =
@@ -137,6 +138,7 @@ final class PreviewSim {
   final List<StateSpanEntry> stateSpans = new ArrayList<>();
   final EnumMap<LimitingFactor, Integer> limiterCounts = new EnumMap<>(LimitingFactor.class);
   int relatchCount;
+  int moduleAuditFailures;
   double minClearanceMeters = Double.POSITIVE_INFINITY;
   double maxCrossTrackErrorMeters;
   double minSlowdownRatio = 1.0;
@@ -705,6 +707,21 @@ final class PreviewSim {
               null,
               PreviewSchema.round6(simTime),
               declarationLine));
+    }
+    var violation = ModuleAudit.check(current.limits, tick, pose.getRotation().getRadians());
+    if (violation != null) {
+      moduleAuditFailures++;
+      if (current.seenDiagnostics.add("MODULE_LIMIT_EXCEEDED " + violation.limit())) {
+        diagnostics.add(
+            new DiagnosticEntry(
+                "WARNING",
+                "MODULE_LIMIT_EXCEEDED",
+                "MODULE_LIMIT_EXCEEDED " + violation + " @ " + "%.2fs".formatted(simTime),
+                segId,
+                null,
+                PreviewSchema.round6(simTime),
+                declarationLine));
+      }
     }
     if (tick.infeasible() && current.seenDiagnostics.add("INFEASIBLE")) {
       diagnostics.add(

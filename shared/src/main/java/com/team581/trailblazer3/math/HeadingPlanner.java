@@ -12,14 +12,17 @@ public final class HeadingPlanner {
   public record State(double angle, double velocity) {}
 
   /**
-   * Steps heading tracking using {@code translationSpeed} for kinematic {@code targetOmega} and
-   * {@code budgetSpeed} for the rotation/translation friction split.
+   * Steps a time-based turn using {@code translationSpeed} for kinematic {@code targetOmega} and
+   * {@code budgetSpeed} for the rotation/translation split. The reference cruises below the command
+   * cap so a robot that falls behind can catch up, and the command brakes for where the robot's
+   * measured heading and (gyro) yaw rate will be after the drive's lag, not for the reference.
    */
   public static Result step(
       State reference,
       double target,
       double derivative,
       double measuredAngle,
+      double measuredOmega,
       double previousOmega,
       double translationSpeed,
       double budgetSpeed,
@@ -51,11 +54,17 @@ public final class HeadingPlanner {
             + MathUtil.clamp(desired - reference.velocity(), -alphaLimit * dt, alphaLimit * dt);
     double nextAngle = reference.angle() + (reference.velocity() + nextOmega) * dt / 2;
     double gain = headingGain(limits.headingP(), limits.lag(), dt);
+    double measured = nextAngle + MathUtil.angleModulus(measuredAngle - nextAngle);
     double demand =
         MathUtil.clamp(
-            nextOmega + gain * MathUtil.angleModulus(nextAngle - measuredAngle),
-            -omegaLimit,
-            omegaLimit);
+            nextOmega + gain * (nextAngle - measured), -limits.maxOmega(), limits.maxOmega());
+    double direction = Math.signum(target - measured);
+    if (demand * direction > 0) {
+      double remaining = target - measured - measuredOmega * (1.5 * limits.lag() + dt / 2);
+      double brake =
+          Math.abs(targetOmega) + Math.sqrt(2 * alphaLimit * Math.max(0, direction * remaining));
+      demand = direction * Math.min(Math.abs(demand), brake);
+    }
     double command =
         previousOmega
             + MathUtil.clamp(
@@ -101,7 +110,10 @@ public final class HeadingPlanner {
             MathUtil.clamp(demand, -limits.maxOmega(), limits.maxOmega()),
             previousOmega - limits.maxAlpha() * dt,
             previousOmega + limits.maxAlpha() * dt);
-    return new Result(new State(yaw.angle(), rate), command, (command - previousOmega) / dt);
+    return new Result(
+        new State(yaw.angle(), rate),
+        command,
+        yaw.curvature() * speed * speed + yaw.slope() * acceleration);
   }
 
   private HeadingPlanner() {}
