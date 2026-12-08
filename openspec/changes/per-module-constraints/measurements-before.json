@@ -1,0 +1,729 @@
+{
+  "rows": [
+    {
+      "robot": "581",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "DoNothingAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 0,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": ["NO_SEGMENTS_DEFINED"],
+      "peakSpeed": 0,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {},
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Blue",
+      "driveSeconds": 21.88,
+      "maxCrossTrackMeters": 0.028535,
+      "headingOvershootDeg": 8.14,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.573397,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.159,
+        "MOTOR_ACCELERATION": 0.105,
+        "MODULE_SPEED": 0.027,
+        "VECTOR_SLEW_LIMIT": 0.18,
+        "CORNER_CENTRIPETAL": 0.174,
+        "TOP_SPEED": 0.355
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Blue",
+      "driveSeconds": 21.88,
+      "maxCrossTrackMeters": 0.028054,
+      "headingOvershootDeg": 8.19,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.501322,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.158,
+        "MOTOR_ACCELERATION": 0.09,
+        "MODULE_SPEED": 0.031,
+        "VECTOR_SLEW_LIMIT": 0.182,
+        "CORNER_CENTRIPETAL": 0.17,
+        "TOP_SPEED": 0.368
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Blue",
+      "driveSeconds": 22.16,
+      "maxCrossTrackMeters": 0.031068,
+      "headingOvershootDeg": 8.13,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.674539,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.16,
+        "MOTOR_ACCELERATION": 0.098,
+        "MODULE_SPEED": 0.02,
+        "VECTOR_SLEW_LIMIT": 0.203,
+        "CORNER_CENTRIPETAL": 0.186,
+        "TOP_SPEED": 0.332
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Red",
+      "driveSeconds": 21.88,
+      "maxCrossTrackMeters": 0.028535,
+      "headingOvershootDeg": 8.14,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.573397,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.159,
+        "MOTOR_ACCELERATION": 0.105,
+        "MODULE_SPEED": 0.027,
+        "VECTOR_SLEW_LIMIT": 0.18,
+        "CORNER_CENTRIPETAL": 0.174,
+        "TOP_SPEED": 0.355
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Red",
+      "driveSeconds": 21.88,
+      "maxCrossTrackMeters": 0.028054,
+      "headingOvershootDeg": 8.19,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.501322,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.158,
+        "MOTOR_ACCELERATION": 0.09,
+        "MODULE_SPEED": 0.031,
+        "VECTOR_SLEW_LIMIT": 0.182,
+        "CORNER_CENTRIPETAL": 0.17,
+        "TOP_SPEED": 0.368
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "LeftTrenchAuto",
+      "headingToleranceMisses": 1,
+      "alliance": "Red",
+      "driveSeconds": 22.16,
+      "maxCrossTrackMeters": 0.031068,
+      "headingOvershootDeg": 8.13,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS",
+        "NEAR_REVERSAL_CORNER"
+      ],
+      "peakSpeed": 3.674539,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.16,
+        "MOTOR_ACCELERATION": 0.098,
+        "MODULE_SPEED": 0.02,
+        "VECTOR_SLEW_LIMIT": 0.203,
+        "CORNER_CENTRIPETAL": 0.186,
+        "TOP_SPEED": 0.332
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 2.68,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.612939,
+      "minClearanceMeters": -0.575061,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.244,
+        "MOTOR_ACCELERATION": 0.133,
+        "VECTOR_SLEW_LIMIT": 0.163,
+        "TOP_SPEED": 0.459
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "9991",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 2.72,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.533521,
+      "minClearanceMeters": -0.574127,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.248,
+        "MOTOR_ACCELERATION": 0.117,
+        "VECTOR_SLEW_LIMIT": 0.153,
+        "TOP_SPEED": 0.482
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "9981",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 2.68,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.742497,
+      "minClearanceMeters": -0.578446,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.281,
+        "MOTOR_ACCELERATION": 0.133,
+        "VECTOR_SLEW_LIMIT": 0.178,
+        "TOP_SPEED": 0.407
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "581",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 2.68,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.612939,
+      "minClearanceMeters": -0.575061,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.244,
+        "MOTOR_ACCELERATION": 0.133,
+        "VECTOR_SLEW_LIMIT": 0.163,
+        "TOP_SPEED": 0.459
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "9991",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 2.72,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.533521,
+      "minClearanceMeters": -0.574127,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.248,
+        "MOTOR_ACCELERATION": 0.117,
+        "VECTOR_SLEW_LIMIT": 0.153,
+        "TOP_SPEED": 0.482
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "9981",
+      "auto": "LeftTrenchLeaveAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 2.68,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.742497,
+      "minClearanceMeters": -0.578446,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.281,
+        "MOTOR_ACCELERATION": 0.133,
+        "VECTOR_SLEW_LIMIT": 0.178,
+        "TOP_SPEED": 0.407
+      },
+      "errors": ["KEEPOUT_VIOLATION"]
+    },
+    {
+      "robot": "581",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 6,
+      "alliance": "Blue",
+      "driveSeconds": 17.92,
+      "maxCrossTrackMeters": 0.027809,
+      "headingOvershootDeg": 4.27,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.585671,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.109,
+        "MOTOR_ACCELERATION": 0.12,
+        "MODULE_SPEED": 0.056,
+        "VECTOR_SLEW_LIMIT": 0.268,
+        "CORNER_CENTRIPETAL": 0.256,
+        "TOP_SPEED": 0.191
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 5,
+      "alliance": "Blue",
+      "driveSeconds": 18.08,
+      "maxCrossTrackMeters": 0.02812,
+      "headingOvershootDeg": 4.28,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.517011,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.109,
+        "MOTOR_ACCELERATION": 0.101,
+        "MODULE_SPEED": 0.065,
+        "VECTOR_SLEW_LIMIT": 0.271,
+        "CORNER_CENTRIPETAL": 0.246,
+        "TOP_SPEED": 0.207
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 7,
+      "alliance": "Blue",
+      "driveSeconds": 18.38,
+      "maxCrossTrackMeters": 0.030843,
+      "headingOvershootDeg": 4.44,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.66162,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.125,
+        "MOTOR_ACCELERATION": 0.108,
+        "MODULE_SPEED": 0.03,
+        "VECTOR_SLEW_LIMIT": 0.315,
+        "CORNER_CENTRIPETAL": 0.281,
+        "TOP_SPEED": 0.141
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 6,
+      "alliance": "Red",
+      "driveSeconds": 17.92,
+      "maxCrossTrackMeters": 0.027809,
+      "headingOvershootDeg": 4.27,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.585671,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.109,
+        "MOTOR_ACCELERATION": 0.12,
+        "MODULE_SPEED": 0.056,
+        "VECTOR_SLEW_LIMIT": 0.268,
+        "CORNER_CENTRIPETAL": 0.256,
+        "TOP_SPEED": 0.191
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 5,
+      "alliance": "Red",
+      "driveSeconds": 18.08,
+      "maxCrossTrackMeters": 0.02812,
+      "headingOvershootDeg": 4.28,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.517011,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.109,
+        "MOTOR_ACCELERATION": 0.101,
+        "MODULE_SPEED": 0.065,
+        "VECTOR_SLEW_LIMIT": 0.271,
+        "CORNER_CENTRIPETAL": 0.246,
+        "TOP_SPEED": 0.207
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "RightTrenchAuto",
+      "headingToleranceMisses": 7,
+      "alliance": "Red",
+      "driveSeconds": 18.38,
+      "maxCrossTrackMeters": 0.030843,
+      "headingOvershootDeg": 4.44,
+      "warnings": [
+        "CORNER_FILLET_CLAMPED",
+        "HEADING_TOLERANCE_MISS"
+      ],
+      "peakSpeed": 3.66162,
+      "minClearanceMeters": 0.0245,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.125,
+        "MOTOR_ACCELERATION": 0.108,
+        "MODULE_SPEED": 0.03,
+        "VECTOR_SLEW_LIMIT": 0.315,
+        "CORNER_CENTRIPETAL": 0.281,
+        "TOP_SPEED": 0.141
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.56,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.597747,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.43,
+        "MOTOR_ACCELERATION": 0.228,
+        "VECTOR_SLEW_LIMIT": 0.278,
+        "TOP_SPEED": 0.063
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.56,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.527056,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.418,
+        "MOTOR_ACCELERATION": 0.203,
+        "VECTOR_SLEW_LIMIT": 0.278,
+        "TOP_SPEED": 0.101
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.6,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.673427,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.469,
+        "MOTOR_ACCELERATION": 0.222,
+        "VECTOR_SLEW_LIMIT": 0.296,
+        "TOP_SPEED": 0.012
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.56,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.597747,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.43,
+        "MOTOR_ACCELERATION": 0.228,
+        "VECTOR_SLEW_LIMIT": 0.278,
+        "TOP_SPEED": 0.063
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.56,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.527056,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.418,
+        "MOTOR_ACCELERATION": 0.203,
+        "VECTOR_SLEW_LIMIT": 0.278,
+        "TOP_SPEED": 0.101
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "TrailblazerTrenchAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.6,
+      "maxCrossTrackMeters": 0,
+      "headingOvershootDeg": 0,
+      "warnings": [],
+      "peakSpeed": 3.673427,
+      "minClearanceMeters": 0.154076,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.469,
+        "MOTOR_ACCELERATION": 0.222,
+        "VECTOR_SLEW_LIMIT": 0.296,
+        "TOP_SPEED": 0.012
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.88,
+      "maxCrossTrackMeters": 0.000562,
+      "headingOvershootDeg": 4.56,
+      "warnings": [],
+      "peakSpeed": 2.914661,
+      "minClearanceMeters": 0.055461,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.305,
+        "MOTOR_ACCELERATION": 0.032,
+        "MODULE_SPEED": 0.021,
+        "VECTOR_SLEW_LIMIT": 0.337,
+        "TOP_SPEED": 0.305
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.88,
+      "maxCrossTrackMeters": 0.000184,
+      "headingOvershootDeg": 4.64,
+      "warnings": [],
+      "peakSpeed": 2.934415,
+      "minClearanceMeters": 0.054708,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.305,
+        "MOTOR_ACCELERATION": 0.032,
+        "MODULE_SPEED": 0.011,
+        "VECTOR_SLEW_LIMIT": 0.337,
+        "TOP_SPEED": 0.316
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Blue",
+      "driveSeconds": 1.9,
+      "maxCrossTrackMeters": 0.000793,
+      "headingOvershootDeg": 5.27,
+      "warnings": [],
+      "peakSpeed": 2.802976,
+      "minClearanceMeters": 0.050762,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.323,
+        "MODULE_SPEED": 0.021,
+        "VECTOR_SLEW_LIMIT": 0.365,
+        "TOP_SPEED": 0.292
+      },
+      "errors": []
+    },
+    {
+      "robot": "581",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.88,
+      "maxCrossTrackMeters": 0.000562,
+      "headingOvershootDeg": 4.56,
+      "warnings": [],
+      "peakSpeed": 2.914661,
+      "minClearanceMeters": 0.055461,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.305,
+        "MOTOR_ACCELERATION": 0.032,
+        "MODULE_SPEED": 0.021,
+        "VECTOR_SLEW_LIMIT": 0.337,
+        "TOP_SPEED": 0.305
+      },
+      "errors": []
+    },
+    {
+      "robot": "9991",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.88,
+      "maxCrossTrackMeters": 0.000184,
+      "headingOvershootDeg": 4.64,
+      "warnings": [],
+      "peakSpeed": 2.934415,
+      "minClearanceMeters": 0.054708,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.305,
+        "MOTOR_ACCELERATION": 0.032,
+        "MODULE_SPEED": 0.011,
+        "VECTOR_SLEW_LIMIT": 0.337,
+        "TOP_SPEED": 0.316
+      },
+      "errors": []
+    },
+    {
+      "robot": "9981",
+      "auto": "TrailblazerTrenchRotationAuto",
+      "headingToleranceMisses": 0,
+      "alliance": "Red",
+      "driveSeconds": 1.9,
+      "maxCrossTrackMeters": 0.000793,
+      "headingOvershootDeg": 5.27,
+      "warnings": [],
+      "peakSpeed": 2.802976,
+      "minClearanceMeters": 0.050762,
+      "limiterShare": {
+        "GOAL_DECELERATION": 0.323,
+        "MODULE_SPEED": 0.021,
+        "VECTOR_SLEW_LIMIT": 0.365,
+        "TOP_SPEED": 0.292
+      },
+      "errors": []
+    }
+  ],
+  "revision": "663c0060b75af31d607fd3f6c9833a101f246881"
+}
