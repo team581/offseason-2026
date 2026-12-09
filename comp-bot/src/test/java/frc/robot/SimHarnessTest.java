@@ -134,7 +134,7 @@ final class SimHarnessTest {
 
     var starts =
         ImmutableList.of(
-            new Pose2d(3.2, 1.0, Rotation2d.fromDegrees(180)),
+            new Pose2d(3.2, 1.0, Rotation2d.k180deg),
             new Pose2d(2.6, 5.5, Rotation2d.kZero),
             new Pose2d(1.0, 2.0, Rotation2d.kZero));
     if ("red".equals(System.getenv("SIM_ALLIANCE"))) {
@@ -182,15 +182,15 @@ final class SimHarnessTest {
           }
           lastState = state;
         }
-        if (hoodMoveStart < 0 && !MathUtil.isNear(0, hood.getAngle() - startAngle, 0.5)) {
+        if (hoodMoveStart < 0 && !MathUtil.isNear(hood.getAngle(), startAngle, 0.5)) {
           hoodMoveStart = t;
         }
         if (isReady && hoodReadyAt < 0) {
           hoodReadyAt = t;
           hoodAngleAtReady = hood.getAngle();
           if (!MathUtil.isNear(
-              0,
-              hood.getAngle() - frc.robot.shooter_hood.ShooterHoodConfig.ALIGN_DEMO_ANGLE,
+              hood.getAngle(),
+              frc.robot.shooter_hood.ShooterHoodConfig.ALIGN_DEMO_ANGLE,
               frc.robot.shooter_hood.ShooterHoodConfig.TOLERANCE)) {
             readyBeforeArrival = true;
           }
