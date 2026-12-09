@@ -1,12 +1,12 @@
 # Geometry and progress
 
-- Implementation: `math/PathBuilder`, `model/FieldClearance`.
+- Implementation: `math/PathBuilder`. Obstacles are checked afterwards by `field/PathClipCheck`; they never change the path.
 - A segment ends at a stop or a moving finish. Intermediate goals pass through.
 - The path starts at measured position and joins goals with lines and circular fillets.
 - A through goal's `withinMeters` bounds corner rounding.
-- Adjacent fillets share available straight-line distance; keepouts can reduce a fillet.
+- Adjacent fillets share available straight-line distance.
 - Exact reversals without a stop are rejected.
-- Clearance checks use the rotated bumper rectangle and a margin around hard obstacles.
+- The clip check sweeps the rotated bumper rectangle along the planned poses (at most 2.5 cm and 5° apart) against the hard keepouts and the field wall, and reports each overlap as a clip. See [developer tooling](05-developer-tooling.md#obstacle-clips).
 - A moving finish extends an overrun ray for handoff or braking.
 
 ## Progress
@@ -18,6 +18,6 @@
 
 ## Examples
 
-- Wider corner tolerance: more room for a fillet, subject to neighbors and clearance.
+- Wider corner tolerance: more room for a fillet, subject to neighbors. If the wider fillet runs into an obstacle, the preview shows a clip; the path is not shrunk to avoid it.
 - Robot starts off the tape mark: build from its measured position when activating without a prepared path.
 - Robot is pushed off the route: unified cross-track feedback steers back onto the fixed path.

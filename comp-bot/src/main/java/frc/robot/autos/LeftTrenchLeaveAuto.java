@@ -2,6 +2,7 @@ package frc.robot.autos;
 
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
+import edu.wpi.first.math.geometry.Pose2d;
 import frc.robot.config.CompAutoField;
 import frc.robot.robot_manager.RobotManager;
 
@@ -14,18 +15,16 @@ public final class LeftTrenchLeaveAuto extends TrailblazerAuto<LeftTrenchLeaveAu
 
   private static final double TRAVEL_METERS = 2.0;
 
+  /** Named so the Trailblazer preview starts the auto here. */
+  private static final Pose2d START = CompAutoField.LEFT_TRENCH_START;
+
   static final AutoSegment LEAVE_TRENCH_SEGMENT =
       Trailblazer.segment("leave-left-trench")
-          .stopAt(CompAutoField.offset(CompAutoField.LEFT_TRENCH_START, -TRAVEL_METERS, 0.0))
+          .stopAt(CompAutoField.offset(START, -TRAVEL_METERS, 0.0))
           .build();
 
   LeftTrenchLeaveAuto(RobotManager robot, Trailblazer trailblazer) {
-    super(
-        State.LEAVE_TRENCH,
-        CompAutoField.LEFT_TRENCH_START,
-        robot,
-        trailblazer,
-        LEAVE_TRENCH_SEGMENT);
+    super(State.LEAVE_TRENCH, START, robot, trailblazer, LEAVE_TRENCH_SEGMENT);
   }
 
   @Override

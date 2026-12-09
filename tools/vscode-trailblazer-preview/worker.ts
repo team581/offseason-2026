@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
-import type { AlignOptions, DisturbanceEvent, WorkerResponse } from './schema';
+import type { AlignOptions, AutofixResponse, ClipEntry, DisturbanceEvent, WorkerResponse } from './schema';
 
 export interface ClasspathManifestData {
 	buildFilesHash: string;
@@ -161,6 +161,9 @@ export class WarmPreviewWorkerClient {
 	private sources = new Map<string, string>();
 	private requestCounter = 0;
 	private activePending: PendingRequest | null = null;
+	private autofixCounter = 0;
+	private autofixPending: { id: string; resolve: (r: AutofixResponse) => void; reject: (e: Error) => void } | null =
+		null;
 	public readonly workspaceRoot: string;
 	private readonly getJavaHomeOverride?: () => string | undefined;
 
@@ -238,13 +241,50 @@ export class WarmPreviewWorkerClient {
 		});
 	}
 
+	/**
+	 * Asks the worker for checked fixes for one planned clip. Runs beside preview requests (the worker
+	 * uses its own thread for it); a newer autofix request supersedes this one.
+	 */
+	public async requestAutofix(params: PreviewWorkerRequestParams, clip: ClipEntry): Promise<AutofixResponse> {
+		const reqId = `fix-${++this.autofixCounter}`;
+		if (this.autofixPending) {
+			const superseded = this.autofixPending;
+			this.autofixPending = null;
+			superseded.reject(new Error(`Superseded by ${reqId}`));
+		}
+		await this.ensureStarted(params.sourceFile);
+		if (this.disposed || !this.isRunning() || !this.child) {
+			throw new Error('Preview worker is not running');
+		}
+		return new Promise<AutofixResponse>((resolve, reject) => {
+			this.autofixPending = { id: reqId, resolve, reject };
+			const payload = JSON.stringify({ id: reqId, method: 'autofix', params: { ...params, clip } });
+			this.child!.stdin.write(`${payload}\n`, 'utf8', (err) => {
+				if (err && this.autofixPending?.id === reqId) {
+					this.autofixPending = null;
+					reject(err);
+				}
+			});
+		});
+	}
+
+	private rejectAll(err: Error): void {
+		if (this.activePending) {
+			const pending = this.activePending;
+			this.activePending = null;
+			pending.reject(err);
+		}
+		if (this.autofixPending) {
+			const pending = this.autofixPending;
+			this.autofixPending = null;
+			pending.reject(err);
+		}
+	}
+
 	/** Cleanly stops the warm-JVM worker process and releases all resources. */
 	public dispose(): void {
 		this.disposed = true;
-		if (this.activePending) {
-			this.activePending.reject(new Error('Worker disposed'));
-			this.activePending = null;
-		}
+		this.rejectAll(new Error('Worker disposed'));
 		this.stopWorker();
 	}
 
@@ -345,11 +385,13 @@ export class WarmPreviewWorkerClient {
 							settled = true;
 							reject(err);
 						}
-						if (this.activePending) {
-							const pending = this.activePending;
-							this.activePending = null;
-							pending.reject(err);
-						}
+						this.rejectAll(err);
+						return;
+					}
+					if (msg.type === 'autofix' && this.autofixPending && msg.id === this.autofixPending.id) {
+						const pending = this.autofixPending;
+						this.autofixPending = null;
+						pending.resolve(msg as unknown as AutofixResponse);
 						return;
 					}
 					if (msg.type === 'result' && this.activePending && msg.id === this.activePending.id) {
@@ -367,11 +409,7 @@ export class WarmPreviewWorkerClient {
 					settled = true;
 					reject(err);
 				}
-				if (this.activePending) {
-					const pending = this.activePending;
-					this.activePending = null;
-					pending.reject(err);
-				}
+				this.rejectAll(err);
 			});
 
 			proc.on('exit', (code) => {
@@ -382,11 +420,7 @@ export class WarmPreviewWorkerClient {
 					settled = true;
 					reject(new Error(`Warm preview worker exited prematurely with code ${String(code)}${detail}`));
 				}
-				if (this.activePending) {
-					const pending = this.activePending;
-					this.activePending = null;
-					pending.reject(new Error(`Warm preview worker exited with code ${String(code)}${detail}`));
-				}
+				this.rejectAll(new Error(`Warm preview worker exited with code ${String(code)}${detail}`));
 			});
 		});
 	}

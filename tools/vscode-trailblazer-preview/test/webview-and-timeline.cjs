@@ -285,7 +285,8 @@ void test('timeline bar webview supports scroll-to-scrub, pointer drag, fault do
 	});
 
 	const sampleResult = {
-		schemaVersion: 1,
+		schemaVersion: 2,
+		clips: [],
 		autoClass: 'TestAuto',
 		scope: 'WHOLE_AUTO',
 		activeSegmentId: 'seg-1',

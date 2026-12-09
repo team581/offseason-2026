@@ -34,6 +34,7 @@ METRICS = {
     "headingOvershootDeg": ("Heading overshoot (deg)", "higher", 0.5),
     "headingToleranceMisses": ("Tolerance misses", "higher", 0),
     "errorCount": ("Errors", "higher", 0),
+    "plannedClips": ("Planned clips", "higher", 0),
     "moduleAuditFailures": ("Audit failures", "higher", 0),
 }
 # Disturbed runs are judged on recovery only.
@@ -156,6 +157,8 @@ def metrics(result):
             {d["code"] for d in result["diagnostics"] if d["severity"] == "WARNING"}
         ),
         "moduleAuditFailures": result.get("moduleAuditFailures", 0),
+        # Absent before schema version 2, when obstacles were avoided instead of reported.
+        "plannedClips": sum(1 for c in result.get("clips", []) if c["kind"] == "PLANNED"),
         "limiterShare": {
             k: round(v / total, 3) for k, v in sorted(counts.items()) if total
         },

@@ -1,6 +1,7 @@
 package frc.robot.autos;
 
 import com.team581.trailblazer3.AutoSegment;
+import com.team581.trailblazer3.PathClip;
 import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FmsUtil;
 import com.team581.util.state_machines.StateMachine;
@@ -172,6 +173,11 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends StateMachine<S>
   /** Whether the auto is driving (not waiting for a plan or stopped by a failed one). */
   final boolean canDrive() {
     return waitingFor == null && !planFailed;
+  }
+
+  /** Where this auto's finished plans make the bumpers touch an obstacle. */
+  final List<PathClip> clips() {
+    return trailblazer.clips(segments, alliance);
   }
 
   final void forgetPlans() {

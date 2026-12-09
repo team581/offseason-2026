@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface PointEntry {
 	x: number;
@@ -204,6 +204,68 @@ export interface HeadingArrivalEntry {
 	withinTolerance: boolean;
 }
 
+/**
+ * Where the bumpers overlap a hard keepout or leave the field. PLANNED clips come from the planned
+ * path and are what the author fixes; SIMULATED ones come from the simulated robot, so they include
+ * tracking error and disturbances. Mirrors PreviewSchema.ClipEntry.
+ */
+export interface ClipEntry {
+	id: string;
+	kind: 'PLANNED' | 'SIMULATED';
+	segmentId: string;
+	/** Keepout id such as "blue-climb-tower", or "field-wall". */
+	obstacleId: string;
+	obstacleLabel: string;
+	/** TURN when finishing the turn at either end of the clip would clear it; PATH otherwise. Planned clips only. */
+	cause: 'TURN' | 'PATH' | null;
+	/** "Turn clips blue climb tower", "Path clips field wall", "Robot hits red hub". */
+	label: string;
+	firstContact: PoseEntry;
+	deepest: PoseEntry;
+	depthMeters: number;
+	startProgressMeters: number | null;
+	endProgressMeters: number | null;
+	goalIndex: number | null;
+	line: number | null;
+	timeSeconds: number | null;
+	withDisturbances: boolean;
+}
+
+/** A text replacement: lines 1-based, columns 0-based, end exclusive. Mirrors Autofix.Edit. */
+export interface AutofixEdit {
+	line: number;
+	column: number;
+	endLine: number;
+	endColumn: number;
+	text: string;
+}
+
+/** A checked fix for one planned clip. Mirrors Autofix.Candidate. */
+export interface AutofixCandidate {
+	id: string;
+	kind: string;
+	title: string;
+	/** The builder call(s) added or changed, as typed. */
+	code: string;
+	edit: AutofixEdit;
+	applicable: boolean;
+	reason: string | null;
+	deltaSeconds: number;
+	note: string | null;
+	path: PointEntry[];
+	/** The simulated robot with this fix where it passes the old first contact; null if none. */
+	robot: PoseEntry | null;
+}
+
+export interface AutofixResponse {
+	id: string | null;
+	type: string;
+	ok: boolean;
+	clipId: string | null;
+	candidates: AutofixCandidate[];
+	errorMessage: string | null;
+}
+
 export interface DiagnosticEntry {
 	severity: 'ERROR' | 'WARNING';
 	code: string;
@@ -340,6 +402,8 @@ export interface PreviewResult {
 	field?: '2025' | '2026';
 	/** Present when the previewed file is an auto align target. */
 	align?: AlignSummary | null;
+	/** Planned and simulated clips, in auto order. */
+	clips: ClipEntry[];
 }
 
 export interface WorkerResponse {
@@ -540,6 +604,37 @@ export function computeWaypointViewport(
 		spanX: span,
 		spanY: span,
 	};
+}
+
+/**
+ * The camera for a clicked clip: both bumper outlines (first contact and deepest) with `paddingMeters`
+ * around them, so the overlap fills the view.
+ */
+export function computeClipViewport(
+	clip: Pick<ClipEntry, 'firstContact' | 'deepest'>,
+	footprint: Pick<RobotFootprint, 'bumperLengthMeters' | 'bumperWidthMeters'>,
+	paddingMeters = 0.75,
+): CameraViewport {
+	const half = Math.hypot(footprint.bumperLengthMeters, footprint.bumperWidthMeters) / 2;
+	const minX = Math.min(clip.firstContact.x, clip.deepest.x) - half - paddingMeters;
+	const maxX = Math.max(clip.firstContact.x, clip.deepest.x) + half + paddingMeters;
+	const minY = Math.min(clip.firstContact.y, clip.deepest.y) - half - paddingMeters;
+	const maxY = Math.max(clip.firstContact.y, clip.deepest.y) + half + paddingMeters;
+	return { centerX: (minX + maxX) / 2, centerY: (minY + maxY) / 2, spanX: maxX - minX, spanY: maxY - minY };
+}
+
+/** `source` with `edit` applied. Mirrors Autofix.apply. */
+export function applyAutofixEdit(source: string, edit: AutofixEdit): string {
+	const offset = (line: number, column: number): number => {
+		let at = 0;
+		for (let l = 1; l < line; l++) {
+			at = source.indexOf('\n', at) + 1;
+		}
+		return at + column;
+	};
+	return (
+		source.slice(0, offset(edit.line, edit.column)) + edit.text + source.slice(offset(edit.endLine, edit.endColumn))
+	);
 }
 
 /**

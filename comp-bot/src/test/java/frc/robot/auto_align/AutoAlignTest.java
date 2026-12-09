@@ -76,8 +76,8 @@ final class AutoAlignTest {
         assertThat(AutoAlignTarget.closest(near, alliance)).isEqualTo(target);
       }
     }
-    var red = AutoAlignTarget.RIGHT_CLIMB_TOWER.finalPose(Alliance.Red);
-    var blue = AutoAlignTarget.RIGHT_CLIMB_TOWER.finalPose(Alliance.Blue);
+    var red = AutoAlignTarget.RIGHT_TRENCH.finalPose(Alliance.Red);
+    var blue = AutoAlignTarget.RIGHT_TRENCH.finalPose(Alliance.Blue);
     assertThat(red).isEqualTo(CompAutoField.FIELD.flipPose(blue));
   }
 

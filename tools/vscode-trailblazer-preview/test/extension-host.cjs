@@ -148,3 +148,181 @@ void test('extension host gates on workspace trust, opens split pane with ViewCo
 		Module._load = origLoad;
 	}
 });
+
+void test('extension host applies a checked autofix as one edit, highlights it, and undoes exactly that edit', async () => {
+	const repoRoot = path.resolve(__dirname, '../../..');
+	const autoPath = path.join(repoRoot, 'comp-bot/src/main/java/frc/robot/autos/RightTrenchAuto.java');
+	const original =
+		'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").stopAt(END).build();\n}';
+	const doc = {
+		text: original,
+		version: 1,
+		lineCount: 4,
+		uri: { scheme: 'file', fsPath: autoPath, toString: () => `file://${autoPath}` },
+		getText() {
+			return this.text;
+		},
+	};
+	const offset = (pos) => {
+		let at = 0;
+		for (let l = 0; l < pos.line; l++) at = doc.text.indexOf('\n', at) + 1;
+		return at + pos.character;
+	};
+	const applied = [];
+	const decorations = [];
+	const posted = [];
+	const infoMessages = [];
+	let onMessage;
+	const mockVscode = {
+		ViewColumn: { One: 1, Beside: -2 },
+		TextEditorRevealType: { InCenterIfOutsideViewport: 2 },
+		OverviewRulerLane: { Right: 4 },
+		ThemeColor: class {
+			constructor(id) {
+				this.id = id;
+			}
+		},
+		Uri: {
+			file: (p) => ({ scheme: 'file', fsPath: p, toString: () => `file://${p}` }),
+			joinPath: (base, ...segments) => ({ scheme: 'file', fsPath: path.join(base.fsPath, ...segments) }),
+		},
+		Position: class {
+			constructor(line, character) {
+				this.line = line;
+				this.character = character;
+			}
+		},
+		Selection: class {},
+		Range: class {
+			constructor(start, end) {
+				this.start = start;
+				this.end = end;
+			}
+		},
+		WorkspaceEdit: class {
+			constructor() {
+				this.edits = [];
+			}
+			replace(uri, range, text) {
+				this.edits.push({ uri, range, text });
+			}
+		},
+		workspace: {
+			isTrusted: false,
+			workspaceFolders: [],
+			getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+			onDidGrantWorkspaceTrust: () => ({ dispose() {} }),
+			onDidChangeTextDocument: () => ({ dispose() {} }),
+			onDidSaveTextDocument: () => ({ dispose() {} }),
+			openTextDocument: async () => doc,
+			applyEdit: async (edit) => {
+				for (const e of edit.edits) {
+					doc.text = doc.text.slice(0, offset(e.range.start)) + e.text + doc.text.slice(offset(e.range.end));
+					doc.version++;
+					applied.push(e);
+				}
+				return true;
+			},
+		},
+		window: {
+			activeTextEditor: {
+				document: { uri: doc.uri, getText: () => doc.text },
+				selection: { active: { line: 2 } },
+			},
+			visibleTextEditors: [{ document: doc, setDecorations: (_type, ranges) => decorations.push(ranges) }],
+			createTextEditorDecorationType: () => ({ dispose() {} }),
+			onDidChangeActiveTextEditor: () => ({ dispose() {} }),
+			onDidChangeTextEditorSelection: () => ({ dispose() {} }),
+			onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
+			showErrorMessage: () => {},
+			showWarningMessage: () => {},
+			showInformationMessage: (...args) => {
+				infoMessages.push(args);
+				return Promise.resolve(undefined);
+			},
+			showTextDocument: async () => ({ revealRange() {} }),
+			createWebviewPanel: () => {
+				const panel = {
+					title: '',
+					webview: {
+						cspSource: 'x',
+						html: '',
+						asWebviewUri: (u) => u,
+						postMessage: async (m) => {
+							posted.push(m);
+							return true;
+						},
+						onDidReceiveMessage: (cb) => {
+							onMessage = cb;
+							return { dispose() {} };
+						},
+					},
+					reveal() {},
+					onDidDispose: () => ({ dispose() {} }),
+					dispose() {},
+				};
+				return panel;
+			},
+		},
+		languages: {
+			createDiagnosticCollection: () => ({ set() {}, clear() {}, dispose() {} }),
+		},
+		commands: { registerCommand: (_name, cb) => ({ dispose() {}, cb }) },
+	};
+
+	const origLoad = Module._load;
+	Module._load = function (request, parent, isMain) {
+		if (request === 'vscode') return mockVscode;
+		return origLoad.call(this, request, parent, isMain);
+	};
+	try {
+		delete require.cache[require.resolve('../out/extension.cjs')];
+		const ext = require('../out/extension.cjs');
+		const extPath = path.resolve(__dirname, '..');
+		const subscriptions = [];
+		ext.activate({ extensionPath: extPath, extensionUri: { fsPath: extPath }, subscriptions });
+		// Open the preview without starting a worker: trust only for the open call
+		mockVscode.workspace.isTrusted = true;
+		const previewCommand = subscriptions.find((s) => typeof s.cb === 'function');
+		await previewCommand.cb();
+		assert.ok(onMessage, 'Expected the preview panel to open');
+
+		const candidate = {
+			id: 'fix-0',
+			kind: 'FINISH_TURN_EARLIER',
+			title: 'Finish the turn 1.0 m sooner',
+			code: '.reachHeadingBefore(1.0)',
+			edit: { line: 3, column: 80, endLine: 3, endColumn: 80, text: '.reachHeadingBefore(1.0)' },
+			applicable: true,
+			reason: null,
+			deltaSeconds: 0.06,
+			note: null,
+			path: [],
+			robot: null,
+		};
+		assert.equal(original.split('\n')[2].slice(68, 80), '.stopAt(END)');
+		// A fix checked against an older revision is refused
+		onMessage({ type: 'applyAutofix', candidate, sourceRevision: 7 });
+		await new Promise((r) => setTimeout(r, 10));
+		assert.equal(applied.length, 0);
+
+		onMessage({ type: 'applyAutofix', candidate, sourceRevision: 0 });
+		await new Promise((r) => setTimeout(r, 10));
+		assert.equal(applied.length, 1);
+		assert.match(doc.text, /\.stopAt\(END\)\.reachHeadingBefore\(1\.0\)\.build\(\)/);
+		assert.equal(infoMessages.at(-1)[1], 'Undo');
+		assert.ok(posted.some((m) => m.type === 'autofixState' && m.title === candidate.title));
+		const highlight = decorations.at(-1)[0];
+		assert.deepEqual([highlight.start.line, highlight.start.character, highlight.end.character], [2, 80, 104]);
+
+		onMessage({ type: 'undoAutofix' });
+		await new Promise((r) => setTimeout(r, 10));
+		assert.equal(doc.text, original);
+		assert.equal(posted.at(-1).type, 'autofixState');
+		assert.equal(posted.at(-1).title, null);
+		assert.deepEqual(decorations.at(-1), []);
+		ext.deactivate();
+	} finally {
+		Module._load = origLoad;
+	}
+});

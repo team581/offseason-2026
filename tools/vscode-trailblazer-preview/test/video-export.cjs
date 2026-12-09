@@ -24,7 +24,8 @@ const {
 
 function makeSampleResult(overrides = {}) {
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
+		clips: [],
 		autoClass: 'RightTrenchAuto',
 		scope: 'SEGMENT',
 		activeSegmentId: 'CYCLE_1_SEGMENT',

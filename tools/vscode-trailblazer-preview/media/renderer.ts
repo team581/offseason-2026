@@ -4,7 +4,9 @@ import {
 	type AlignSummary,
 	type FieldCalibration,
 	type AppliedDisturbanceEntry,
+	type AutofixCandidate,
 	type CameraViewport,
+	type ClipEntry,
 	type DisturbanceEvent,
 	type DisturbanceKind,
 	type PreviewResult,
@@ -438,6 +440,197 @@ export interface RenderFieldOptions {
 	animationClockMs?: number;
 	fieldImage: HTMLImageElement | null;
 	stale: boolean;
+	/** The clicked clip: its bumpers at first contact and deepest, and its obstacle, are drawn on top */
+	focusedClipId?: string | null;
+	hoveredClipId?: string | null;
+	/** A hovered autofix candidate's planned path, drawn dashed over the current one */
+	/** The autofix candidate the pointer is over: its path, and its robot where the old clip began. */
+	autofixPreview?: Pick<AutofixCandidate, 'path' | 'robot'> | null;
+}
+
+export const CLIP_COLOR = '#ef4444';
+
+/** Radius of a clip dot in CSS pixels; the hit area is a little larger. */
+const CLIP_DOT_PX = 5;
+
+/** Clips that get a dot: every planned clip, and simulated ones (dimmer, hollow). */
+export function clipDots(result: PreviewResult | null): ClipEntry[] {
+	return result?.clips ?? [];
+}
+
+/** The clip whose dot is under `(screenX, screenY)`, planned clips first. */
+export function hitTestClip(
+	result: PreviewResult | null,
+	transform: ScreenTransform,
+	screenX: number,
+	screenY: number,
+): ClipEntry | null {
+	let best: ClipEntry | null = null;
+	let bestScore = Number.POSITIVE_INFINITY;
+	for (const clip of clipDots(result)) {
+		const d = Math.hypot(
+			screenX - transform.toScreenX(clip.firstContact.x),
+			screenY - transform.toScreenY(clip.firstContact.y),
+		);
+		if (d > CLIP_DOT_PX + 6) continue;
+		const score = d + (clip.kind === 'PLANNED' ? 0 : 4);
+		if (score < bestScore) {
+			bestScore = score;
+			best = clip;
+		}
+	}
+	return best;
+}
+
+function traceBumper(
+	ctx: CanvasRenderingContext2D,
+	transform: ScreenTransform,
+	pose: { x: number; y: number; headingRadians: number },
+	footprint: RobotFootprint,
+) {
+	const halfL = footprint.bumperLengthMeters / 2;
+	const halfW = footprint.bumperWidthMeters / 2;
+	const c = Math.cos(pose.headingRadians);
+	const s = Math.sin(pose.headingRadians);
+	ctx.beginPath();
+	[
+		[halfL, halfW],
+		[-halfL, halfW],
+		[-halfL, -halfW],
+		[halfL, -halfW],
+	].forEach(([lx, ly], i) => {
+		const sx = transform.toScreenX(pose.x + lx * c - ly * s);
+		const sy = transform.toScreenY(pose.y + lx * s + ly * c);
+		if (i === 0) ctx.moveTo(sx, sy);
+		else ctx.lineTo(sx, sy);
+	});
+	ctx.closePath();
+}
+
+/**
+ * Draws each clip: the planned path in red where the bumpers overlap the obstacle, and a red dot at
+ * first contact (hollow for the simulated robot). The focused clip also gets its obstacle outlined,
+ * a filled bumper at first contact, and an outline at the deepest pose.
+ */
+export function drawClips(
+	ctx: CanvasRenderingContext2D,
+	transform: ScreenTransform,
+	result: PreviewResult,
+	focusedClipId: string | null,
+	hoveredClipId: string | null,
+): void {
+	const clips = clipDots(result);
+	if (clips.length === 0) return;
+	ctx.save();
+	ctx.lineCap = 'round';
+	for (const clip of clips) {
+		if (clip.kind !== 'PLANNED' || clip.startProgressMeters === null || clip.endProgressMeters === null) continue;
+		const stretch = result.mathPath.sampledPoses.filter(
+			(p) => p.segmentId === clip.segmentId && p.s >= clip.startProgressMeters! && p.s <= clip.endProgressMeters!,
+		);
+		if (stretch.length < 2) continue;
+		const trace = () => {
+			ctx.beginPath();
+			stretch.forEach((p, i) => {
+				if (i === 0) ctx.moveTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+				else ctx.lineTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+			});
+		};
+		// A wide band with red and white dashes, so it never reads as the speed heatmap's red
+		ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)';
+		ctx.lineWidth = 11;
+		trace();
+		ctx.stroke();
+		ctx.lineCap = 'butt';
+		ctx.lineWidth = 3;
+		ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+		trace();
+		ctx.stroke();
+		ctx.setLineDash([6, 6]);
+		ctx.strokeStyle = CLIP_COLOR;
+		trace();
+		ctx.stroke();
+		ctx.setLineDash([]);
+		ctx.lineCap = 'round';
+	}
+
+	const focused = clips.find((c) => c.id === focusedClipId) ?? null;
+	if (focused) {
+		const obstacle = result.keepouts.hardPolygons.find((p) => p.id === focused.obstacleId);
+		if (obstacle && obstacle.vertices.length >= 3) {
+			ctx.strokeStyle = CLIP_COLOR;
+			ctx.lineWidth = 2.5;
+			ctx.beginPath();
+			obstacle.vertices.forEach((v, i) => {
+				if (i === 0) ctx.moveTo(transform.toScreenX(v.x), transform.toScreenY(v.y));
+				else ctx.lineTo(transform.toScreenX(v.x), transform.toScreenY(v.y));
+			});
+			ctx.closePath();
+			ctx.stroke();
+		}
+		ctx.setLineDash([4, 3]);
+		ctx.strokeStyle = CLIP_COLOR;
+		ctx.lineWidth = 1.5;
+		traceBumper(ctx, transform, focused.deepest, result.robotFootprint);
+		ctx.stroke();
+		ctx.setLineDash([]);
+		ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+		ctx.lineWidth = 2;
+		traceBumper(ctx, transform, focused.firstContact, result.robotFootprint);
+		ctx.fill();
+		ctx.stroke();
+	}
+
+	for (const clip of clips) {
+		const sx = transform.toScreenX(clip.firstContact.x);
+		const sy = transform.toScreenY(clip.firstContact.y);
+		const big = clip.id === hoveredClipId || clip.id === focusedClipId;
+		const r = big ? CLIP_DOT_PX + 2 : CLIP_DOT_PX;
+		ctx.beginPath();
+		ctx.arc(sx, sy, r, 0, Math.PI * 2);
+		ctx.lineWidth = 2;
+		if (clip.kind === 'PLANNED') {
+			ctx.fillStyle = CLIP_COLOR;
+			ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+			ctx.fill();
+		} else {
+			ctx.fillStyle = 'rgba(17, 13, 13, 0.7)';
+			ctx.strokeStyle = CLIP_COLOR;
+			ctx.fill();
+		}
+		ctx.stroke();
+	}
+	ctx.restore();
+}
+
+/** Draws a hovered autofix candidate's path dashed, so the author sees the change before applying it. */
+export function drawAutofixPreview(
+	ctx: CanvasRenderingContext2D,
+	transform: ScreenTransform,
+	candidate: Pick<AutofixCandidate, 'path' | 'robot'>,
+	footprint: RobotFootprint,
+): void {
+	ctx.save();
+	ctx.setLineDash([6, 4]);
+	ctx.strokeStyle = 'rgba(250, 250, 250, 0.95)';
+	ctx.lineWidth = 2;
+	const { path, robot } = candidate;
+	if (path.length >= 2) {
+		ctx.beginPath();
+		path.forEach((p, i) => {
+			if (i === 0) ctx.moveTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+			else ctx.lineTo(transform.toScreenX(p.x), transform.toScreenY(p.y));
+		});
+		ctx.stroke();
+	}
+	// A fix that only changes heading leaves the path where it was, so the bumper is what shows it
+	if (robot) {
+		ctx.fillStyle = 'rgba(250, 250, 250, 0.12)';
+		traceBumper(ctx, transform, robot, footprint);
+		ctx.fill();
+		ctx.stroke();
+	}
+	ctx.restore();
 }
 
 /** Finds the closest sample on a trajectory to `(fieldX, fieldY)`. */
@@ -654,6 +847,12 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 
 	drawRobotFootprintWithIntake(ctx, transform, poseToDraw.x, poseToDraw.y, poseToDraw.headingRadians, footprint, true);
 	drawCollisionRingIfNegative(ctx, transform, activeSample, poseToDraw, footprint);
+
+	// 9b. Clips over everything but the pick preview, so a clip is never hidden by the robot
+	drawClips(ctx, transform, result, options.focusedClipId ?? null, options.hoveredClipId ?? null);
+	if (options.autofixPreview) {
+		drawAutofixPreview(ctx, transform, options.autofixPreview, footprint);
+	}
 
 	// 10. Interactive Pick / Drag Preview
 	if (options.pickPreview) {

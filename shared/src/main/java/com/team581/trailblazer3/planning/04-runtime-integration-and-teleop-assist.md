@@ -1,7 +1,7 @@
 # Runtime integration
 
 - Implementation: `runtime/Trailblazer`; robot wrappers: `frc.robot.autos.TrailblazerAuto` (autonomous), `frc.robot.autos.TrailblazerDriver` (shared follower tick) and `frc.robot.autos.SegmentPreparer` (off-loop preparation).
-- Supply an injected seconds clock, robot spec, calibration, period, and optional field clearance.
+- Supply an injected seconds clock, robot spec, calibration, period, and the field clearance. The field is used only to report clips and keepout entries; planning and following never read it.
 - Supported nominal period: 4–20 ms.
 - Measurements and output speeds are field-relative.
 
@@ -9,9 +9,7 @@
 
 | Call | Effect |
 |---|---|
-| `activate(segment)` | Start with default clearance |
-| `activate(segment, clearance)` | Start with explicit clearance |
-| `activateWithoutClearance(segment)` | Start without keepout checks |
+| `activate(segment)` | Plan from the measured pose and start |
 | `activate(prepared)` | Install a prepared path; continues the previous command |
 | `activateFromMeasured(prepared)` | Install a prepared path mid-motion; first update seeds from measured speeds |
 | `update(time, pose, speeds)` | Compute and store the next command |
@@ -26,6 +24,13 @@
 - Backward time or a gap over 100 ms triggers missed-tick recovery.
 - Off-track error recovers smoothly onto the fixed path using unified cross-track control and velocity re-seeding on sustained collision divergence.
 - Cancellation clears markers.
+- Being pushed or a vision jump never changes the plan to avoid an obstacle. A pose inside a keepout while driving sets `inKeepout()` and logs `Trailblazer3/KeepoutViolation`.
+
+## Clips
+
+- Every planned path is checked once when it is built. `Trailblazer.clips(segments, alliance)` lists the clips of an auto's segments, with the obstacle named and the contact point in the Blue frame.
+- `Autos.updateFaults` raises a warning per clip on the selected auto, such as `Path trench-rotation hits blue climb tower at (1.63, 2.87)`, and clears it when the auto changes or the clip goes away.
+- Teleop align clips are logged under `Trailblazer3/Clips`.
 
 ## Robot state machine
 

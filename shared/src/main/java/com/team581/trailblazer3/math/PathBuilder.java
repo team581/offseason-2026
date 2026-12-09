@@ -3,8 +3,6 @@ package com.team581.trailblazer3.math;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import com.team581.trailblazer3.Goal;
-import com.team581.trailblazer3.HeadingPlan;
-import com.team581.trailblazer3.field.FieldClearance;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -339,12 +337,8 @@ public final class PathBuilder {
    */
   private static final double SPIRAL_SHARE = 0.5;
 
+  /** Builds the path through {@code goals}. Field obstacles never change it. */
   public static Path build(Translation2d origin, List<Goal> goals, double braking) {
-    return build(origin, goals, braking, null);
-  }
-
-  public static Path build(
-      Translation2d origin, List<Goal> goals, double braking, FieldClearance clearance) {
     int count = goals.size();
     var points = new Translation2d[count + 1];
     var directions = new Translation2d[count];
@@ -386,57 +380,6 @@ public final class PathBuilder {
               deviation * fillets[i][0] / fillets[i][1],
               0.85 * Math.min(lengths[i], lengths[i + 1]));
       turns[i] = turn;
-    }
-    if (clearance != null) {
-      for (int i = 0; i < count - 1; i++) {
-        if (turns[i] == 0) {
-          continue;
-        }
-        var bisectorVec = directions[i + 1].minus(directions[i]);
-        double bNorm = bisectorVec.getNorm();
-        if (bNorm <= EPSILON) {
-          continue;
-        }
-        var bisector = bisectorVec.div(bNorm);
-        var goal = goals.get(i);
-        double cosH;
-        double sinH;
-        if (goal.heading() != null
-            && goal.heading().target() instanceof HeadingPlan.Target.Fixed fixed) {
-          cosH = fixed.angle().getCos();
-          sinH = fixed.angle().getSin();
-        } else {
-          var avgDir = directions[i].plus(directions[i + 1]);
-          double avgNorm = avgDir.getNorm();
-          cosH = avgNorm > EPSILON ? avgDir.getX() / avgNorm : directions[i].getX();
-          sinH = avgNorm > EPSILON ? avgDir.getY() / avgNorm : directions[i].getY();
-        }
-        double deviationPerTangent = fillets[i][1] / fillets[i][0];
-        double tOrig = tangents[i];
-        var filletMid = points[i + 1].plus(bisector.times(tOrig * deviationPerTangent));
-        double midClearance = clearance.clearance(filletMid.getX(), filletMid.getY(), cosH, sinH);
-        double vertexClearance =
-            clearance.clearance(points[i + 1].getX(), points[i + 1].getY(), cosH, sinH);
-        if (midClearance < clearance.margin()
-            && vertexClearance > midClearance + 1e-3
-            && tOrig > 0.02) {
-          double lo = 0.02;
-          double hi = tOrig;
-          for (int iter = 0; iter < 6; iter++) {
-            double mid = 0.5 * (lo + hi);
-            var probe = points[i + 1].plus(bisector.times(mid * deviationPerTangent));
-            if (clearance.clearance(probe.getX(), probe.getY(), cosH, sinH) >= clearance.margin()) {
-              lo = mid;
-            } else {
-              hi = mid;
-            }
-          }
-          if (lo < tOrig - 1e-4) {
-            tangents[i] = lo;
-            warnings.add("CORNER_FILLET_CLAMPED goal-" + i);
-          }
-        }
-      }
     }
     for (int i = 0; i < count; i++) {
       double used = tangents[i] + (i == 0 ? 0 : tangents[i - 1]);
@@ -508,33 +451,6 @@ public final class PathBuilder {
       double desired =
           Math.max(1.5, 1.15 * terminal.passSpeed() * terminal.passSpeed() / (2 * braking));
       double overrun = Math.min(desired, terminal.maxOverrunMeters());
-      if (clearance != null) {
-        double requiredClearance = Math.max(0.02, clearance.margin());
-        HeadingPlan.Target.Fixed fixedHeading =
-            terminal.heading() != null
-                    && terminal.heading().target() instanceof HeadingPlan.Target.Fixed fixed
-                ? fixed
-                : null;
-        double safe = 0.0;
-        int steps = Math.max(1, (int) Math.ceil(overrun / 0.05));
-        for (int s = 1; s <= steps; s++) {
-          double step = s == steps ? overrun : s * 0.05;
-          var probe = entry.plus(finishDir.times(step));
-          double dist =
-              fixedHeading != null
-                  ? clearance.clearance(
-                      probe.getX(),
-                      probe.getY(),
-                      fixedHeading.angle().getCos(),
-                      fixedHeading.angle().getSin())
-                  : clearance.minimumAngleClearance(probe.getX(), probe.getY());
-          if (dist < requiredClearance) {
-            break;
-          }
-          safe = step;
-        }
-        overrun = safe;
-      }
       if (overrun < desired - 1e-6) {
         warnings.add("CRUISE_OVERRUN_LIMITED goal-" + (count - 1));
       }

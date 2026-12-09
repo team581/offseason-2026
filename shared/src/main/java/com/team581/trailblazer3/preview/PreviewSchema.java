@@ -122,6 +122,50 @@ public final class PreviewSchema {
     }
   }
 
+  /**
+   * Where the robot's bumpers touch an obstacle. {@code PLANNED}: the planned path does, found by
+   * {@link com.team581.trailblazer3.field.PathClipCheck}. {@code SIMULATED}: the simulated robot
+   * did, and no planned clip on the same obstacle explains it.
+   *
+   * @param id stable within one result, for selecting a clip and asking for fixes
+   * @param cause {@code TURN} or {@code PATH} for planned clips, null for simulated contact
+   * @param label {@code Turn clips blue climb tower}, {@code Path clips ...}, or {@code Robot hits
+   *     ...}
+   * @param startProgressMeters cumulative path progress at first contact, like sampled math poses
+   * @param goalIndex the goal at the end of the leg the clip starts on, within its segment
+   * @param line the Java line of that goal, 1-based
+   * @param timeSeconds the moment of first contact, or the sim time nearest it for planned clips
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record ClipEntry(
+      String id,
+      String kind,
+      String segmentId,
+      String obstacleId,
+      String obstacleLabel,
+      @Nullable String cause,
+      String label,
+      PoseEntry firstContact,
+      PoseEntry deepest,
+      double depthMeters,
+      @Nullable Double startProgressMeters,
+      @Nullable Double endProgressMeters,
+      @Nullable Integer goalIndex,
+      @Nullable Integer line,
+      @Nullable Double timeSeconds,
+      boolean withDisturbances) {
+    public ClipEntry {
+      requireNonNull(id);
+      requireNonNull(kind);
+      requireNonNull(segmentId);
+      requireNonNull(obstacleId);
+      requireNonNull(obstacleLabel);
+      requireNonNull(label);
+      requireNonNull(firstContact);
+      requireNonNull(deepest);
+    }
+  }
+
   /** Top-level compile, PathBuilder, or closed-loop runtime diagnostic. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record DiagnosticEntry(
@@ -287,7 +331,8 @@ public final class PreviewSchema {
       List<StateSpanEntry> stateSpans,
       String field,
       @Nullable AlignSummary align,
-      int moduleAuditFailures) {
+      int moduleAuditFailures,
+      List<ClipEntry> clips) {
     public PreviewResult {
       checkArgument(
           schemaVersion == SCHEMA_VERSION,
@@ -316,6 +361,7 @@ public final class PreviewSchema {
           appliedDisturbances == null ? ImmutableList.of() : List.copyOf(appliedDisturbances);
       replannedPaths = replannedPaths == null ? ImmutableList.of() : List.copyOf(replannedPaths);
       stateSpans = stateSpans == null ? ImmutableList.of() : List.copyOf(stateSpans);
+      clips = clips == null ? ImmutableList.of() : List.copyOf(clips);
     }
   }
 
@@ -488,7 +534,7 @@ public final class PreviewSchema {
     }
   }
 
-  public static final int SCHEMA_VERSION = 1;
+  public static final int SCHEMA_VERSION = 2;
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 

@@ -103,6 +103,29 @@ what each module has left, so a fast turn at speed slows the robot instead of sl
 A fixed heading (`through(pose)`, `stopAt(pose)`, `face(degrees)`) is planned over the path, so the profile
 already slows where the turn needs it. Facing travel or a point is planned in time and corrected each loop.
 
+## Obstacles
+
+Trailblazer drives the path you write. It never bends a path, shrinks a corner, or delays a turn to
+miss the hub, the climb tower, the trench barriers or the wall, and it doesn't replan when the robot is
+pushed or vision jumps. Instead every path is checked against the obstacles, and anything that would
+hit one is reported as a clip:
+
+- **Preview**: a red dot where the bumpers first touch, and the path in red while they overlap. Hover
+  for what it hits ("Turn clips blue climb tower"); click to zoom to that pose and jump to the line.
+  `Fix…` offers up to three edits, each checked by running the edited auto, with the time each one
+  costs. Nothing is written until you click `Apply`, and Undo is right there.
+- **Problems panel**: one warning per planned clip, on the line of the point after it.
+- **Robot**: a fault per clip on the selected auto, such as
+  `Path trench-rotation hits blue climb tower at (1.63, 2.87)`, cleared when you pick another auto.
+- **Tests**: `AutoClipsTest` fails `:comp-bot:test` if any auto clips, on either alliance, for any
+  robot.
+
+A **turn clip** goes away if the turn finishes sooner or later: try `.reachHeadingBefore(meters)`, a
+new `through(x, y).face(degrees)` before the obstacle, or turning the other way. A **path clip** needs
+the path moved: add a point that goes around, or tighten a corner with `.within(meters)`. A hollow red
+dot means the planned path is clear but the simulated robot touches the obstacle while following it or
+after a disturbance.
+
 ## Code map
 
 - `Trailblazer` — the one object autos and auto align use: plans paths on a background thread, drives
@@ -130,3 +153,6 @@ and per-module audit failures, and exits 1 if any run got worse. `--no-disturban
   `MODULE_SPEED` and `MOTOR_ACCELERATION` mean a single module is at its limit.
 - `Trailblazer3/CommandedSpeed` vs `MeasuredSpeed`: tracking.
 - `Trailblazer3/PlannedPath` and `TargetPose`: the path and where on it the robot should be.
+- `Trailblazer3/Clips`: what the current planned path hits, if anything, such as
+  `blue climb tower at (1.63, 2.87), 9 cm deep` (field coordinates for the alliance being driven).
+  `Trailblazer3/KeepoutViolation`: the measured pose is inside an obstacle while driving.

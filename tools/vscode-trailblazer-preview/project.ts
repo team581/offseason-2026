@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { SegmentDescriptor, SourceSpan } from './schema';
+import type { AutofixEdit, ClipEntry, SegmentDescriptor, SourceSpan } from './schema';
 
 const NON_PREVIEW_BASENAMES = new Set([
 	'TrailblazerAuto.java',
@@ -399,4 +399,90 @@ export function resolveGitBaselineSource(
 	}
 
 	return headSource;
+}
+
+/** One Problems panel entry: a planned clip on the line of the point it comes before. */
+export interface ClipProblem {
+	/** 1-based */
+	line: number;
+	message: string;
+	clipId: string;
+}
+
+/**
+ * Problems panel entries for the planned clips in `clipsBySegment`. Simulated hits are left out: the
+ * path is clear, so there is nothing to fix in the code. A clip without a line goes on its segment's
+ * declaration.
+ */
+export function clipProblems(
+	clipsBySegment: ReadonlyMap<string, readonly ClipEntry[]>,
+	segments: readonly SegmentDescriptor[],
+	alliance: 'Blue' | 'Red',
+	robotConfigId: string,
+): ClipProblem[] {
+	const problems: ClipProblem[] = [];
+	for (const clips of clipsBySegment.values()) {
+		for (const clip of clips) {
+			if (clip.kind !== 'PLANNED') continue;
+			const line = clip.line ?? segments.find((s) => s.id === clip.segmentId)?.declarationStartLine ?? 1;
+			problems.push({
+				line: Math.max(1, line),
+				clipId: clip.id,
+				message: `${clip.label} at (${clip.firstContact.x.toFixed(2)}, ${clip.firstContact.y.toFixed(2)}), ${Math.round(clip.depthMeters * 100)} cm deep (${alliance}, ${robotConfigId} preview)`,
+			});
+		}
+	}
+	return problems.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * Keeps clips per segment across previews: a whole-auto result replaces them all, a segment result
+ * only its own segment.
+ */
+export function mergeClips(
+	previous: ReadonlyMap<string, readonly ClipEntry[]>,
+	result: {
+		scope: string;
+		activeSegmentId: string;
+		segments: readonly SegmentDescriptor[];
+		clips: readonly ClipEntry[];
+	},
+): Map<string, ClipEntry[]> {
+	const next = new Map<string, ClipEntry[]>();
+	if (result.scope === 'WHOLE_AUTO') {
+		for (const seg of result.segments) next.set(seg.id, []);
+	} else {
+		for (const [id, clips] of previous) next.set(id, [...clips]);
+		next.set(result.activeSegmentId, []);
+	}
+	for (const clip of result.clips) {
+		if (!next.has(clip.segmentId)) next.set(clip.segmentId, []);
+		next.get(clip.segmentId)!.push(clip);
+	}
+	return next;
+}
+
+/** Where `edit`'s new text ends once applied: 1-based line, 0-based column. */
+export function editEnd(edit: AutofixEdit): { line: number; column: number } {
+	const lines = edit.text.split('\n');
+	return lines.length === 1
+		? { line: edit.line, column: edit.column + edit.text.length }
+		: { line: edit.line + lines.length - 1, column: lines[lines.length - 1].length };
+}
+
+/** The edit that puts back what `edit` replaced in `before`. */
+export function inverseEdit(before: string, edit: AutofixEdit): AutofixEdit {
+	const offset = (line: number, column: number): number => {
+		let at = 0;
+		for (let l = 1; l < line; l++) at = before.indexOf('\n', at) + 1;
+		return at + column;
+	};
+	const end = editEnd(edit);
+	return {
+		line: edit.line,
+		column: edit.column,
+		endLine: end.line,
+		endColumn: end.column,
+		text: before.slice(offset(edit.line, edit.column), offset(edit.endLine, edit.endColumn)),
+	};
 }

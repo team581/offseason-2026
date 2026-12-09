@@ -328,3 +328,53 @@ function verifyWebview(firstCycle, secondCycle, wholeAuto) {
 	frame(9600);
 	assertHighlightedAt(fitWhole);
 }
+
+void test('warm-JVM worker reports a planned clip and answers autofix with checked, applicable edits', async () => {
+	const rotationPath = path.join(repoRoot, 'comp-bot/src/main/java/frc/robot/autos/TrailblazerTrenchRotationAuto.java');
+	const { applyAutofixEdit } = require('../schema.ts');
+	// Strafe 4 m from the right trench exit while turning 180°, with no fix: the turn sweeps the climb tower
+	const source = fs
+		.readFileSync(rotationPath, 'utf8')
+		.replace(/START\.getY\(\) \+ [\d.]+/, 'START.getY() + 4.0')
+		.replace(/\.reachHeadingBefore\([^)]*\)/, '');
+	const params = {
+		sourceFile: rotationPath,
+		sourceContent: source,
+		scope: 'WHOLE_AUTO',
+		alliance: 'Blue',
+		robotConfigId: '581',
+	};
+	const client = new WarmPreviewWorkerClient(repoRoot);
+	try {
+		const preview = await client.requestPreview(params);
+		assert.equal(preview.ok, true, preview.errorMessage ?? '');
+		const clip = preview.result.clips.find((c) => c.kind === 'PLANNED');
+		assert.ok(clip, 'Expected a planned clip');
+		assert.equal(clip.label, 'Turn clips blue climb tower');
+		assert.equal(clip.cause, 'TURN');
+		assert.equal(clip.line, source.split('\n').findIndex((l) => l.includes('.stopAt(END)')) + 1);
+		assert.ok(preview.result.diagnostics.some((d) => d.code === 'PATH_CLIP' && d.line === clip.line));
+
+		// A preview request while the fix runs does not cancel it
+		const fixing = client.requestAutofix(params, clip);
+		const alongside = await client.requestPreview({ ...params, alliance: 'Red' });
+		assert.equal(alongside.ok, true);
+		const fixes = await fixing;
+		assert.equal(fixes.ok, true, fixes.errorMessage ?? '');
+		assert.ok(fixes.candidates.length > 0 && fixes.candidates.length <= 3);
+		for (const candidate of fixes.candidates) {
+			assert.equal(candidate.applicable, true);
+			const edited = applyAutofixEdit(source, candidate.edit);
+			assert.ok(edited.includes(candidate.code));
+			const check = await client.requestPreview({ ...params, sourceContent: edited });
+			assert.equal(check.ok, true);
+			assert.equal(
+				check.result.clips.some((c) => c.kind === 'PLANNED'),
+				false,
+				candidate.title,
+			);
+		}
+	} finally {
+		client.dispose();
+	}
+});

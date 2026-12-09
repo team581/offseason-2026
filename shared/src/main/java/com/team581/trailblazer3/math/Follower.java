@@ -16,6 +16,7 @@ import com.team581.trailblazer3.TickResult.RuntimeStatus;
 import com.team581.trailblazer3.TickResult.VelocityStep;
 import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.PathClipCheck;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -39,35 +40,20 @@ public final class Follower {
   /** Immutable geometry, limits, and visualization for a segment prepared off the control loop. */
   public static final class PlannedPath {
     private final AutoSegment segment;
-    private final FieldClearance clearance;
     private final DrivetrainLimits limits;
     private final SegmentPath geometry;
     private final Pose2d[] samples;
-    private final double entryClearance;
-    private final double bumperRadius;
 
-    private PlannedPath(
-        AutoSegment segment,
-        FieldClearance clearance,
-        DrivetrainLimits limits,
-        SegmentPath geometry) {
+    private PlannedPath(AutoSegment segment, DrivetrainLimits limits, SegmentPath geometry) {
       this.segment = segment;
-      this.clearance = clearance;
       this.limits = limits;
       this.geometry = geometry;
-      entryClearance = clearance.clearance(geometry.start());
-      bumperRadius = Math.hypot(clearance.halfLength(), clearance.halfWidth());
       samples =
           sampleSegmentPoses(
-              geometry.start(),
-              geometry.path(),
-              segment.goals(),
-              geometry.turnHold(),
-              PATH_LOG_SPACING,
-              new double[5]);
+              geometry.start(), geometry.path(), segment.goals(), PATH_LOG_SPACING, new double[5]);
     }
 
-    /** Allows small entry offsets only when the original clearance covers the whole pose change. */
+    /** Allows small entry offsets. Nearby obstacles don't matter: planning never reads them. */
     public boolean acceptsStart(Pose2d measured) {
       if (!finite(measured)) {
         return false;
@@ -78,9 +64,12 @@ public final class Follower {
       if (distance <= 1e-9 && turn <= 1e-9) {
         return true;
       }
-      return distance <= 0.025
-          && turn <= Math.toRadians(3.0)
-          && entryClearance >= distance + bumperRadius * turn;
+      return distance <= 0.025 && turn <= Math.toRadians(3.0);
+    }
+
+    /** Where the robot's bumpers touch {@code field} along this path, if anywhere. */
+    public List<PathClipCheck.Clip> clips(FieldClearance field) {
+      return PathClipCheck.check(plannedPoses(), field);
     }
 
     /** Planned pose at the terminal goal, before any moving-handoff braking extension. */
@@ -88,18 +77,26 @@ public final class Follower {
       double terminal = geometry.path().anchors().get(segment.goals().size() - 1);
       var heading =
           plannedHeadingAtRadians(
-              geometry.start(),
-              geometry.path(),
-              segment.goals(),
-              geometry.turnHold(),
-              terminal,
-              new double[5]);
+              geometry.start(), geometry.path(), segment.goals(), terminal, new double[5]);
       return new Pose2d(
           geometry.path().sample(terminal).position(), Rotation2d.fromRadians(heading));
     }
 
+    /**
+     * Planned poses for the clip check: the heading the follower tracks at each point, sampled
+     * finely enough that the heading never jumps more than {@link
+     * PathClipCheck#HEADING_STEP_RADIANS}, with any turn the robot finishes in place at the end.
+     */
+    public PathClipCheck.PlannedPoses plannedPoses() {
+      return Follower.plannedPoses(geometry, segment.goals());
+    }
+
     public Pose2d[] sampledPoses() {
       return samples.clone();
+    }
+
+    public AutoSegment segment() {
+      return segment;
     }
   }
 
@@ -110,7 +107,6 @@ public final class Follower {
   private record SegmentPath(
       Pose2d start,
       PathBuilder.Path path,
-      double turnHold,
       List<HeadingSchedule> headings,
       List<HeadingPassage> passages) {}
 
@@ -134,21 +130,15 @@ public final class Follower {
         || stepMeters <= 0) {
       return new Pose2d[0];
     }
-    return sampleSegmentPoses(startPose, geometry, goals, 0.0, stepMeters, new double[5]);
+    return sampleSegmentPoses(startPose, geometry, goals, stepMeters, new double[5]);
   }
 
   private static SegmentPath buildPath(
-      Pose2d pose,
-      List<Goal> goals,
-      DrivetrainLimits limits,
-      FieldClearance clearance,
-      int from,
-      double[] sampleScratch) {
+      Pose2d pose, List<Goal> goals, DrivetrainLimits limits, int from) {
     var path =
         PathBuilder.build(
-            pose.getTranslation(), goals, Math.min(limits.braking(), limits.friction()), clearance);
+            pose.getTranslation(), goals, Math.min(limits.braking(), limits.friction()));
     checkArgument(path.length() <= 100, "Path exceeds profile capacity");
-    double turnHold = computeInitialTurnHold(pose, path, goals, clearance, sampleScratch);
     var passages = new ArrayList<HeadingPassage>();
     double precedingAnchor = 0;
     double terminal = path.anchors().get(goals.size() - 1);
@@ -166,9 +156,8 @@ public final class Follower {
       }
       precedingAnchor = anchor;
     }
-    var headings =
-        HeadingSchedule.build(path, goals, pose.getRotation().getRadians(), turnHold, clearance);
-    return new SegmentPath(pose, path, turnHold, List.copyOf(headings), List.copyOf(passages));
+    var headings = HeadingSchedule.build(path, goals, pose.getRotation().getRadians());
+    return new SegmentPath(pose, path, List.copyOf(headings), List.copyOf(passages));
   }
 
   private static double checkPeriod(double nominalDt) {
@@ -176,49 +165,6 @@ public final class Follower {
         Double.isFinite(nominalDt) && nominalDt >= 0.004 && nominalDt <= 0.020,
         "Nominal period must be within 4–20 ms");
     return nominalDt;
-  }
-
-  private static double computeInitialTurnHold(
-      Pose2d pose,
-      PathBuilder.Path geometry,
-      List<Goal> goals,
-      FieldClearance clearance,
-      double[] sampleScratch) {
-    if (clearance == null) {
-      return 0.0;
-    }
-    for (int i = 0; i < goals.size(); i++) {
-      var goal = goals.get(i);
-      var keyframe = headingForGoal(goal);
-      if (keyframe == null) {
-        continue;
-      }
-      if (!(keyframe.target() instanceof HeadingPlan.Target.Fixed fixed)) {
-        return 0.0;
-      }
-      double startHeading = pose.getRotation().getRadians();
-      double diff = turnDelta(startHeading, fixed.angle().getRadians(), keyframe.direction());
-      if (Math.abs(diff) <= 1e-4) {
-        return 0.0;
-      }
-      double anchor =
-          MathUtil.clamp(
-              geometry.anchors().get(i) + keyframe.offsetMeters(), 0.0, geometry.length());
-      int angleSteps = Math.max(1, (int) Math.ceil(Math.abs(diff) / Math.toRadians(10.0)));
-      if (sweepClear(clearance, pose.getX(), pose.getY(), startHeading, diff, angleSteps)) {
-        return 0.0;
-      }
-      for (double s = 0.025; s <= anchor + 1e-9; s += 0.025) {
-        double sampleS = Math.min(s, anchor);
-        geometry.sampleInto(sampleS, sampleScratch);
-        if (sweepClear(
-            clearance, sampleScratch[0], sampleScratch[1], startHeading, diff, angleSteps)) {
-          return sampleS;
-        }
-      }
-      return 0.0;
-    }
-    return 0.0;
   }
 
   private static Translation2d computeTranslationDemand(
@@ -297,12 +243,10 @@ public final class Follower {
       Pose2d startPose,
       PathBuilder.Path geometry,
       List<Goal> goals,
-      double firstTurnStartProgress,
       double s,
       double[] sampleScratch) {
     double segStart = 0;
     double current = startPose.getRotation().getRadians();
-    boolean appliedDelay = false;
     for (int i = 0; i < goals.size(); i++) {
       var goal = goals.get(i);
       var keyframe = headingForGoal(goal);
@@ -313,12 +257,6 @@ public final class Follower {
           MathUtil.clamp(
               geometry.anchors().get(i) + keyframe.offsetMeters(), segStart, geometry.length());
       double turnStart = segStart;
-      if (!appliedDelay) {
-        appliedDelay = true;
-        if (firstTurnStartProgress > segStart) {
-          turnStart = Math.min(firstTurnStartProgress, anchor);
-        }
-      }
       double target = current;
       if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
         target = fixed.angle().getRadians();
@@ -349,11 +287,76 @@ public final class Follower {
     return current;
   }
 
+  private static PathClipCheck.PlannedPoses plannedPoses(SegmentPath geometry, List<Goal> goals) {
+    var path = geometry.path();
+    double[] scratch = new double[5];
+    var progress = new ArrayList<Double>();
+    var headings = new ArrayList<Double>();
+    int intervals =
+        Math.max(1, (int) Math.ceil(path.length() / PathClipCheck.PROGRESS_STEP_METERS));
+    double previousS = 0;
+    double previousHeading = geometry.start().getRotation().getRadians();
+    progress.add(0.0);
+    headings.add(previousHeading);
+    for (int i = 1; i <= intervals; i++) {
+      double s = path.length() * i / intervals;
+      double heading = trackedHeadingRadians(geometry, goals, s, scratch);
+      double jump = MathUtil.angleModulus(heading - previousHeading);
+      int pieces = (int) Math.ceil(Math.abs(jump) / PathClipCheck.HEADING_STEP_RADIANS);
+      for (int j = 1; j < pieces; j++) {
+        double between = MathUtil.interpolate(previousS, s, (double) j / pieces);
+        progress.add(between);
+        headings.add(previousHeading + jump * j / pieces);
+      }
+      progress.add(s);
+      headings.add(heading);
+      previousS = s;
+      previousHeading = heading;
+    }
+    // A fixed heading the path ends before reaching is finished by turning in place.
+    for (int i = goals.size() - 1; i >= 0; i--) {
+      var keyframe = headingForGoal(goals.get(i));
+      if (keyframe == null) {
+        continue;
+      }
+      if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
+        double target = fixed.angle().getRadians();
+        // Already there: a direction would otherwise turn a rounding error into a full turn.
+        double turn =
+            Math.abs(MathUtil.angleModulus(target - previousHeading)) <= 1e-3
+                ? 0
+                : turnDelta(previousHeading, target, keyframe.direction());
+        int pieces = (int) Math.ceil(Math.abs(turn) / PathClipCheck.HEADING_STEP_RADIANS);
+        for (int j = 1; j <= pieces; j++) {
+          progress.add(path.length());
+          headings.add(previousHeading + turn * j / pieces);
+        }
+      }
+      break;
+    }
+    int n = progress.size();
+    double[] p = new double[n];
+    double[] x = new double[n];
+    double[] y = new double[n];
+    double[] h = new double[n];
+    for (int i = 0; i < n; i++) {
+      p[i] = progress.get(i);
+      path.sampleInto(p[i], scratch);
+      x[i] = scratch[0];
+      y[i] = scratch[1];
+      h[i] = headings.get(i);
+    }
+    double[] anchors = new double[goals.size()];
+    for (int i = 0; i < anchors.length; i++) {
+      anchors[i] = path.anchors().get(i);
+    }
+    return new PathClipCheck.PlannedPoses(p, x, y, h, anchors);
+  }
+
   private static Pose2d[] sampleSegmentPoses(
       Pose2d startPose,
       PathBuilder.Path geometry,
       List<Goal> goals,
-      double firstTurnStartProgress,
       double stepMeters,
       double[] sampleScratch) {
     double pathLength = geometry.length();
@@ -364,28 +367,24 @@ public final class Follower {
       geometry.sampleInto(s, sampleScratch);
       double px = sampleScratch[0];
       double py = sampleScratch[1];
-      double headingRad =
-          plannedHeadingAtRadians(
-              startPose, geometry, goals, firstTurnStartProgress, s, sampleScratch);
+      double headingRad = plannedHeadingAtRadians(startPose, geometry, goals, s, sampleScratch);
       poses[i] = new Pose2d(px, py, Rotation2d.fromRadians(headingRad));
     }
     return poses;
   }
 
-  private static boolean sweepClear(
-      FieldClearance clearance,
-      double x,
-      double y,
-      double startHeading,
-      double diff,
-      int angleSteps) {
-    for (int step = 0; step <= angleSteps; step++) {
-      double angle = startHeading + (diff * step) / angleSteps;
-      if (clearance.clearance(x, y, Math.cos(angle), Math.sin(angle)) < clearance.margin()) {
-        return false;
+  /**
+   * The heading the follower tracks at {@code s}: the heading schedule where one covers {@code s},
+   * otherwise the planned turn toward the next heading goal.
+   */
+  private static double trackedHeadingRadians(
+      SegmentPath geometry, List<Goal> goals, double s, double[] sampleScratch) {
+    for (var section : geometry.headings()) {
+      if (s >= section.start() && s <= section.end()) {
+        return section.sample(s).angle();
       }
     }
-    return true;
+    return plannedHeadingAtRadians(geometry.start(), geometry.path(), goals, s, sampleScratch);
   }
 
   private static Translation2d translation(ChassisSpeeds speed) {
@@ -404,11 +403,11 @@ public final class Follower {
   private final double[] cone = new double[4];
   private final List<HeadingArrival> headingArrivals = new ArrayList<>();
   private List<Goal> goals = ImmutableList.of();
-  private Optional<FieldClearance> activeClearance = Optional.empty();
   private DrivetrainLimits limits;
   private List<Goal> activeGoals = ImmutableList.of();
   private boolean[] openedGates = new boolean[0];
   private PathBuilder.Path path;
+  private @Nullable SegmentPath installed;
   private PlannedPath preparedSegment;
   private int remainingGoalStart;
   private int goalIndex;
@@ -434,8 +433,6 @@ public final class Follower {
   private double previousHeadingProgress;
 
   private Rotation2d previousMeasuredHeading = Rotation2d.kZero;
-  private double turnHoldProgress;
-  private double turnHoldHeadingRadians;
 
   private boolean terminalLatched;
   private boolean stopPositionLatched;
@@ -458,16 +455,14 @@ public final class Follower {
     this.filteredDt = nominalDt;
   }
 
-  /**
-   * Starts {@code segment}, building its path on the next update. Null clearance skips keepouts.
-   */
-  public void activate(AutoSegment segment, @Nullable FieldClearance clearance) {
-    install(segment, Optional.ofNullable(clearance), baseLimits.withCaps(segment.limits()));
+  /** Starts {@code segment}, building its path from the measured pose on the next update. */
+  public void activate(AutoSegment segment) {
+    install(segment, baseLimits.withCaps(segment.limits()));
   }
 
   /** Installs a planned path. Check {@link PlannedPath#acceptsStart} first. */
   public void activate(PlannedPath prepared) {
-    install(prepared.segment, Optional.of(prepared.clearance), prepared.limits);
+    install(prepared.segment, prepared.limits);
     installPath(prepared.geometry, goals, 0);
     preparedSegment = prepared;
   }
@@ -498,6 +493,14 @@ public final class Follower {
     result =
         new TickResult(
             new ChassisSpeeds(), RuntimeStatus.IDLE, false, LimitingFactor.NONE, generation, 0, "");
+  }
+
+  /** Where the path being driven makes the bumpers touch {@code field}, if anywhere. */
+  public List<PathClipCheck.Clip> clips(FieldClearance field) {
+    var geometry = installed;
+    return path == null || geometry == null || activeGoals.isEmpty()
+        ? List.of()
+        : PathClipCheck.check(plannedPoses(geometry, activeGoals), field);
   }
 
   public Optional<Pose2d> currentTargetPose() {
@@ -533,12 +536,11 @@ public final class Follower {
   }
 
   /** Builds the path for {@code segment} from {@code start}. Safe to call on another thread. */
-  public PlannedPath plan(AutoSegment segment, FieldClearance clearance, Pose2d start) {
+  public PlannedPath plan(AutoSegment segment, Pose2d start) {
     checkArgument(finite(start), "Invalid segment start pose");
     var derived = baseLimits.withCaps(segment.limits());
-    var geometry =
-        buildPath(start, segment.goals(), derived, requireNonNull(clearance), 0, new double[5]);
-    return new PlannedPath(segment, clearance, derived, geometry);
+    var geometry = buildPath(start, segment.goals(), derived, 0);
+    return new PlannedPath(segment, derived, geometry);
   }
 
   /** The first command from rest for {@code prepared}, without changing this follower. */
@@ -554,13 +556,7 @@ public final class Follower {
     }
     return preparedSegment != null && stepMeters == PATH_LOG_SPACING
         ? preparedSegment.sampledPoses()
-        : sampleSegmentPoses(
-            rebuildStartPose,
-            path,
-            activeGoals,
-            turnHoldProgress,
-            stepMeters,
-            headingSampleScratch);
+        : sampleSegmentPoses(rebuildStartPose, path, activeGoals, stepMeters, headingSampleScratch);
   }
 
   public TickResult update(
@@ -940,12 +936,6 @@ public final class Follower {
       }
     }
 
-    if (activeClearance.isPresent()
-        && activeClearance.orElseThrow().clearance(measuredPose) < 0.0
-        && diagnostic.isEmpty()) {
-      diagnostic = "KEEPOUT_VIOLATION";
-    }
-
     var velocityStep = new VelocityStep(previous, dt, nowSeconds, ++velocitySequence);
     previous = new ChassisSpeeds(velocity.getX(), velocity.getY(), omega);
     boolean infeasible = limited.infeasible() || (beta < 1.0 - 1e-6 && profile.infeasible());
@@ -967,7 +957,6 @@ public final class Follower {
       return ImmutableList.of();
     }
     var spans = new ArrayList<RotationBudgetEstimator.HeadingSpan>();
-    boolean appliedDelay = false;
     double spanStart = progress;
     double prevAngle = targetHeading;
     for (int i = goalIndex; i < activeGoals.size(); i++) {
@@ -975,12 +964,6 @@ public final class Follower {
       var keyframe = headingForGoal(goal);
       if (keyframe == null) {
         continue;
-      }
-      if (!appliedDelay) {
-        appliedDelay = true;
-        if (turnHoldProgress > spanStart && headingGoalIndex < 0) {
-          spanStart = Math.min(barrierProgress, turnHoldProgress);
-        }
       }
       double anchor =
           MathUtil.clamp(
@@ -1081,16 +1064,6 @@ public final class Follower {
     double terminal = path.anchors().get(activeGoals.size() - 1);
     targetDerivative = 0;
     faceTravel = false;
-    if (turnHoldProgress > 0
-        && highWater < turnHoldProgress - 1e-4
-        && projection.progress() < turnHoldProgress - 1e-4) {
-      targetHeading =
-          heading.angle() + MathUtil.angleModulus(turnHoldHeadingRadians - heading.angle());
-      headingGoalIndex = -1;
-      headingDwell = 0;
-      gateWait = 0;
-      return nextClosedGate(0, 0, terminal);
-    }
     for (int i = 0; i < activeGoals.size(); i++) {
       var goal = activeGoals.get(i);
       var keyframe = headingForGoal(goal);
@@ -1180,10 +1153,8 @@ public final class Follower {
     return new Barrier(path.length(), false);
   }
 
-  private void install(
-      AutoSegment motionPlan, Optional<FieldClearance> clearance, DrivetrainLimits derived) {
+  private void install(AutoSegment motionPlan, DrivetrainLimits derived) {
     goals = motionPlan.goals();
-    activeClearance = clearance;
     limits = derived;
     activeGoals = goals;
     openedGates = new boolean[activeGoals.size()];
@@ -1201,8 +1172,6 @@ public final class Follower {
     headingGoalIndex = -1;
     headingDwell = 0;
     gateWait = 0;
-    turnHoldProgress = 0;
-    turnHoldHeadingRadians = 0;
     terminalLatched = false;
     stopPositionLatched = false;
     stopHeadingLatched = false;
@@ -1223,6 +1192,7 @@ public final class Follower {
     activeGoals = candidate;
     rebuildStartPose = geometry.start();
     path = geometry.path();
+    installed = geometry;
     goalIndex = 0;
     generation++;
     highWater = 0;
@@ -1230,8 +1200,6 @@ public final class Follower {
     terminalLatched = false;
     stopPositionLatched = false;
     stopHeadingLatched = false;
-    turnHoldHeadingRadians = rebuildStartPose.getRotation().getRadians();
-    turnHoldProgress = geometry.turnHold();
     headingPassages = geometry.passages();
     nextHeadingPassage = 0;
     previousHeadingProgress = 0;
@@ -1312,9 +1280,7 @@ public final class Follower {
 
   private void rebuild(Pose2d pose, int from) {
     var candidate = goals.subList(from, goals.size());
-    var geometry =
-        buildPath(
-            pose, candidate, limits, activeClearance.orElse(null), from, headingSampleScratch);
+    var geometry = buildPath(pose, candidate, limits, from);
     installPath(geometry, candidate, from);
     preparedSegment = null;
   }

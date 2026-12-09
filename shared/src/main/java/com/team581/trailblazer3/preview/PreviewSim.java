@@ -6,11 +6,13 @@ import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.TickResult;
 import com.team581.trailblazer3.TickResult.LimitingFactor;
 import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.PathClipCheck;
 import com.team581.trailblazer3.math.DrivetrainLimits;
 import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.PreviewRunner.RobotProfile;
 import com.team581.trailblazer3.preview.PreviewSchema.AppliedDisturbanceEntry;
+import com.team581.trailblazer3.preview.PreviewSchema.ClipEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DisturbanceEvent;
 import com.team581.trailblazer3.preview.PreviewSchema.HeadingArrivalEntry;
@@ -30,8 +32,10 @@ import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -86,6 +90,42 @@ final class PreviewSim {
     }
   }
 
+  /** One stretch of simulated contact with one obstacle. */
+  private static final class Contact {
+    final String segmentId;
+    final int obstacle;
+    final Pose2d first;
+    final double time;
+    final double progress;
+    final @Nullable Integer line;
+    Pose2d deepest;
+    double depth;
+    double endProgress;
+
+    Contact(
+        String segmentId,
+        int obstacle,
+        Pose2d first,
+        double time,
+        double progress,
+        double depth,
+        @Nullable Integer line) {
+      this.segmentId = segmentId;
+      this.obstacle = obstacle;
+      this.first = first;
+      this.time = time;
+      this.progress = progress;
+      this.line = line;
+      deepest = first;
+      this.depth = depth;
+      endProgress = progress;
+    }
+  }
+
+  /** A clip on a segment's planned path, with where its segment starts in cumulative progress. */
+  private record PlannedClip(
+      String segmentId, double offset, PathClipCheck.Clip clip, @Nullable Integer line) {}
+
   /** Where a segment's goals were authored, for click-to-line and diagnostics. */
   record SegmentSource(List<Integer> goalLines, @Nullable Integer declarationLine) {
     static final SegmentSource NONE = new SegmentSource(ImmutableList.of(), null);
@@ -136,6 +176,10 @@ final class PreviewSim {
   final List<PassedMarkerEntry> passedMarkers = new ArrayList<>();
   final List<HeadingArrivalEntry> headingArrivals = new ArrayList<>();
   final List<StateSpanEntry> stateSpans = new ArrayList<>();
+  final List<ClipEntry> clips = new ArrayList<>();
+  private final List<PlannedClip> plannedClips = new ArrayList<>();
+  private final List<Contact> contacts = new ArrayList<>();
+  private final Map<Integer, Contact> openContacts = new HashMap<>();
   final EnumMap<LimitingFactor, Integer> limiterCounts = new EnumMap<>(LimitingFactor.class);
   int relatchCount;
   int moduleAuditFailures;
@@ -287,11 +331,126 @@ final class PreviewSim {
     }
   }
 
+  /** Planned clips first, then simulated contact that no planned clip explains. */
+  private void buildClips() {
+    clips.clear();
+    int n = 0;
+    for (var planned : plannedClips) {
+      var clip = planned.clip();
+      double start = planned.offset() + clip.startProgress();
+      Double time = null;
+      double best = Double.POSITIVE_INFINITY;
+      for (var sample : trajectory) {
+        if (sample.segmentId().equals(planned.segmentId())
+            && Math.abs(sample.progressMeters() - start) < best) {
+          best = Math.abs(sample.progressMeters() - start);
+          time = sample.timestampSeconds();
+        }
+      }
+      clips.add(
+          new ClipEntry(
+              "clip-" + n++,
+              "PLANNED",
+              planned.segmentId(),
+              clip.obstacleId(),
+              clip.obstacleLabel(),
+              clip.cause().name(),
+              (clip.cause() == PathClipCheck.Cause.TURN ? "Turn clips " : "Path clips ")
+                  + clip.obstacleLabel(),
+              PreviewRunner.toPoseEntry(clip.firstContact()),
+              PreviewRunner.toPoseEntry(clip.deepest()),
+              PreviewSchema.round6(clip.depthMeters()),
+              PreviewSchema.round6(start),
+              PreviewSchema.round6(planned.offset() + clip.endProgress()),
+              clip.goalIndex(),
+              planned.line(),
+              time,
+              false));
+      diagnostics.add(
+          new DiagnosticEntry(
+              "ERROR",
+              "PATH_CLIP",
+              clips.get(clips.size() - 1).label(),
+              planned.segmentId(),
+              "goal-" + clip.goalIndex(),
+              time,
+              planned.line()));
+    }
+    for (var contact : contacts) {
+      String id = obstacleId(contact.obstacle);
+      boolean explained =
+          plannedClips.stream()
+              .anyMatch(planned ->
+                  planned.segmentId().equals(contact.segmentId)
+                      && planned.clip().obstacle() == contact.obstacle
+                      && contact.progress <= planned.offset() + planned.clip().endProgress() + 0.3
+                      && contact.endProgress
+                          >= planned.offset() + planned.clip().startProgress() - 0.3);
+      if (explained) {
+        continue;
+      }
+      String label = id.replace('-', ' ');
+      clips.add(
+          new ClipEntry(
+              "clip-" + n++,
+              "SIMULATED",
+              contact.segmentId,
+              id,
+              label,
+              null,
+              "Robot hits " + label,
+              PreviewRunner.toPoseEntry(contact.first),
+              PreviewRunner.toPoseEntry(contact.deepest),
+              PreviewSchema.round6(contact.depth),
+              PreviewSchema.round6(contact.progress),
+              PreviewSchema.round6(contact.endProgress),
+              null,
+              contact.line,
+              PreviewSchema.round6(contact.time),
+              hasDisturbances()));
+    }
+  }
+
+  private void closeContacts() {
+    contacts.addAll(openContacts.values());
+    openContacts.clear();
+  }
+
   private void closeState() {
     if (recording && !state.isEmpty() && simTime > stateStart) {
       stateSpans.add(
           new StateSpanEntry(
               state, PreviewSchema.round6(stateStart), PreviewSchema.round6(simTime)));
+    }
+  }
+
+  private String obstacleId(int obstacle) {
+    return obstacle == PathClipCheck.FIELD_WALL ? "field-wall" : clearance.name(obstacle);
+  }
+
+  /** Tracks simulated contact with each obstacle, one stretch at a time. */
+  private void recordContacts(String segmentId, double progress, @Nullable Integer line) {
+    double cos = pose.getRotation().getCos();
+    double sin = pose.getRotation().getSin();
+    for (int k = PathClipCheck.FIELD_WALL; k < clearance.keepouts().size(); k++) {
+      double c =
+          k == PathClipCheck.FIELD_WALL
+              ? clearance.wallClearance(pose.getX(), pose.getY(), cos, sin)
+              : clearance.keepoutClearance(k, pose.getX(), pose.getY(), cos, sin);
+      var open = openContacts.get(k);
+      if (c < 0) {
+        if (open == null) {
+          openContacts.put(k, new Contact(segmentId, k, pose, simTime, progress, -c, line));
+        } else {
+          open.endProgress = progress;
+          if (-c > open.depth) {
+            open.depth = -c;
+            open.deepest = pose;
+          }
+        }
+      } else if (open != null) {
+        contacts.add(openContacts.remove(k));
+      }
     }
   }
 
@@ -396,8 +555,7 @@ final class PreviewSim {
           PathBuilder.build(
               pathStart.getTranslation(),
               segment.goals(),
-              profile.config().carpet().maxBrakingDeceleration(),
-              clearance);
+              profile.config().carpet().maxBrakingDeceleration());
     } catch (RuntimeException ex) {
       diagnostics.add(
           new DiagnosticEntry(
@@ -413,6 +571,15 @@ final class PreviewSim {
     active = new ActiveSegment(segment, index, source, builtPath, follower);
     if (!recording) {
       return true;
+    }
+    try {
+      for (var clip : follower.plan(segment, pathStart).clips(clearance)) {
+        plannedClips.add(
+            new PlannedClip(
+                segment.id(), cumulativeLength, clip, active.goalLine(clip.goalIndex())));
+      }
+    } catch (RuntimeException ex) {
+      // The follower reports the same failure when it builds the path.
     }
 
     String segId = segment.id();
@@ -486,6 +653,7 @@ final class PreviewSim {
     }
     active = null;
     String segId = current.segment.id();
+    closeContacts();
     if (!disturbances.isEmpty() && !current.follower.atGoal()) {
       diagnostics.add(
           new DiagnosticEntry(
@@ -553,6 +721,8 @@ final class PreviewSim {
   void finish() {
     closeState();
     state = "";
+    closeContacts();
+    buildClips();
   }
 
   boolean hasActiveSegment() {
@@ -617,6 +787,20 @@ final class PreviewSim {
     double clearanceMeters = clearance.clearance(pose);
     if (Double.isFinite(clearanceMeters)) {
       minClearanceMeters = Math.min(minClearanceMeters, clearanceMeters);
+    }
+    if (current != null) {
+      recordContacts(segId, cumulativeLength + tick.progress(), current.source.declarationLine());
+      if (clearanceMeters < 0 && current.seenDiagnostics.add("KEEPOUT_VIOLATION")) {
+        diagnostics.add(
+            new DiagnosticEntry(
+                "ERROR",
+                "KEEPOUT_VIOLATION",
+                "KEEPOUT_VIOLATION @ " + "%.2fs".formatted(simTime),
+                segId,
+                null,
+                PreviewSchema.round6(simTime),
+                current.source.declarationLine()));
+      }
     }
     if (current != null) {
       double crossTrack =
@@ -694,10 +878,7 @@ final class PreviewSim {
     Integer declarationLine = current.source.declarationLine();
     if (!tick.diagnostic().isEmpty() && current.seenDiagnostics.add(tick.diagnostic())) {
       String diagCode = tick.diagnostic();
-      String sev =
-          "KEEPOUT_VIOLATION".equals(diagCode) || "NONFINITE_STATE".equals(diagCode)
-              ? "ERROR"
-              : "WARNING";
+      String sev = "NONFINITE_STATE".equals(diagCode) ? "ERROR" : "WARNING";
       diagnostics.add(
           new DiagnosticEntry(
               sev,

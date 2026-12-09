@@ -174,17 +174,6 @@ public final class PreviewRunner {
   static final double DT_SECONDS = 0.020;
   private static final double MAX_SEGMENT_SIM_SECONDS = 25.0;
 
-  private static final List<String> KEEPOUT_NAMES =
-      List.of(
-          "blue-right-barrier",
-          "blue-left-barrier",
-          "blue-hub",
-          "blue-climb-tower",
-          "red-right-barrier",
-          "red-left-barrier",
-          "red-hub",
-          "red-climb-tower");
-
   /** Builds the 2026 field clearance model for the given robot profile and alliance. */
   public static FieldClearance buildClearance(RobotProfile profile, Alliance alliance) {
     return Field2026.clearance(profile.clearanceHalfSizeMeters()).forAlliance(alliance);
@@ -339,8 +328,7 @@ public final class PreviewRunner {
               PathBuilder.build(
                   entryPose.getTranslation(),
                   priorSeg.goals(),
-                  profile.config().carpet().maxBrakingDeceleration(),
-                  clearance);
+                  profile.config().carpet().maxBrakingDeceleration());
           Pose2d[] sampled =
               Follower.sampleSegmentPoses(entryPose, priorPath, priorSeg.goals(), 0.10);
           entryPose =
@@ -390,7 +378,7 @@ public final class PreviewRunner {
               : null;
 
       var follower = new Follower(profile.config(), DT_SECONDS);
-      follower.activate(segment, clearance);
+      follower.activate(segment);
       if (!sim.beginSegment(
           segment,
           segIdx,
@@ -432,7 +420,7 @@ public final class PreviewRunner {
 
     for (int k = 0; k < rawPolys.size(); k++) {
       List<Translation2d> poly = rawPolys.get(k);
-      String id = k < KEEPOUT_NAMES.size() ? KEEPOUT_NAMES.get(k) : "keepout-" + k;
+      String id = clearance.name(k);
       List<PointEntry> hardPts = new ArrayList<>(poly.size());
       for (Translation2d v : poly) {
         hardPts.add(new PointEntry(PreviewSchema.round6(v.getX()), PreviewSchema.round6(v.getY())));
@@ -683,7 +671,8 @@ public final class PreviewRunner {
         sim.stateSpans,
         fieldName,
         align,
-        sim.moduleAuditFailures);
+        sim.moduleAuditFailures,
+        sim.clips);
   }
 
   static WaypointEntry buildWaypointEntry(

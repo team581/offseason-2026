@@ -11,6 +11,7 @@ import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
+import frc.robot.config.CompAutoField;
 import org.junit.jupiter.api.Test;
 
 final class TrailblazerTrenchRotationAutoTest {
@@ -51,6 +52,34 @@ final class TrailblazerTrenchRotationAutoTest {
     assertThat(planner.atGoal()).isTrue();
     assertEquals(180, Math.abs(turned), 2);
     return overshoot;
+  }
+
+  /**
+   * The follower ignores obstacles, but a pose inside one while driving is still flagged and
+   * logged.
+   */
+  @Test
+  void flagsAPoseInsideTheClimbTowerWithoutChangingTheCommand() {
+    assertThat(HAL.initialize(500, 0)).isTrue();
+    double[] time = {0};
+    var planner = TestRobot.trailblazer(() -> time[0]);
+    TestRobot.alliance(Alliance.Blue);
+    var auto = new TrailblazerTrenchRotationAuto(TestRobot.robotManager(), planner);
+    var start = auto.startPose();
+    auto.robot.localization.resetPose(start);
+    auto.prepareWhileDisabled(start, true, true);
+    var speeds = new ChassisSpeeds();
+    for (int i = 0; i < 50; i++, time[0] += 0.02) {
+      auto.periodic();
+      planner.update(start, speeds);
+    }
+    assertThat(planner.inKeepout()).isFalse();
+    // A vision jump that puts the robot in the middle of the blue climb tower
+    var inTower = new Pose2d(0.5, 3.7, start.getRotation());
+    planner.update(inTower, speeds);
+    assertThat(planner.inKeepout()).isTrue();
+    planner.update(start, speeds);
+    assertThat(planner.inKeepout()).isFalse();
   }
 
   /**
@@ -122,7 +151,12 @@ final class TrailblazerTrenchRotationAutoTest {
               Math.toDegrees(overlapRadians))
           .isTrue();
       assertEquals(start.getX(), pose.getX(), 0.06);
-      assertEquals(start.getY() + (alliance == Alliance.Blue ? 3 : -3), pose.getY(), 0.06);
+      // SEGMENT is written for Blue.
+      double strafe =
+          TrailblazerTrenchRotationAuto.SEGMENT.endPose().getY()
+              - CompAutoField.RIGHT_TRENCH_EXIT.getY();
+      assertEquals(
+          start.getY() + (alliance == Alliance.Blue ? strafe : -strafe), pose.getY(), 0.06);
       assertEquals(180, Math.abs(pose.getRotation().minus(start.getRotation()).getDegrees()), 3);
     }
     TestRobot.alliance(Alliance.Blue);

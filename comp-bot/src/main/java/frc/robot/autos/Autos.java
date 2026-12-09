@@ -18,6 +18,8 @@ import frc.robot.config.DSOptions;
 import frc.robot.robot_manager.RobotManager;
 import frc.robot.swerve.Swerve.TrajectoryOwner;
 import frc.robot.util.scheduling.SubsystemPriority;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * Runs the auto picked on the dashboard. While disabled it plans the auto's paths and points the
@@ -50,6 +52,9 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
 
   private String loggedStep = "";
   private boolean loggedNearStart;
+
+  /** One warning per planned path that hits an obstacle, so it gets fixed before a match. */
+  private final Set<String> clipFaults = new LinkedHashSet<>();
 
   public Autos(RobotManager robot, Trailblazer trailblazer) {
     super(SubsystemPriority.AUTOS, AutoSelection.DO_NOTHING);
@@ -170,6 +175,25 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     } else {
       DogLog.clearFault(PATH_CALCULATION_RUNNING_FAULT);
     }
+    // While a path is being replanned it has no clips yet; keep the last ones so the faults
+    // don't blink off and back on
+    if (auto.isPlanning()) {
+      return;
+    }
+    var current = new LinkedHashSet<String>();
+    for (var clip : auto.clips()) {
+      current.add(clip.faultMessage());
+    }
+    for (var stale : clipFaults) {
+      if (!current.contains(stale)) {
+        DogLog.clearFault(stale);
+      }
+    }
+    for (var fault : current) {
+      DogLog.logFault(fault, AlertType.kWarning);
+    }
+    clipFaults.clear();
+    clipFaults.addAll(current);
   }
 
   @Override

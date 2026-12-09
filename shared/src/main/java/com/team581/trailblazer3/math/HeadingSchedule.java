@@ -3,7 +3,6 @@ package com.team581.trailblazer3.math;
 import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.HeadingPlan;
 import com.team581.trailblazer3.HeadingPlan.TurnDirection;
-import com.team581.trailblazer3.field.FieldClearance;
 import edu.wpi.first.math.MathUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,16 +17,15 @@ public final class HeadingSchedule {
     return goal.heading() != null && goal.heading().target() instanceof HeadingPlan.Target.Fixed;
   }
 
-  /** Builds one schedule for each consecutive run of fixed headings. */
+  /**
+   * Builds one schedule for each consecutive run of fixed headings. Field obstacles never change
+   * it; {@link com.team581.trailblazer3.field.PathClipCheck} reports where it touches one.
+   */
   public static List<HeadingSchedule> build(
-      PathBuilder.Path path,
-      List<Goal> goals,
-      double initialAngle,
-      double turnHold,
-      FieldClearance clearance) {
+      PathBuilder.Path path, List<Goal> goals, double initialAngle) {
     var sections = new ArrayList<HeadingSchedule>();
     var anchors = new ArrayList<Anchor>();
-    double from = turnHold;
+    double from = 0;
     double initial = initialAngle;
     double angle = initial;
     double previous = 0;
@@ -44,9 +42,9 @@ public final class HeadingSchedule {
         angle += turnDelta(angle, fixed.angle().getRadians(), frame.direction());
         anchors.add(new Anchor(anchor, angle, frame.toleranceRadians(), frame.direction()));
       } else {
-        addSection(sections, from, initial, anchors, path, clearance);
+        addSection(sections, from, initial, anchors);
         anchors.clear();
-        from = Math.max(turnHold, anchor);
+        from = anchor;
         if (frame.target() instanceof HeadingPlan.Target.Fixed fixed) {
           angle += turnDelta(angle, fixed.angle().getRadians(), frame.direction());
         } else if (frame.target() instanceof HeadingPlan.Target.Travel) {
@@ -67,7 +65,7 @@ public final class HeadingSchedule {
       }
       previous = anchor;
     }
-    addSection(sections, from, initial, anchors, path, clearance);
+    addSection(sections, from, initial, anchors);
     return List.copyOf(sections);
   }
 
@@ -83,23 +81,9 @@ public final class HeadingSchedule {
   }
 
   private static void addSection(
-      List<HeadingSchedule> sections,
-      double from,
-      double initial,
-      List<Anchor> anchors,
-      PathBuilder.Path path,
-      FieldClearance clearance) {
-    if (anchors.isEmpty()) {
-      return;
-    }
-    var section = new HeadingSchedule(from, initial, anchors, true);
-    if (clearance == null || section.clears(path, clearance)) {
-      sections.add(section);
-      return;
-    }
-    var linear = new HeadingSchedule(from, initial, anchors, false);
-    if (linear.clears(path, clearance)) {
-      sections.add(linear);
+      List<HeadingSchedule> sections, double from, double initial, List<Anchor> anchors) {
+    if (!anchors.isEmpty()) {
+      sections.add(new HeadingSchedule(from, initial, anchors));
     }
   }
 
@@ -109,7 +93,7 @@ public final class HeadingSchedule {
   private final double[] slope;
   private final boolean[] holdAfter;
 
-  private HeadingSchedule(double start, double initial, List<Anchor> anchors, boolean smooth) {
+  private HeadingSchedule(double start, double initial, List<Anchor> anchors) {
     s = new double[anchors.size() + 1];
     angle = new double[s.length];
     slope = new double[s.length];
@@ -123,7 +107,7 @@ public final class HeadingSchedule {
       // Compare the authored angles before smoothing moves them within their tolerances.
       holdAfter[i] = i < anchors.size() && Math.abs(anchor.angle() - anchors.get(i).angle()) < 1e-9;
     }
-    for (int sweep = 0; smooth && sweep < 12; sweep++) {
+    for (int sweep = 0; sweep < 12; sweep++) {
       updateSlopes();
       for (int i = s.length - 2; i > 0; i--) {
         var anchor = anchors.get(i - 1);
@@ -180,22 +164,6 @@ public final class HeadingSchedule {
 
   public double start() {
     return s[0];
-  }
-
-  private boolean clears(PathBuilder.Path path, FieldClearance clearance) {
-    double[] geometry = new double[5];
-    for (int i = 0; i < s.length - 1; i++) {
-      int steps = Math.max(1, (int) Math.ceil((s[i + 1] - s[i]) / 0.025));
-      for (int j = 0; j <= steps; j++) {
-        double progress = MathUtil.interpolate(s[i], s[i + 1], (double) j / steps);
-        double angle = sample(progress).angle();
-        path.sampleInto(progress, geometry);
-        if (clearance.clearance(geometry[0], geometry[1], Math.cos(angle), Math.sin(angle)) < 0) {
-          return false;
-        }
-      }
-    }
-    return true;
   }
 
   private void updateSlopes() {

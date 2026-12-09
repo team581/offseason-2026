@@ -194,7 +194,8 @@ void test('disturbance suite webview drawer adds events, posts setDisturbances, 
 
 	// A plain preview first, so there is a path on the field to drag from
 	const baseResult = {
-		schemaVersion: 1,
+		schemaVersion: 2,
+		clips: [],
 		autoClass: 'TestAuto',
 		scope: 'SEGMENT',
 		activeSegmentId: 'seg-1',

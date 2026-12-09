@@ -8,9 +8,11 @@ import static java.util.Objects.requireNonNull;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.field.PathClipCheck;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.ClasspathManifestManager.ClasspathManifest;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
@@ -72,6 +74,16 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("EmptyCatch")
 public final class WarmPreviewWorker {
+  /** Response to an {@code autofix} request. */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record AutofixResponse(
+      @Nullable String id,
+      String type,
+      boolean ok,
+      @Nullable String clipId,
+      List<Autofix.Candidate> candidates,
+      @Nullable String errorMessage) {}
+
   /**
    * Disposable child classloader that loads freshly compiled classes from the isolated overlay
    * directory into memory before delegating to the parent classloader, preventing Windows file
@@ -154,6 +166,8 @@ public final class WarmPreviewWorker {
       return code;
     }
   }
+
+  private record OverlayCache(String key, Map<String, byte[]> classes) {}
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -323,6 +337,14 @@ public final class WarmPreviewWorker {
           return t;
         });
     Future<?> activeFuture = null;
+    ExecutorService autofixExecutor =
+        Executors.newSingleThreadExecutor(r -> {
+          Thread t = new Thread(r, "trailblazer-preview-autofix");
+          t.setDaemon(true);
+          return t;
+        });
+    var latestAutofix = new AtomicReference<String>("");
+    Future<?> activeAutofix = null;
 
     try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, UTF_8))) {
       String line;
@@ -358,6 +380,49 @@ public final class WarmPreviewWorker {
         }
 
         JsonNode params = msg.has("params") ? msg.get("params") : msg;
+        if ("autofix".equals(method)) {
+          // Runs beside previews: moving the cursor must not cancel a fix the author asked for.
+          latestAutofix.set(id);
+          if (activeAutofix != null && !activeAutofix.isDone()) {
+            activeAutofix.cancel(true);
+          }
+          final String fixId = id;
+          activeAutofix =
+              autofixExecutor.submit(() -> {
+                Runnable cancelled =
+                    () -> {
+                      if (!fixId.equals(latestAutofix.get())
+                          || Thread.currentThread().isInterrupted()) {
+                        throw new CancellationException("Superseded autofix " + fixId);
+                      }
+                    };
+                AutofixResponse response;
+                try {
+                  response = worker.executeAutofix(fixId, params, cancelled);
+                } catch (CancellationException ignored) {
+                  return;
+                } catch (Throwable t) {
+                  response =
+                      new AutofixResponse(
+                          fixId,
+                          "autofix",
+                          false,
+                          null,
+                          List.of(),
+                          t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+                }
+                try {
+                  String json = MAPPER.writeValueAsString(response);
+                  synchronized (protocolOut) {
+                    protocolOut.println(json);
+                    protocolOut.flush();
+                  }
+                } catch (IOException ignored) {
+                  // Nothing to tell: the extension times the request out.
+                }
+              });
+          continue;
+        }
         worker.setLatestRequestId(id);
         if (activeFuture != null && !activeFuture.isDone()) {
           activeFuture.cancel(true);
@@ -411,6 +476,7 @@ public final class WarmPreviewWorker {
       }
     } finally {
       executor.shutdownNow();
+      autofixExecutor.shutdownNow();
     }
   }
 
@@ -432,9 +498,12 @@ public final class WarmPreviewWorker {
         PathBuilder.build(
             new Translation2d(1.0, 1.0),
             ImmutableList.of(Goal.stop(new Pose2d(2.0, 1.0, Rotation2d.kZero))),
-            profile.config().carpet().maxBrakingDeceleration(),
-            clearance);
+            profile.config().carpet().maxBrakingDeceleration());
     warmPath.sample(0.5);
+    PathClipCheck.check(
+        new PathClipCheck.PlannedPoses(
+            new double[] {0}, new double[] {1}, new double[] {1}, new double[] {0}, new double[0]),
+        clearance);
   }
 
   /** Verifies that a system Java compiler is available (unless simulated missing for tests). */
@@ -553,9 +622,7 @@ public final class WarmPreviewWorker {
 
   private volatile @Nullable String baseClasspathHash;
 
-  private volatile @Nullable String cachedOverlayKey;
-
-  private volatile Map<String, byte[]> cachedOverlayClasses = ImmutableMap.of();
+  private volatile @Nullable OverlayCache overlayCache;
 
   public WarmPreviewWorker(Path workspaceRoot) {
     this.workspaceRoot = requireNonNull(workspaceRoot).toAbsolutePath().normalize();
@@ -563,6 +630,55 @@ public final class WarmPreviewWorker {
     checkState(
         this.compiler != null,
         "Java 21 JDK with javac is required (ToolProvider.getSystemJavaCompiler() returned null)");
+  }
+
+  /**
+   * Finds checked fixes for one planned clip. {@code params} are the preview's own, plus {@code
+   * clip}: the clip as the preview returned it. Each candidate is checked against the whole auto.
+   */
+  public AutofixResponse executeAutofix(
+      @Nullable String requestId, JsonNode params, Runnable checkCancelled) {
+    var clipNode = params.get("clip");
+    if (clipNode == null) {
+      return new AutofixResponse(requestId, "autofix", false, null, List.of(), "Missing clip");
+    }
+    PreviewSchema.ClipEntry wanted;
+    try {
+      wanted = MAPPER.treeToValue(clipNode, PreviewSchema.ClipEntry.class);
+    } catch (IOException | IllegalArgumentException e) {
+      return new AutofixResponse(requestId, "autofix", false, null, List.of(), "Invalid clip");
+    }
+    var whole = (ObjectNode) params.deepCopy();
+    whole.put("scope", "WHOLE_AUTO");
+    whole.remove("segmentId");
+    whole.remove("disturbances");
+    whole.remove("clip");
+    var baseResponse = executeRequest(requestId, whole, checkCancelled);
+    var base = baseResponse.result();
+    if (!baseResponse.ok() || base == null) {
+      return new AutofixResponse(
+          requestId, "autofix", false, wanted.id(), List.of(), baseResponse.errorMessage());
+    }
+    var clip = Autofix.matchClip(base, wanted);
+    if (clip == null) {
+      return new AutofixResponse(
+          requestId, "autofix", true, wanted.id(), List.of(), "The clip is already gone.");
+    }
+    String source = textOrDefault(whole, "sourceContent", "");
+    var alliance = "Red".equalsIgnoreCase(base.alliance()) ? Alliance.Red : Alliance.Blue;
+    var clearance =
+        PreviewRunner.buildClearance(PreviewRunner.robotProfile(base.robotConfigId()), alliance);
+    var autofix = new Autofix(base, clip, source, alliance, clearance);
+    var candidates =
+        autofix.find(
+            edited -> {
+              var attempt = whole.deepCopy();
+              attempt.put("sourceContent", edited);
+              var response = executeRequest(requestId, attempt, checkCancelled);
+              return response.ok() ? response.result() : null;
+            },
+            checkCancelled);
+    return new AutofixResponse(requestId, "autofix", true, wanted.id(), candidates, null);
   }
 
   /** Executes a preview request (compiling overlay if source is provided) and returns response. */
@@ -667,8 +783,9 @@ public final class WarmPreviewWorker {
 
     try {
       if (!sourceText.isEmpty()) {
-        if (overlayCacheKey.equals(cachedOverlayKey)) {
-          memClasses = cachedOverlayClasses;
+        var cache = overlayCache;
+        if (cache != null && overlayCacheKey.equals(cache.key())) {
+          memClasses = cache.classes();
           useInMemoryCache = true;
         } else {
           Files.createDirectories(overlayDir);
@@ -697,8 +814,7 @@ public final class WarmPreviewWorker {
                 null);
           }
           memClasses = readCompiledClasses(overlayDir);
-          cachedOverlayClasses = memClasses;
-          cachedOverlayKey = overlayCacheKey;
+          overlayCache = new OverlayCache(overlayCacheKey, memClasses);
           useInMemoryCache = !memClasses.isEmpty();
         }
       }

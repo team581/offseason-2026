@@ -347,7 +347,8 @@ final class PreviewTest {
     assertEquals(11.8 * 0.0254, decoded.robotFootprint().intakeExtensionMeters(), 1e-5);
     assertEquals(25.8 * 0.0254, decoded.robotFootprint().frontIntakeExtentMeters(), 1e-5);
 
-    String badVersionJson = json.replace("\"schemaVersion\":1", "\"schemaVersion\":999");
+    String badVersionJson =
+        json.replace("\"schemaVersion\":" + PreviewSchema.SCHEMA_VERSION, "\"schemaVersion\":999");
     IllegalArgumentException ex =
         assertThrows(IllegalArgumentException.class, () -> PreviewSchema.fromJson(badVersionJson));
     assertThat(ex.getMessage()).contains("Unsupported schemaVersion 999");

@@ -36,10 +36,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 final class RightTrenchAutoTest {
   @Test
-  void allSegmentsBuildWithExpectedGeometryWarnings() {
+  void allSegmentsBuildWithoutGeometryWarnings() {
     assertThat(HAL.initialize(500, 0)).isTrue();
     for (var alliance : Alliance.values()) {
-      var clearance = CompAutoField.CLEARANCE.forAlliance(alliance);
       var start = CompAutoField.pose(RightTrenchAuto.START, alliance);
       var shoot = RightTrenchAuto.shootPose(alliance);
       var cycleStarts = ImmutableList.of(start, shoot, shoot);
@@ -54,13 +53,9 @@ final class RightTrenchAutoTest {
             PathBuilder.build(
                 cycleStarts.get(i).getTranslation(),
                 segment.goals(),
-                TrailblazerConfig.COMP_BOT.carpet().maxBrakingDeceleration(),
-                clearance);
+                TrailblazerConfig.COMP_BOT.carpet().maxBrakingDeceleration());
         assertEquals(
-            switch (i) {
-              case 2 -> ImmutableList.of("CORNER_FILLET_CLAMPED goal-2");
-              default -> ImmutableList.of();
-            },
+            ImmutableList.of(),
             built.warnings(),
             alliance + " cycle " + (i + 1) + " warnings: " + built.warnings());
         assertThat(built.length() > 1.0)

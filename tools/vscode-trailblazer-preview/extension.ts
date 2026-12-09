@@ -6,7 +6,11 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
 	analyzeJavaSourceSpans,
+	clipProblems,
 	discoverWorkspaceRoot,
+	editEnd,
+	inverseEdit,
+	mergeClips,
 	isTrailblazerAutoFile,
 	resolveCursorTarget,
 	resolveGitBaselineSource,
@@ -15,6 +19,8 @@ import {
 	DEFAULT_ALIGN_OPTIONS,
 	parsePreviewResult,
 	type AlignOptions,
+	type AutofixCandidate,
+	type ClipEntry,
 	type DiagnosticEntry,
 	type DisturbanceEvent,
 	type PreviewResult,
@@ -120,6 +126,19 @@ interface PanelSession {
 	baselineCache: Map<string, PreviewResult>;
 	nominalCache: Map<string, PreviewResult>;
 	stale: boolean;
+	/** Planned and simulated clips per segment, for the Problems panel */
+	clipsBySegment: Map<string, ClipEntry[]>;
+}
+
+/** The last autofix applied, kept so the panel and the notification can undo exactly that edit. */
+interface AppliedAutofix {
+	filePath: string;
+	title: string;
+	/** Document version right after the edit; undo only runs if nothing changed since */
+	version: number;
+	undo: { line: number; column: number; endLine: number; endColumn: number; text: string };
+	/** What the edit inserted, highlighted until the next edit */
+	range: { line: number; column: number; endLine: number; endColumn: number };
 }
 
 const activeWorkers = new Map<string, WarmPreviewWorkerClient>();
@@ -140,6 +159,165 @@ function getOrCreateWorker(workspaceRoot: string): WarmPreviewWorkerClient {
 
 export function activate(context: vscode.ExtensionContext) {
 	const suppressedFiles = new Set<string>();
+	const clipDiagnostics = vscode.languages?.createDiagnosticCollection?.('trailblazer') ?? null;
+	if (clipDiagnostics) context.subscriptions.push(clipDiagnostics);
+	const autofixDecoration =
+		vscode.window.createTextEditorDecorationType?.({
+			backgroundColor: new vscode.ThemeColor('diffEditor.insertedTextBackground'),
+			border: '1px solid',
+			borderColor: new vscode.ThemeColor('editorWarning.foreground'),
+			overviewRulerColor: new vscode.ThemeColor('editorWarning.foreground'),
+			overviewRulerLane: vscode.OverviewRulerLane?.Right,
+		}) ?? null;
+	if (autofixDecoration) context.subscriptions.push(autofixDecoration);
+	let appliedAutofix: AppliedAutofix | null = null;
+
+	const toRange = (r: { line: number; column: number; endLine: number; endColumn: number }) =>
+		new vscode.Range(new vscode.Position(r.line - 1, r.column), new vscode.Position(r.endLine - 1, r.endColumn));
+
+	/** Problems panel warnings for the session's planned clips, on the line of the point after them. */
+	function publishClipProblems(session: PanelSession) {
+		if (!clipDiagnostics) return;
+		clipDiagnostics.clear();
+		const problems = clipProblems(session.clipsBySegment, session.segments, session.alliance, session.robotConfigId);
+		if (problems.length === 0) return;
+		const lines = session.sourceText.split('\n');
+		clipDiagnostics.set(
+			vscode.Uri.file(session.filePath),
+			problems.map((p) => {
+				const text = lines[p.line - 1] ?? '';
+				const indent = text.length - text.trimStart().length;
+				const diagnostic = new vscode.Diagnostic(
+					new vscode.Range(
+						new vscode.Position(p.line - 1, indent),
+						new vscode.Position(p.line - 1, text.trimEnd().length),
+					),
+					p.message,
+					vscode.DiagnosticSeverity.Warning,
+				);
+				diagnostic.source = 'Trailblazer';
+				diagnostic.code = 'PATH_CLIP';
+				return diagnostic;
+			}),
+		);
+	}
+
+	function postAutofixState(session: PanelSession) {
+		void session.panel.webview.postMessage({
+			type: 'autofixState',
+			title: appliedAutofix && appliedAutofix.filePath === session.filePath ? appliedAutofix.title : null,
+		});
+	}
+
+	function showAutofixHighlight() {
+		if (!autofixDecoration) return;
+		for (const editor of vscode.window.visibleTextEditors ?? []) {
+			const mine = appliedAutofix && editor.document.uri.fsPath === appliedAutofix.filePath;
+			editor.setDecorations(autofixDecoration, mine ? [toRange(appliedAutofix!.range)] : []);
+		}
+	}
+
+	async function requestAutofix(session: PanelSession, clip: ClipEntry, key: string) {
+		const worker = getOrCreateWorker(session.workspaceRoot);
+		try {
+			const response = await worker.requestAutofix(
+				{
+					sourceFile: session.filePath,
+					sourceContent: session.sourceText,
+					scope: 'WHOLE_AUTO',
+					alliance: session.alliance,
+					robotConfigId: session.robotConfigId,
+					seed: 581,
+					align: session.align,
+				},
+				clip,
+			);
+			if (activeSession !== session) return;
+			void session.panel.webview.postMessage({
+				type: 'autofixResult',
+				key,
+				clipId: clip.id,
+				ok: response.ok,
+				candidates: response.candidates ?? [],
+				errorMessage: response.errorMessage,
+			});
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			if (msg.startsWith('Superseded by') || activeSession !== session) return;
+			void session.panel.webview.postMessage({
+				type: 'autofixResult',
+				key,
+				clipId: clip.id,
+				ok: false,
+				candidates: [],
+				errorMessage: msg,
+			});
+		}
+	}
+
+	/**
+	 * Applies one checked fix as a single edit, only if the file is still the text the fix was checked
+	 * against, then highlights it and offers Undo.
+	 */
+	async function applyAutofix(session: PanelSession, candidate: AutofixCandidate, sourceRevision: number) {
+		if (!candidate.applicable || sourceRevision !== session.sourceRevision) {
+			void vscode.window.showWarningMessage?.('The auto changed since these fixes were checked. Click Fix… again.');
+			return;
+		}
+		const doc = await vscode.workspace.openTextDocument(session.filePath);
+		const before = doc.getText();
+		if (before !== session.sourceText) {
+			void vscode.window.showWarningMessage?.('The auto changed since these fixes were checked. Click Fix… again.');
+			return;
+		}
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(doc.uri, toRange(candidate.edit), candidate.edit.text);
+		if (!(await vscode.workspace.applyEdit(edit))) {
+			void vscode.window.showErrorMessage?.('The autofix could not be applied.');
+			return;
+		}
+		const end = editEnd(candidate.edit);
+		appliedAutofix = {
+			filePath: session.filePath,
+			title: candidate.title,
+			version: doc.version,
+			undo: inverseEdit(before, candidate.edit),
+			range: { line: candidate.edit.line, column: candidate.edit.column, endLine: end.line, endColumn: end.column },
+		};
+		const editor = await vscode.window.showTextDocument(doc, {
+			viewColumn: vscode.ViewColumn.One,
+			preserveFocus: false,
+		});
+		const start = new vscode.Position(candidate.edit.line - 1, candidate.edit.column);
+		editor.revealRange(new vscode.Range(start, start), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+		showAutofixHighlight();
+		postAutofixState(session);
+		const applied = appliedAutofix;
+		void vscode.window
+			.showInformationMessage?.(`Autofix applied: ${candidate.title} (${candidate.code})`, 'Undo')
+			.then((choice) => {
+				if (choice === 'Undo' && appliedAutofix === applied) void undoAutofix();
+			});
+	}
+
+	async function undoAutofix() {
+		const applied = appliedAutofix;
+		if (!applied) return;
+		const doc = await vscode.workspace.openTextDocument(applied.filePath);
+		if (doc.version !== applied.version) {
+			appliedAutofix = null;
+			showAutofixHighlight();
+			if (activeSession) postAutofixState(activeSession);
+			void vscode.window.showWarningMessage?.('The file changed after the autofix, so use Edit › Undo instead.');
+			return;
+		}
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(doc.uri, toRange(applied.undo), applied.undo.text);
+		appliedAutofix = null;
+		await vscode.workspace.applyEdit(edit);
+		showAutofixHighlight();
+		if (activeSession) postAutofixState(activeSession);
+	}
 	const pendingVideoExports = new Map<
 		number,
 		{ targetPath: string; targetFormat: 'mp4' | 'webm'; startedAtMs: number }
@@ -423,6 +601,8 @@ export function activate(context: vscode.ExtensionContext) {
 				session.stale = false;
 				session.lastResolvedScope = validated.scope;
 				session.lastResolvedSegmentId = validated.scope === 'SEGMENT' ? validated.activeSegmentId : null;
+				session.clipsBySegment = mergeClips(session.clipsBySegment, validated);
+				publishClipProblems(session);
 
 				const baseline = await computeBaselineIfNeeded(
 					session,
@@ -544,6 +724,8 @@ export function activate(context: vscode.ExtensionContext) {
 				activeSession.lastResolvedSegmentId = null;
 				activeSession.selectedSegmentId = null;
 				activeSession.nominalCache.clear();
+				activeSession.clipsBySegment = new Map();
+				clipDiagnostics?.clear();
 				activeSession.disturbances = getDisturbancesForFile(filePath);
 				void activeSession.panel.webview.postMessage({
 					type: 'sourceChanged',
@@ -612,6 +794,7 @@ export function activate(context: vscode.ExtensionContext) {
 			baselineCache: new Map(),
 			nominalCache: new Map(),
 			stale: false,
+			clipsBySegment: new Map(),
 		};
 		activeSession = session;
 
@@ -635,10 +818,14 @@ export function activate(context: vscode.ExtensionContext) {
 				fps?: number;
 				framesBase64?: string[];
 				message?: string;
+				clip?: ClipEntry;
+				key?: string;
+				candidate?: AutofixCandidate;
 			}) => {
 				if (activeSession !== session) return;
 				switch (msg.type) {
 					case 'ready':
+						postAutofixState(session);
 						void session.panel.webview.postMessage({
 							type: 'disturbancesState',
 							disturbances: session.disturbances,
@@ -665,12 +852,14 @@ export function activate(context: vscode.ExtensionContext) {
 					case 'setAlliance':
 						if (msg.alliance === 'Blue' || msg.alliance === 'Red') {
 							session.alliance = msg.alliance;
+							session.clipsBySegment = new Map();
 							void runPreview(session, true);
 						}
 						break;
 					case 'setRobot':
 						if (msg.robotConfigId === '581' || msg.robotConfigId === '9991' || msg.robotConfigId === '9981') {
 							session.robotConfigId = msg.robotConfigId;
+							session.clipsBySegment = new Map();
 							void runPreview(session, true);
 						}
 						break;
@@ -687,6 +876,19 @@ export function activate(context: vscode.ExtensionContext) {
 							void context.workspaceState?.update(ALIGN_OPTIONS_STORAGE_KEY, session.align);
 							void runPreview(session, true);
 						}
+						break;
+					case 'requestAutofix':
+						if (msg.clip && typeof msg.key === 'string' && msg.sourceRevision === session.sourceRevision) {
+							void requestAutofix(session, msg.clip, msg.key);
+						}
+						break;
+					case 'applyAutofix':
+						if (msg.candidate && typeof msg.sourceRevision === 'number') {
+							void applyAutofix(session, msg.candidate, msg.sourceRevision);
+						}
+						break;
+					case 'undoAutofix':
+						void undoAutofix();
 						break;
 					case 'copyText':
 						if (typeof msg.text === 'string' && vscode.env?.clipboard) {
@@ -740,6 +942,7 @@ export function activate(context: vscode.ExtensionContext) {
 			if (activeSession === session) {
 				activeSession = null;
 			}
+			clipDiagnostics?.clear();
 			suppressedFiles.add(filePath);
 		});
 	}
@@ -759,6 +962,9 @@ export function activate(context: vscode.ExtensionContext) {
 			// ignore
 		}
 	}
+
+	const visibleSub = vscode.window.onDidChangeVisibleTextEditors?.(() => showAutofixHighlight());
+	if (visibleSub) context.subscriptions.push(visibleSub);
 
 	context.subscriptions.push(
 		vscode.commands.registerCommand('trailblazer.previewAuto', (uri?: vscode.Uri) => {
@@ -825,6 +1031,17 @@ export function activate(context: vscode.ExtensionContext) {
 			}, 150);
 		}),
 		vscode.workspace.onDidChangeTextDocument((event) => {
+			if (
+				appliedAutofix &&
+				event.document.uri.fsPath === appliedAutofix.filePath &&
+				event.document.version !== appliedAutofix.version &&
+				event.contentChanges.length > 0
+			) {
+				// The author edited on: the highlight and the panel's undo go, Edit › Undo still works
+				appliedAutofix = null;
+				showAutofixHighlight();
+				if (activeSession) postAutofixState(activeSession);
+			}
 			if (!activeSession || !vscode.workspace.isTrusted) return;
 			if (event.document.uri.fsPath !== activeSession.filePath) return;
 			if (event.contentChanges.length === 0) return;

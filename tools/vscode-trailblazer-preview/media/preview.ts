@@ -2,7 +2,9 @@ import {
 	DEFAULT_ALIGN_OPTIONS,
 	FIELD_2026_CONFIG,
 	type AlignOptions,
+	type AutofixCandidate,
 	type CameraViewport,
+	type ClipEntry,
 	type DiagnosticEntry,
 	type DisturbanceEvent,
 	type DisturbanceKind,
@@ -12,6 +14,7 @@ import {
 	FULL_FIELD_VIEWPORT,
 	boundsToViewport,
 	computeAutoCropBounds,
+	computeClipViewport,
 	computeWaypointViewport,
 	heatmapColor,
 	interpolateViewport,
@@ -35,6 +38,7 @@ import {
 	hitTestAlignPress,
 	hitTestAlignVelocity,
 	alignVelocityFromPoint,
+	hitTestClip,
 	hitTestDisturbanceGizmo,
 	hitTestWaypoint,
 	renderFieldCanvas,
@@ -43,6 +47,51 @@ import {
 import { buildSuggestedVideoFilename, exportPathVideo } from './video-export.ts';
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4, 8] as const;
+
+/** Diagnostic codes that point at a clip: the planned path's, and the simulated robot's. */
+const CLIP_DIAGNOSTIC_CODES = new Set(['PATH_CLIP', 'KEEPOUT_VIOLATION']);
+
+/** The clip a PATH_CLIP or KEEPOUT_VIOLATION diagnostic is about, or null. */
+export function findClipForDiagnostic(result: PreviewResult | null, diag: DiagnosticEntry): ClipEntry | null {
+	if (!result || !CLIP_DIAGNOSTIC_CODES.has(diag.code)) return null;
+	const kind = diag.code === 'PATH_CLIP' ? 'PLANNED' : 'SIMULATED';
+	const inSegment = result.clips.filter((c) => c.segmentId === diag.segmentId);
+	// A simulated hit on a planned clip is folded into the planned clip, so its alert opens that one
+	const ofKind = inSegment.filter((c) => c.kind === kind);
+	const matches = ofKind.length > 0 ? ofKind : inSegment.filter((c) => c.kind === 'PLANNED');
+	if (matches.length === 0) return null;
+	const t = diag.timestampSeconds;
+	if (t === null) return matches[0];
+	return matches.reduce((best, c) =>
+		Math.abs((c.timeSeconds ?? 0) - t) < Math.abs((best.timeSeconds ?? 0) - t) ? c : best,
+	);
+}
+
+/** The same clip in a newer result: same kind, segment and obstacle, nearest first contact. */
+export function findMatchingClip(result: PreviewResult | null, clip: ClipEntry): ClipEntry | null {
+	const matches = (result?.clips ?? []).filter(
+		(c) => c.kind === clip.kind && c.segmentId === clip.segmentId && c.obstacleId === clip.obstacleId,
+	);
+	if (matches.length === 0) return null;
+	const d = (c: ClipEntry) =>
+		Math.hypot(c.firstContact.x - clip.firstContact.x, c.firstContact.y - clip.firstContact.y);
+	return matches.reduce((best, c) => (d(c) < d(best) ? c : best));
+}
+
+/** "+0.06 s", "−0.12 s", "±0.00 s" */
+export function formatDeltaSeconds(delta: number): string {
+	if (Math.abs(delta) < 0.005) return '±0.00 s';
+	return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(2)} s`;
+}
+
+/** One line about a clip: how deep, when, and where in the source. */
+export function describeClip(clip: ClipEntry): string {
+	const parts = [`${Math.round(clip.depthMeters * 100)} cm deep`];
+	if (clip.timeSeconds !== null) parts.push(`${clip.timeSeconds.toFixed(2)} s`);
+	if (clip.line !== null) parts.push(`line ${clip.line}`);
+	if (clip.kind === 'SIMULATED') parts.push(clip.withDisturbances ? 'simulated, with disturbances' : 'simulated robot');
+	return parts.join(' · ');
+}
 
 /** How long (ms) the zoom box stays after zooming or panning stops (Studio's `activeMs`) */
 const ZOOM_ACTIVE_MS = 800;
@@ -511,6 +560,21 @@ function bootWebview() {
 	let robotConfigId: '581' | '9991' | '9981' = saved?.robotConfigId ?? '581';
 	let videoTelemetry = saved?.videoTelemetry ?? true;
 	let exportingVideo = false;
+	/** The clip the author clicked: zoomed to, drawn on top, and shown in the clip card */
+	let focusedClip: ClipEntry | null = null;
+	let hoveredClipId: string | null = null;
+	/** Fixes for the focused clip, as the worker last answered */
+	let fixState: {
+		clipId: string;
+		/** Alliance, robot and source revision the fixes were asked for; they're dropped when any changes */
+		key: string;
+		status: 'loading' | 'done' | 'error';
+		candidates: AutofixCandidate[];
+		message: string | null;
+	} | null = null;
+	let previewCandidate: AutofixCandidate | null = null;
+	/** The last autofix applied, while it can still be undone from the panel */
+	let appliedFix: { title: string } | null = null;
 
 	const timeline = new TimelineController();
 	if (typeof saved?.playbackSpeed === 'number') {
@@ -554,6 +618,8 @@ function bootWebview() {
 	const minimapCanvas = el<HTMLCanvasElement>('#minimap-canvas');
 	const minimapOutline = el<HTMLDivElement>('#minimap-outline');
 	const diagStrip = el<HTMLDivElement>('#diagnostics-strip');
+	const clipCard = el<HTMLDivElement>('#clip-card');
+	const clipTooltip = el<HTMLDivElement>('#clip-tooltip');
 	const timelineAlerts = el<HTMLDivElement>('#timeline-alerts');
 	const timelineEvents = el<HTMLDivElement>('#timeline-events');
 	const segGroup = el<HTMLDivElement>('#segment-pills');
@@ -1433,6 +1499,11 @@ function bootWebview() {
 						? ` · ${d.timestampSeconds.toFixed(2)}s`
 						: '';
 			const onSelectDiag = () => {
+				const clip = findClipForDiagnostic(currentResult, d);
+				if (clip) {
+					focusClip(clip);
+					return;
+				}
 				if (d.timestampSeconds !== null && Number.isFinite(d.timestampSeconds)) {
 					timeline.seekToTime(d.timestampSeconds, performance.now());
 					updateTelemetryUI();
@@ -1711,6 +1782,9 @@ function bootWebview() {
 			stale,
 			fieldFade: Boolean(currentResult?.align),
 			viewRotationRadians: viewRotation(),
+			focusedClipId: focusedClip?.id ?? null,
+			hoveredClipId,
+			autofixPreview: previewCandidate,
 		});
 		renderMinimap(vp);
 		renderTimelineCanvas(timelineCanvas!, {
@@ -1775,6 +1849,182 @@ function bootWebview() {
 		pointFocus = waypoint;
 		camera.animateTo(computeWaypointViewport(waypoint), performance.now());
 		updateFitButtonState();
+	}
+
+	/** Zooms to where the bumpers first touch, pins the timeline there, and shows the clip card. */
+	function focusClip(clip: ClipEntry) {
+		if (!currentResult) return;
+		clearPointFocus();
+		activeWaypointIndex = null;
+		if (focusedClip?.id !== clip.id || fixState?.clipId !== clip.id) {
+			fixState = null;
+			previewCandidate = null;
+		}
+		focusedClip = clip;
+		camera.animateTo(computeClipViewport(clip, currentResult.robotFootprint), performance.now());
+		if (clip.timeSeconds !== null) {
+			timeline.seekToTime(clip.timeSeconds, performance.now());
+		}
+		if (resultRevision === sourceRevision && clip.line !== null && clip.line > 0) {
+			vscode?.postMessage({ type: 'revealLine', line: clip.line, sourceRevision });
+		}
+		updateFitButtonState();
+		renderClipCard();
+		updateTelemetryUI();
+		scheduleFrame();
+	}
+
+	function fixKey(): string {
+		return `${currentResult?.alliance ?? alliance}|${currentResult?.robotConfigId ?? robotConfigId}|${sourceRevision}`;
+	}
+
+	function closeClipCard() {
+		focusedClip = null;
+		fixState = null;
+		previewCandidate = null;
+		renderClipCard();
+		scheduleFrame();
+	}
+
+	function requestFixes(clip: ClipEntry) {
+		const key = fixKey();
+		fixState = { clipId: clip.id, key, status: 'loading', candidates: [], message: null };
+		previewCandidate = null;
+		vscode?.postMessage({ type: 'requestAutofix', clip, key, sourceRevision });
+		renderClipCard();
+	}
+
+	function clipButton(label: string, onClick: () => void, title = ''): HTMLButtonElement {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'clip-btn';
+		btn.textContent = label;
+		if (title) btn.title = title;
+		btn.onclick = onClick;
+		return btn;
+	}
+
+	/** The card for the focused clip: what it hit, then fixes on request, then undo once one is applied. */
+	function renderClipCard() {
+		clipCard.replaceChildren();
+		if (!focusedClip && !appliedFix) {
+			clipCard.hidden = true;
+			return;
+		}
+		clipCard.hidden = false;
+		if (focusedClip) {
+			const clip = focusedClip;
+			const head = document.createElement('div');
+			head.className = 'clip-head';
+			const dot = document.createElement('span');
+			dot.className = 'clip-dot';
+			dot.dataset.kind = clip.kind;
+			const title = document.createElement('span');
+			title.className = 'clip-title';
+			title.textContent = clip.label;
+			const close = clipButton('×', closeClipCard, 'Close');
+			close.className = 'clip-btn clip-close';
+			close.setAttribute('aria-label', 'Close');
+			head.append(dot, title, close);
+			const meta = document.createElement('div');
+			meta.className = 'clip-meta';
+			meta.textContent = describeClip(clip);
+			clipCard.append(head, meta);
+
+			if (clip.kind === 'PLANNED' && !fixState) {
+				const fix = clipButton('Fix…', () => requestFixes(clip), stale ? 'Fix the preview errors first' : '');
+				fix.disabled = stale || resultRevision !== sourceRevision;
+				clipCard.append(fix);
+			} else if (clip.kind === 'SIMULATED') {
+				const note = document.createElement('div');
+				note.className = 'clip-note';
+				note.textContent = clip.withDisturbances
+					? 'The planned path is clear; the robot is pushed into it.'
+					: 'The planned path is clear; the robot drifts into it while following.';
+				clipCard.append(note);
+			}
+
+			if (fixState && fixState.clipId === clip.id) {
+				if (fixState.status === 'loading') {
+					const loading = document.createElement('div');
+					loading.className = 'clip-note';
+					loading.textContent = 'Checking fixes in simulation…';
+					clipCard.append(loading);
+				} else if (fixState.status === 'error' || fixState.candidates.length === 0) {
+					const none = document.createElement('div');
+					none.className = 'clip-note';
+					none.textContent = fixState.message ?? 'No checked fix found. Move a point or change the turn by hand.';
+					clipCard.append(none);
+				} else {
+					const list = document.createElement('div');
+					list.className = 'clip-fixes';
+					list.setAttribute('role', 'list');
+					for (const candidate of fixState.candidates) {
+						list.append(renderCandidate(candidate));
+					}
+					clipCard.append(list);
+				}
+			}
+		}
+		if (appliedFix) {
+			const row = document.createElement('div');
+			row.className = 'clip-applied';
+			const text = document.createElement('span');
+			text.textContent = `Applied: ${appliedFix.title}`;
+			row.append(
+				text,
+				clipButton('Undo autofix', () => vscode?.postMessage({ type: 'undoAutofix' })),
+			);
+			clipCard.append(row);
+		}
+	}
+
+	function renderCandidate(candidate: AutofixCandidate): HTMLDivElement {
+		const row = document.createElement('div');
+		row.className = 'clip-fix';
+		row.setAttribute('role', 'listitem');
+		const top = document.createElement('div');
+		top.className = 'clip-fix-top';
+		const title = document.createElement('span');
+		title.className = 'clip-fix-title';
+		title.textContent = candidate.title;
+		const delta = document.createElement('span');
+		delta.className = 'clip-fix-delta';
+		delta.textContent = formatDeltaSeconds(candidate.deltaSeconds);
+		delta.title = 'Change in the whole auto’s time';
+		top.append(title, delta);
+		const code = document.createElement('code');
+		code.className = 'clip-fix-code';
+		code.textContent = candidate.code;
+		row.append(top, code);
+		if (candidate.note) {
+			const note = document.createElement('div');
+			note.className = 'clip-note';
+			note.textContent = candidate.note;
+			row.append(note);
+		}
+		if (candidate.applicable) {
+			const apply = clipButton('Apply', () => vscode?.postMessage({ type: 'applyAutofix', candidate, sourceRevision }));
+			apply.disabled = stale || resultRevision !== sourceRevision;
+			row.append(apply);
+		} else {
+			const reason = document.createElement('div');
+			reason.className = 'clip-note';
+			reason.textContent = candidate.reason ?? 'This edit can’t be applied here.';
+			row.append(
+				reason,
+				clipButton('Copy code', () => vscode?.postMessage({ type: 'copyText', text: candidate.code })),
+			);
+		}
+		row.addEventListener('pointerenter', () => {
+			previewCandidate = candidate;
+			scheduleFrame();
+		});
+		row.addEventListener('pointerleave', () => {
+			if (previewCandidate === candidate) previewCandidate = null;
+			scheduleFrame();
+		});
+		return row;
 	}
 
 	function scheduleEditZoomBack() {
@@ -2070,7 +2320,9 @@ function bootWebview() {
 		}
 
 		// On the path or the start robot, dragging pulls a disturbance off it; a press that barely moves stays a click
-		const target = findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
+		// A press on a clip dot is a click that opens its card, never the start of a disturbance drag
+		const onClip = currentResult && lastTransform ? hitTestClip(currentResult, lastTransform, px, py) : null;
+		const target = onClip ? null : findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
 		if (target) {
 			ev.preventDefault();
 			fieldCanvas.setPointerCapture?.(ev.pointerId);
@@ -2151,13 +2403,27 @@ function bootWebview() {
 		if (!currentResult || !lastTransform) return;
 		const { px, py, fieldX, fieldY } = canvasCoords(ev);
 		const refResult = baselineResult ?? currentResult;
+		const hoveredClip = canvasDragState ? null : hitTestClip(currentResult, lastTransform, px, py);
+		if ((hoveredClip?.id ?? null) !== hoveredClipId) {
+			hoveredClipId = hoveredClip?.id ?? null;
+			scheduleFrame();
+		}
+		if (hoveredClip) {
+			const stageRect = canvasStage.getBoundingClientRect();
+			clipTooltip.textContent = hoveredClip.label;
+			clipTooltip.style.left = `${ev.clientX - stageRect.left + 12}px`;
+			clipTooltip.style.top = `${ev.clientY - stageRect.top + 12}px`;
+			clipTooltip.hidden = false;
+		} else {
+			clipTooltip.hidden = true;
+		}
 		if (fieldCanvas.style) {
 			const align = currentResult.align;
 			const onPress =
 				align &&
 				(hitTestAlignPress(align, lastTransform, px, py) ||
 					hitTestAlignVelocity(align, alignOptions, lastTransform, px, py, pendingPress ?? align.start));
-			fieldCanvas.style.cursor = onPress ? 'grab' : '';
+			fieldCanvas.style.cursor = onPress ? 'grab' : hoveredClip ? 'pointer' : '';
 		}
 
 		if (canvasDragState?.mode === 'pick') {
@@ -2210,7 +2476,8 @@ function bootWebview() {
 		}
 
 		// Hovering the path (or the start robot) with the panel open shows the ghost robot a drag would push from there
-		const target = canvasDragState ? null : findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
+		// A clip dot is for clicking, not for dragging a disturbance off
+		const target = canvasDragState || hoveredClip ? null : findPickTarget(px, py, fieldX, fieldY, ev.shiftKey);
 		const onGizmo = hitTestDisturbanceGizmo(currentResult, lastTransform, px, py) !== null;
 		if (target && !onGizmo) {
 			if (
@@ -2228,6 +2495,11 @@ function bootWebview() {
 	});
 
 	fieldCanvas.addEventListener('pointerleave', () => {
+		clipTooltip.hidden = true;
+		if (hoveredClipId !== null) {
+			hoveredClipId = null;
+			scheduleFrame();
+		}
 		if (!canvasDragState && pickPreview) setPickPreview(null);
 	});
 
@@ -2339,6 +2611,11 @@ function bootWebview() {
 		const instance = currentResult.align && hitTestAlignInstance(currentResult.align, lastTransform, clickX, clickY);
 		if (instance) {
 			commitAlign({ instance: instance.name });
+			return;
+		}
+		const clip = hitTestClip(currentResult, lastTransform, clickX, clickY);
+		if (clip) {
+			focusClip(clip);
 			return;
 		}
 		const hit = hitTestWaypoint(currentResult, lastTransform, clickX, clickY);
@@ -2478,6 +2755,10 @@ function bootWebview() {
 	});
 	window.addEventListener('keydown', (ev: KeyboardEvent) => {
 		if (ev.key === 'Escape') {
+			if (focusedClip) {
+				closeClipCard();
+				return;
+			}
 			if (canvasDragState?.mode === 'pick') {
 				canvasDragState = null;
 				setPickPreview(null);
@@ -2526,6 +2807,12 @@ function bootWebview() {
 				align?: Partial<AlignOptions>;
 				exportRequestId?: number;
 				targetFormat?: 'mp4' | 'webm';
+				clipId?: string | null;
+				ok?: boolean;
+				candidates?: AutofixCandidate[];
+				errorMessage?: string | null;
+				title?: string | null;
+				key?: string;
 			}>,
 		) => {
 			const msg = event.data;
@@ -2599,6 +2886,30 @@ function bootWebview() {
 				return;
 			}
 
+			if (msg.type === 'autofixResult') {
+				if (!fixState || fixState.key !== msg.key || fixState.key !== fixKey()) return;
+				fixState = {
+					clipId: fixState.clipId,
+					key: fixState.key,
+					status: msg.ok ? 'done' : 'error',
+					candidates: msg.candidates ?? [],
+					message: msg.errorMessage ?? null,
+				};
+				renderClipCard();
+				return;
+			}
+
+			if (msg.type === 'autofixState') {
+				appliedFix = msg.title ? { title: msg.title } : null;
+				if (appliedFix) {
+					fixState = null;
+					previewCandidate = null;
+				}
+				renderClipCard();
+				scheduleFrame();
+				return;
+			}
+
 			if (msg.type === 'alignOptionsState' && msg.align) {
 				alignOptions = { ...DEFAULT_ALIGN_OPTIONS, ...msg.align };
 				syncAlignPanel();
@@ -2616,6 +2927,12 @@ function bootWebview() {
 
 			if (msg.type === 'sourceChanged' && typeof msg.sourceRevision === 'number') {
 				clearPointFocus();
+				focusedClip = null;
+				fixState = null;
+				previewCandidate = null;
+				appliedFix = null;
+				hoveredClipId = null;
+				renderClipCard();
 				sourceRevision = msg.sourceRevision;
 				currentResult = baselineResult = null;
 				baselineKind = null;
@@ -2639,6 +2956,11 @@ function bootWebview() {
 				const canUsePreviousGeometry = resultRevision === sourceRevision;
 				sourceRevision = msg.sourceRevision;
 				editedWaypointLine = msg.editedWaypointLine ?? null;
+				if (fixState) {
+					fixState = null;
+					previewCandidate = null;
+					renderClipCard();
+				}
 				const edited =
 					canUsePreviousGeometry && currentResult && editedWaypointLine !== null
 						? findWaypointForSourceLine(currentResult.waypoints, editedWaypointLine)
@@ -2687,6 +3009,17 @@ function bootWebview() {
 				}
 				segments = parsed.segments;
 				diagnostics = msg.diagnostics ?? parsed.diagnostics;
+				if (focusedClip) {
+					const still = findMatchingClip(parsed, focusedClip);
+					focusedClip = still;
+					if (fixState && (!still || fixState.key !== fixKey())) {
+						fixState = null;
+						previewCandidate = null;
+					} else if (fixState && still) {
+						fixState = { ...fixState, clipId: still.id };
+					}
+				}
+				if (hoveredClipId && !parsed.clips.some((c) => c.id === hoveredClipId)) hoveredClipId = null;
 				stale = Boolean(msg.stale);
 				if (typeof msg.pinnedWholeAuto === 'boolean') {
 					pinnedWholeAuto = msg.pinnedWholeAuto;
@@ -2742,6 +3075,7 @@ function bootWebview() {
 					revealActive = true;
 				}
 
+				renderClipCard();
 				updateControlsUI();
 				updateTelemetryUI();
 				scheduleFrame();
@@ -2752,6 +3086,7 @@ function bootWebview() {
 			) {
 				sourceRevision = msg.sourceRevision;
 				stale = true;
+				renderClipCard();
 				if (msg.diagnostics) diagnostics = msg.diagnostics;
 				if (msg.segments) segments = msg.segments;
 				if (!currentResult && msg.lastResult) {

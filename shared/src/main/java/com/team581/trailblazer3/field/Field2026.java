@@ -68,7 +68,16 @@ public final class Field2026 {
             flipPolygon(blueRightBarrier),
             flipPolygon(blueLeftBarrier),
             flipPolygon(blueHub),
-            flipPolygon(blueClimbTower)));
+            flipPolygon(blueClimbTower)),
+        ImmutableList.of(
+            "blue-right-barrier",
+            "blue-left-barrier",
+            "blue-hub",
+            "blue-climb-tower",
+            "red-right-barrier",
+            "red-left-barrier",
+            "red-hub",
+            "red-climb-tower"));
   }
 
   private static List<Translation2d> flipPolygon(List<Translation2d> bluePolygon) {

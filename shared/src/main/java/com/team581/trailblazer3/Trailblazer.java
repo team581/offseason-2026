@@ -6,6 +6,7 @@ import com.team581.math.MathHelpers;
 import com.team581.trailblazer3.TickResult.LimitingFactor;
 import com.team581.trailblazer3.TickResult.RuntimeStatus;
 import com.team581.trailblazer3.field.FieldClearance;
+import com.team581.trailblazer3.field.PathClipCheck;
 import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.math.Follower.PlannedPath;
 import dev.doglog.DogLog;
@@ -15,9 +16,11 @@ import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -49,7 +52,8 @@ public final class Trailblazer {
    */
   private record Planning(CompletableFuture<Plan> result, boolean live, double requestedAt) {}
 
-  private record Ready(PlannedPath path, ChassisSpeeds launch) implements Plan {}
+  private record Ready(PlannedPath path, ChassisSpeeds launch, List<PathClipCheck.Clip> clips)
+      implements Plan {}
 
   private static final double PERIOD_SECONDS = 0.020;
 
@@ -130,6 +134,10 @@ public final class Trailblazer {
 
   private long loggedPathGeneration = -1;
 
+  private Alliance drivingAlliance = Alliance.Blue;
+  private boolean loggedKeepoutViolation;
+  private boolean keepoutViolation;
+
   // ----- Planning -----
 
   /**
@@ -163,6 +171,31 @@ public final class Trailblazer {
   }
 
   /**
+   * Where the finished plans of {@code blue} make the bumpers touch a field obstacle, in order.
+   * Planning never steers around obstacles, so these are the paths to fix.
+   */
+  public List<PathClip> clips(List<AutoSegment> blue, Alliance alliance) {
+    var blueField = fields.get(Alliance.Blue);
+    var clips = new ArrayList<PathClip>();
+    for (var segment : blue) {
+      if (finished(segment, alliance) instanceof Ready ready) {
+        for (var clip : ready.clips()) {
+          var point = clip.firstContact().getTranslation();
+          clips.add(
+              new PathClip(
+                  segment.id(),
+                  clip.obstacle() == PathClipCheck.FIELD_WALL
+                      ? "field wall"
+                      : blueField.name(clip.obstacle()).replace('-', ' '),
+                  alliance == Alliance.Blue ? point : blueField.field().flipPoint(point),
+                  clip));
+        }
+      }
+    }
+    return clips;
+  }
+
+  /**
    * Starts driving {@code blue}'s plan. Check {@link #isReady} first. Keeps the last command, so a
    * moving finish flows into the next segment; call {@link #stop} first to start from the robot's
    * measured speed instead.
@@ -174,6 +207,7 @@ public final class Trailblazer {
     if (!follower.isStaged(ready.path())) {
       follower.activate(ready.path());
     }
+    drivingAlliance = alliance;
   }
 
   /**
@@ -181,7 +215,8 @@ public final class Trailblazer {
    * that can't be planned ahead.
    */
   public void driveNow(AutoSegment blue, Alliance alliance) {
-    follower.activate(field(blue, alliance), fields.get(alliance));
+    follower.activate(field(blue, alliance));
+    drivingAlliance = alliance;
   }
 
   /** Throws away the plans for {@code blue}, on both alliances. */
@@ -202,14 +237,19 @@ public final class Trailblazer {
     return finished(blue, alliance) instanceof Ready;
   }
 
+  /** Whether the robot was inside a keepout at the last {@link #update} while driving. */
+  public boolean inKeepout() {
+    return keepoutViolation;
+  }
+
+  // ----- Driving -----
+
   /** Whether any of {@code blue} is still being planned. */
   public boolean isPlanning(List<AutoSegment> blue) {
     return plans.entrySet().stream()
         .anyMatch(
             plan -> blue.contains(plan.getKey().blue()) && !plan.getValue().result().isDone());
   }
-
-  // ----- Driving -----
 
   /** Whether {@code blue} has a finished plan that can start from {@code pose}. */
   public boolean isReady(AutoSegment blue, Alliance alliance, Pose2d pose) {
@@ -254,6 +294,10 @@ public final class Trailblazer {
           .ifPresent(target -> DogLog.log("Trailblazer3/TargetPose", target));
     }
     logPlannedPath();
+    if (keepoutViolation != loggedKeepoutViolation) {
+      DogLog.log("Trailblazer3/KeepoutViolation", keepoutViolation);
+      loggedKeepoutViolation = keepoutViolation;
+    }
     if (!result.diagnostic().equals(loggedDiagnostic)) {
       DogLog.log("Trailblazer3/Diagnostic", result.diagnostic());
       loggedDiagnostic = result.diagnostic();
@@ -270,6 +314,18 @@ public final class Trailblazer {
     if (generation != loggedPathGeneration) {
       loggedPathGeneration = generation;
       DogLog.log("Trailblazer3/PlannedPath", follower.sampledPathPoses(Follower.PATH_LOG_SPACING));
+      DogLog.log(
+          "Trailblazer3/Clips",
+          follower.clips(fields.get(drivingAlliance)).stream()
+              .map(clip ->
+                  String.format(
+                      Locale.ROOT,
+                      "%s at (%.2f, %.2f), %.0f cm deep",
+                      clip.obstacleLabel(),
+                      clip.firstContact().getX(),
+                      clip.firstContact().getY(),
+                      clip.depthMeters() * 100))
+              .toArray(String[]::new));
     }
   }
 
@@ -278,12 +334,12 @@ public final class Trailblazer {
     return clock.getAsDouble();
   }
 
+  // ----- Telemetry -----
+
   /** Whether the robot passed the point marked with {@code marker} in this segment. */
   public boolean passedMarker(Enum<?> marker) {
     return follower.passedMarker(requireNonNull(marker));
   }
-
-  // ----- Telemetry -----
 
   /**
    * Starts planning {@code blue} from {@code start}, unless a plan that can start there is already
@@ -327,6 +383,8 @@ public final class Trailblazer {
     return finished(blue, alliance) instanceof Failed failed ? failed.reason() : null;
   }
 
+  // ----- Warm up -----
+
   /** Plans segments one after another, each starting where the one before it ends. */
   public void planInOrder(List<AutoSegment> blue, Alliance alliance, Pose2d start) {
     var nextStart = CompletableFuture.completedFuture(start);
@@ -342,8 +400,6 @@ public final class Trailblazer {
     }
   }
 
-  // ----- Warm up -----
-
   /** Stops following; {@link #update} commands zero until the next drive. */
   public void stop() {
     follower.cancel();
@@ -351,7 +407,7 @@ public final class Trailblazer {
 
   /** Runs one loop of path following and returns the field-relative speeds to send to swerve. */
   public TickResult update(Pose2d pose, ChassisSpeeds measuredFieldSpeeds) {
-    return follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds);
+    return update(pose, measuredFieldSpeeds, null);
   }
 
   /**
@@ -359,8 +415,13 @@ public final class Trailblazer {
    * rest waits for the wheels to point along the path before its references start.
    */
   public TickResult update(
-      Pose2d pose, ChassisSpeeds measuredFieldSpeeds, double[] moduleAnglesRadians) {
-    return follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds, moduleAnglesRadians);
+      Pose2d pose, ChassisSpeeds measuredFieldSpeeds, double @Nullable [] moduleAnglesRadians) {
+    var result =
+        follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds, moduleAnglesRadians);
+    // Logged only: the follower never sees obstacles.
+    keepoutViolation =
+        result.status() == RuntimeStatus.RUNNING && fields.get(drivingAlliance).clearance(pose) < 0;
+    return result;
   }
 
   /**
@@ -377,13 +438,16 @@ public final class Trailblazer {
   private Plan build(Key key, Pose2d start) {
     var segment = field(key.blue(), key.alliance());
     try {
-      var path = follower.plan(segment, fields.get(key.alliance()), start);
+      var path = follower.plan(segment, start);
       var first = follower.previewLaunch(path);
       boolean usable =
           first.status() == RuntimeStatus.RUNNING
               && first.diagnostic().isEmpty()
               && !first.infeasible();
-      return new Ready(path, usable ? first.commandedFieldSpeeds() : new ChassisSpeeds());
+      return new Ready(
+          path,
+          usable ? first.commandedFieldSpeeds() : new ChassisSpeeds(),
+          path.clips(fields.get(key.alliance())));
     } catch (RuntimeException exception) {
       var reason = segment.id() + ": " + exception;
       DriverStation.reportWarning("Trailblazer3 " + reason, false);
@@ -410,6 +474,8 @@ public final class Trailblazer {
     DogLog.log("Trailblazer3/PlannedPath", new Pose2d[0]);
     DogLog.log("Trailblazer3/Diagnostic", "");
     DogLog.log("Trailblazer3/Infeasible", false);
+    DogLog.log("Trailblazer3/KeepoutViolation", false);
+    DogLog.log("Trailblazer3/Clips", new String[0]);
   }
 
   private void practice(Pose2d start) {
@@ -427,7 +493,8 @@ public final class Trailblazer {
             .build();
     double time = 1.0;
     for (int pass = 0; pass < 10; pass++) {
-      var path = practice.plan(pass % 2 == 0 ? straight : curved, field, start);
+      var path = practice.plan(pass % 2 == 0 ? straight : curved, start);
+      path.clips(field);
       practice.previewLaunch(path);
       practice.activate(path);
       practice.sampledPathPoses(Follower.PATH_LOG_SPACING);

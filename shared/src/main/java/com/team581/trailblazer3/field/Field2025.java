@@ -58,7 +58,18 @@ public final class Field2025 {
       all.add(blue.stream().map(FIELD_2025::flipPoint).toList());
     }
     return new FieldClearance(
-        FIELD_2025, bumperHalfSizeMeters, bumperHalfSizeMeters, CLEARANCE_MARGIN_METERS, all);
+        FIELD_2025,
+        bumperHalfSizeMeters,
+        bumperHalfSizeMeters,
+        CLEARANCE_MARGIN_METERS,
+        all,
+        ImmutableList.of(
+            "blue-reef",
+            "blue-right-coral-station",
+            "blue-left-coral-station",
+            "red-reef",
+            "red-right-coral-station",
+            "red-left-coral-station"));
   }
 
   /**

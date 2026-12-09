@@ -64,7 +64,6 @@ final class AlignPreview {
     private final AutoSegment direct;
     private final AutoSegment toWait;
     private final AutoSegment fromWait;
-    private final FieldClearance clearance;
     private final AlignOptions options;
     private final Map<AutoSegment, List<Integer>> capturedLines;
     private final Map<AutoSegment, AutoSegment> authored = new HashMap<>();
@@ -98,7 +97,6 @@ final class AlignPreview {
       direct = path.direct().forAlliance(alliance, field);
       toWait = path.waits() ? path.toWait().forAlliance(alliance, field) : direct;
       fromWait = path.waits() ? path.fromWait().forAlliance(alliance, field) : direct;
-      this.clearance = clearance;
       this.options = options;
       this.capturedLines = capturedLines;
       this.declarationLine = declarationLine;
@@ -220,7 +218,7 @@ final class AlignPreview {
       long startNs = System.nanoTime();
       Optional<PlannedPath> plan;
       try {
-        plan = Optional.of(follower.plan(segment, clearance, pose));
+        plan = Optional.of(follower.plan(segment, pose));
       } catch (RuntimeException ex) {
         plan = Optional.empty();
         failedAt = sim.simTime;

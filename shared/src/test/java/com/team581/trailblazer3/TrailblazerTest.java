@@ -75,13 +75,12 @@ final class TrailblazerTest {
     }
 
     void activate(AutoSegment segment) {
-      planner.activate(segment, null);
+      planner.activate(segment);
     }
 
     void step() {
       var previousSpeed = speed;
       var result = planner.update(time, pose, speed);
-      assertNotEquals("KEEPOUT_VIOLATION", result.diagnostic());
       // Every step fits each module's speed, traction, motor, and steering limits.
       assertThat(ModuleAudit.check(limits, result, pose.getRotation().getRadians())).isNull();
       speed = result.commandedFieldSpeeds();
@@ -150,88 +149,6 @@ final class TrailblazerTest {
   }
 
   @Test
-  void clearanceGatedTurnDelaysRotationUntilClearAndLogsKeepoutViolation() {
-    var robot =
-        new Robot(
-            55.0,
-            4.5,
-            0.048,
-            6.12,
-            15.0,
-            ImmutableList.of(
-                new Translation2d(0.28, 0.24),
-                new Translation2d(0.28, -0.24),
-                new Translation2d(-0.28, 0.24),
-                new Translation2d(-0.28, -0.24)),
-            DCMotor.getKrakenX60Foc(1),
-            DCMotor.getKrakenX44Foc(1),
-            80,
-            0.18);
-    var clearance =
-        new FieldClearance(
-            new FieldGeometry(16.5, 8.2, Symmetry.ROTATIONAL_180),
-            0.40,
-            0.40,
-            0.04,
-            ImmutableList.of());
-
-    double[] time = {0.0};
-    var validPlanner =
-        new Follower(new TrailblazerConfig(robot, new Carpet(4.5, 2.5, 0.04, 8, 0.4)), 0.02);
-    validPlanner.activate(
-        Trailblazer.segment("auto-delayed-turn").stopAt(pose(2, 3, 0)).counterClockwise().build(),
-        clearance);
-    Pose2d currentPose = pose(2.0, 0.50, 180);
-    ChassisSpeeds currentSpeeds = new ChassisSpeeds();
-    for (int i = 0; i < 300 && !validPlanner.atGoal(); i++) {
-      var res = validPlanner.update(time[0], currentPose, currentSpeeds);
-      assertNotEquals("KEEPOUT_VIOLATION", res.diagnostic());
-      currentSpeeds = res.commandedFieldSpeeds();
-      if (i == 0) {
-        assertEquals(0.0, currentSpeeds.omegaRadiansPerSecond);
-      }
-      assertThat(clearance.clearance(currentPose)).isGreaterThanOrEqualTo(0.04 - 1e-3);
-      currentPose =
-          new Pose2d(
-              currentPose.getX() + currentSpeeds.vxMetersPerSecond * 0.02,
-              currentPose.getY() + currentSpeeds.vyMetersPerSecond * 0.02,
-              currentPose
-                  .getRotation()
-                  .plus(Rotation2d.fromRadians(currentSpeeds.omegaRadiansPerSecond * 0.02)));
-      time[0] += 0.02;
-    }
-    assertThat(validPlanner.atGoal()).isTrue();
-    assertEquals(1.0, currentPose.getRotation().getCos(), 1e-2);
-
-    time[0] = 0.0;
-    var parallelPlanner =
-        new Follower(new TrailblazerConfig(robot, new Carpet(4.5, 2.5, 0.04, 8, 0.4)), 0.02);
-    parallelPlanner.activate(
-        Trailblazer.segment("parallel-turn").stopAt(pose(5.0, 0.50, 0)).counterClockwise().build(),
-        clearance);
-    Pose2d parallelPose = pose(2.0, 0.50, 180);
-    ChassisSpeeds parallelSpeeds = new ChassisSpeeds();
-    boolean sawKeepoutWarning = false;
-    for (int i = 0; i < 40; i++) {
-      var tick = parallelPlanner.update(time[0], parallelPose, parallelSpeeds);
-      assertEquals(RuntimeStatus.RUNNING, tick.status());
-      if ("KEEPOUT_VIOLATION".equals(tick.diagnostic())) {
-        sawKeepoutWarning = true;
-      }
-      parallelSpeeds = tick.commandedFieldSpeeds();
-      parallelPose =
-          new Pose2d(
-              parallelPose.getX() + parallelSpeeds.vxMetersPerSecond * 0.02,
-              parallelPose.getY() + parallelSpeeds.vyMetersPerSecond * 0.02,
-              parallelPose
-                  .getRotation()
-                  .plus(Rotation2d.fromRadians(parallelSpeeds.omegaRadiansPerSecond * 0.02)));
-      time[0] += 0.02;
-    }
-    assertThat(sawKeepoutWarning).isTrue();
-  }
-
-  @Test
   void closedLoopSegmentStartingAndEndingAtSamePoseDrivesFullLoop() {
     var sim = new Simulation(0.020);
     Pose2d loopOrigin = pose(1.0, 1.0, 40.0);
@@ -295,7 +212,7 @@ final class TrailblazerTest {
 
     double[] time = {0.0};
     var planner = new Follower(config, nominalDt);
-    planner.activate(segment, null);
+    planner.activate(segment);
     Pose2d pose = Pose2d.kZero;
     ChassisSpeeds measured = new ChassisSpeeds();
     ChassisSpeeds command = new ChassisSpeeds();
@@ -479,7 +396,7 @@ final class TrailblazerTest {
             .build()
             .goals();
     var path = PathBuilder.build(Translation2d.kZero, goals, 3);
-    var schedule = HeadingSchedule.build(path, goals, 0, 0, null).get(0);
+    var schedule = HeadingSchedule.build(path, goals, 0).get(0);
     var measured = new Pose2d(0.5, 0, Rotation2d.fromRadians(-0.01));
     for (var calibration :
         ImmutableList.of(
@@ -626,8 +543,7 @@ final class TrailblazerTest {
                   .through(-1, 0)
                   .within(within)
                   .stopAt(pose(-0.127, 0, 180))
-                  .build(),
-              null);
+                  .build());
           var pose = pose(start[0], start[1], start[2]);
           var speed = new ChassisSpeeds();
           double farSide = 0;
@@ -682,7 +598,7 @@ final class TrailblazerTest {
     double[][] angles = {{0, Math.PI, 0.01, -0.01}, {Math.PI / 2, -Math.PI / 2, 1.5, 1.6}};
     for (int run = 0; run < 2; run++) {
       var follower = new Follower(config, dt);
-      follower.activate(Trailblazer.segment("launch").stopAt(pose(2, 0, 0)).build(), null);
+      follower.activate(Trailblazer.segment("launch").stopAt(pose(2, 0, 0)).build());
       var pose = Pose2d.kZero;
       var speed = new ChassisSpeeds();
       double time = 0;
@@ -783,35 +699,9 @@ final class TrailblazerTest {
   }
 
   @Test
-  void pathBuilderClampsCornerFilletNearKeepout() {
-    var field = new FieldGeometry(12.0, 7.0, Symmetry.ROTATIONAL_180);
-    var keepout =
-        ImmutableList.of(
-            new Translation2d(2.0, 0.0),
-            new Translation2d(4.0, 0.0),
-            new Translation2d(4.0, 1.2),
-            new Translation2d(2.0, 1.2));
-    var clearance = new FieldClearance(field, 0.30, 0.30, 0.05, ImmutableList.of(keepout));
-    var segment =
-        Trailblazer.segment("corner-clamp")
-            .through(3.0, 1.8)
-            .within(1.5)
-            .face(0.0)
-            .stopAt(6.0, 0.0, 0.0)
-            .build();
-    var built = PathBuilder.build(new Translation2d(0.0, 0.0), segment.goals(), 3.0, clearance);
-    assertThat(built.warnings().contains("CORNER_FILLET_CLAMPED goal-0"))
-        .withFailMessage(built.warnings().toString())
-        .isTrue();
-    var filletMid = built.sample(built.anchors().get(0)).position();
-    assertThat(clearance.clearance(filletMid.getX(), filletMid.getY(), 1.0, 0.0))
-        .isGreaterThanOrEqualTo(clearance.margin() - 1e-2);
-  }
-
-  @Test
   void publishesTheVelocityAndIntervalUsedToLimitEachStep() {
     var follower = new Simulation(0.020).planner;
-    follower.activate(Trailblazer.segment("velocity-step").stopAt(3, 0, 0).build(), null);
+    follower.activate(Trailblazer.segment("velocity-step").stopAt(3, 0, 0).build());
 
     var measuredSpeeds = new ChassisSpeeds(0.4, 0, 0);
     var first = follower.update(1, Pose2d.kZero, measuredSpeeds);
@@ -941,8 +831,7 @@ final class TrailblazerTest {
             .headingTolerance(10)
             .stopAt(pose(7.7, 3.5, 120.0))
             .mark(Marker.FINISH)
-            .build(),
-        null);
+            .build());
     boolean jumped = false;
     double minX = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY;

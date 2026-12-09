@@ -165,13 +165,14 @@ function sampleMinimalResult() {
 		dominantLimitingFactor: 'CORNER_CENTRIPETAL',
 		minSlowdownRatio: 0.42,
 		diagnostics: [],
+		clips: [],
 	};
 }
 
 void test('parsePreviewResult validates schemaVersion and CompTunerConstants + 3-in bumper + 2026 intake footprint', () => {
 	const valid = sampleMinimalResult();
 	const parsed = parsePreviewResult(JSON.stringify(valid));
-	assert.equal(parsed.schemaVersion, 1);
+	assert.equal(parsed.schemaVersion, 2);
 	assert.equal(parsed.activeSegmentId, 'right-trench-cycle-1');
 	assert.ok(Math.abs(parsed.robotFootprint.wheelBaseMeters - 22.0 * 0.0254) < 1e-6);
 	assert.ok(Math.abs(parsed.robotFootprint.trackWidthMeters - 23.5 * 0.0254) < 1e-6);
@@ -182,8 +183,8 @@ void test('parsePreviewResult validates schemaVersion and CompTunerConstants + 3
 
 	assert.throws(() => parsePreviewResult('{}'), /Missing schemaVersion/);
 	assert.throws(
-		() => parsePreviewResult(JSON.stringify({ ...valid, schemaVersion: 2 })),
-		/Unsupported schemaVersion 2/,
+		() => parsePreviewResult(JSON.stringify({ ...valid, schemaVersion: 1 })),
+		/Unsupported schemaVersion 1/,
 	);
 });
 
