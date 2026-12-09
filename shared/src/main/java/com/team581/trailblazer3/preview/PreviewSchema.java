@@ -376,9 +376,7 @@ public final class PreviewSchema {
   }
 
   /**
-   * Robot drivebase, measured bumper, and 2026 maximum forward intake extension dimensions in
-   * meters. {@code modulePositionsMeters} is {@code [x, y]} per module, forward and left of center,
-   * in front left, front right, back left, back right order.
+   * Robot drivebase, 3-inch bumper, and 2026 maximum forward intake extension dimensions in meters.
    */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record RobotFootprint(
@@ -389,13 +387,7 @@ public final class PreviewSchema {
       double bumperLengthMeters,
       double bumperWidthMeters,
       double intakeExtensionMeters,
-      double frontIntakeExtentMeters,
-      List<double[]> modulePositionsMeters) {
-    public RobotFootprint {
-      modulePositionsMeters =
-          modulePositionsMeters == null ? ImmutableList.of() : List.copyOf(modulePositionsMeters);
-    }
-  }
+      double frontIntakeExtentMeters) {}
 
   /** Sampled pose along the analytical PathBuilder geometry with planned heading. */
   @JsonIgnoreProperties(ignoreUnknown = true)
@@ -489,9 +481,6 @@ public final class PreviewSchema {
       double vxMetersPerSec,
       double vyMetersPerSec,
       double omegaRadiansPerSec,
-      double commandedVxMetersPerSec,
-      double commandedVyMetersPerSec,
-      double commandedOmegaRadiansPerSec,
       double commandedSpeedMetersPerSec,
       double achievedSpeedMetersPerSec,
       double maxSpeedMetersPerSec,
@@ -503,12 +492,8 @@ public final class PreviewSchema {
       String status,
       String diagnostic,
       long geometryGeneration,
-      double clearanceMeters,
-      double[] commandedModules,
-      double[] achievedModules) {
+      double clearanceMeters) {
     public TrajectorySample {
-      requireNonNull(commandedModules);
-      requireNonNull(achievedModules);
       requireNonNull(segmentId);
       requireNonNull(limitingFactor);
       requireNonNull(status);
@@ -549,7 +534,7 @@ public final class PreviewSchema {
     }
   }
 
-  public static final int SCHEMA_VERSION = 3;
+  public static final int SCHEMA_VERSION = 2;
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
