@@ -1,8 +1,10 @@
 package com.team581.trailblazer3.preview;
 
+import static java.util.Comparator.comparingDouble;
 import static java.util.Objects.requireNonNull;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.field.FieldClearance;
 import com.team581.trailblazer3.preview.PreviewSchema.ClipEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.PointEntry;
@@ -158,7 +160,7 @@ public final class Autofix {
         .filter(clip -> clip.segmentId().equals(wanted.segmentId()))
         .filter(clip -> clip.obstacleId().equals(wanted.obstacleId()))
         .min(
-            Comparator.comparingDouble(clip ->
+            comparingDouble(clip ->
                 Math.hypot(
                     clip.firstContact().x() - wanted.firstContact().x(),
                     clip.firstContact().y() - wanted.firstContact().y())))
@@ -364,7 +366,7 @@ public final class Autofix {
    * heading check the edit itself adds may miss; the candidate then says by how much.
    */
   private boolean fixes(PreviewResult result, boolean addsCheck) {
-    for (var kind : List.of("PLANNED", "SIMULATED")) {
+    for (var kind : ImmutableList.of("PLANNED", "SIMULATED")) {
       var allowed = clipCounts(base, kind);
       if (kind.equals("PLANNED")) {
         allowed.merge(key(clip), -1, Integer::sum);
@@ -466,7 +468,7 @@ public final class Autofix {
   private List<Draft> pointOffTheObstacle(WaypointEntry goal) {
     var call = callFor(goal);
     if (call == null || samples.size() < 2) {
-      return List.of();
+      return ImmutableList.of();
     }
     double middle = (local(clip.startProgressMeters()) + local(clip.endProgressMeters())) / 2.0;
     var at = sampleAt(middle);
@@ -476,7 +478,7 @@ public final class Autofix {
     double ty = ahead.y() - behind.y();
     double norm = Math.hypot(tx, ty);
     if (norm < 1e-6) {
-      return List.of();
+      return ImmutableList.of();
     }
     double nx = -ty / norm;
     double ny = tx / norm;
@@ -492,7 +494,7 @@ public final class Autofix {
             new Option(x, y, clearance.clearance(x, y, Math.cos(heading), Math.sin(heading))));
       }
     }
-    options.sort(Comparator.comparingDouble(Option::clearance).reversed());
+    options.sort(comparingDouble(Option::clearance).reversed());
     var drafts = new ArrayList<Draft>();
     for (var option : options.subList(0, 3)) {
       var blue = toBlue(new Pose2d(option.x(), option.y(), Rotation2d.kZero));
@@ -606,7 +608,7 @@ public final class Autofix {
     double contact = local(clip.startProgressMeters());
     double end = local(clip.endProgressMeters());
     if (within <= 0.05 || end < anchor - 2 * within || contact > anchor + 2 * within) {
-      return List.of();
+      return ImmutableList.of();
     }
     var drafts = new ArrayList<Draft>();
     for (double share : new double[] {0.5, 0.25}) {
@@ -632,7 +634,7 @@ public final class Autofix {
 
   private List<Draft> turnTheOtherWay(WaypointEntry goal) {
     var drafts = new ArrayList<Draft>();
-    for (var direction : List.of("CW", "CCW")) {
+    for (var direction : ImmutableList.of("CW", "CCW")) {
       if (direction.equals(goal.turnDirection())) {
         continue;
       }

@@ -1,9 +1,12 @@
 package frc.robot;
 
+import static java.util.Comparator.comparingLong;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import edu.wpi.first.hal.AllianceStationID;
 import edu.wpi.first.hal.HAL;
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.networktables.NetworkTableInstance;
@@ -17,7 +20,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -131,7 +133,7 @@ final class SimHarnessTest {
     line("hoodState=%s hoodAngle=%.2f", hood.getState(), hood.getAngle());
 
     var starts =
-        List.of(
+        ImmutableList.of(
             new Pose2d(3.2, 1.0, Rotation2d.fromDegrees(180)),
             new Pose2d(2.6, 5.5, Rotation2d.kZero),
             new Pose2d(1.0, 2.0, Rotation2d.kZero));
@@ -180,14 +182,16 @@ final class SimHarnessTest {
           }
           lastState = state;
         }
-        if (hoodMoveStart < 0 && Math.abs(hood.getAngle() - startAngle) > 0.5) {
+        if (hoodMoveStart < 0 && !MathUtil.isNear(0, hood.getAngle() - startAngle, 0.5)) {
           hoodMoveStart = t;
         }
         if (isReady && hoodReadyAt < 0) {
           hoodReadyAt = t;
           hoodAngleAtReady = hood.getAngle();
-          if (Math.abs(hood.getAngle() - frc.robot.shooter_hood.ShooterHoodConfig.ALIGN_DEMO_ANGLE)
-              > frc.robot.shooter_hood.ShooterHoodConfig.TOLERANCE) {
+          if (!MathUtil.isNear(
+              0,
+              hood.getAngle() - frc.robot.shooter_hood.ShooterHoodConfig.ALIGN_DEMO_ANGLE,
+              frc.robot.shooter_hood.ShooterHoodConfig.TOLERANCE)) {
             readyBeforeArrival = true;
           }
           if (state.equals("WAITING")) {
@@ -283,7 +287,7 @@ final class SimHarnessTest {
           files
               .filter(p -> p.toString().endsWith(".wpilog"))
               .filter(p -> p.toFile().lastModified() >= startMillis - 5000)
-              .max(Comparator.comparingLong(p -> p.toFile().lastModified()))
+              .max(comparingLong(p -> p.toFile().lastModified()))
               .orElseThrow();
     }
     line("log=%s", newest.toAbsolutePath());

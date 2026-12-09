@@ -2,10 +2,10 @@ package frc.robot.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.TrailblazerConfig;
 import edu.wpi.first.math.geometry.Translation2d;
 import frc.robot.generated.CompTunerConstants;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Trailblazer's copy of the comp bot's drivetrain must match the swerve constants. */
@@ -15,7 +15,7 @@ final class TrailblazerConfigTest {
     var robot = TrailblazerConfig.COMP_BOT.robot();
     var frontLeft = CompTunerConstants.FrontLeft;
     var modules =
-        List.of(
+        ImmutableList.of(
             CompTunerConstants.FrontLeft,
             CompTunerConstants.FrontRight,
             CompTunerConstants.BackLeft,

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ctre.phoenix6.swerve.SwerveRequest;
 import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.TickResult.VelocityStep;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
@@ -13,7 +14,6 @@ import edu.wpi.first.wpilibj.simulation.DriverStationSim;
 import frc.robot.config.CompAutoField;
 import frc.robot.swerve.SwerveState;
 import java.util.ArrayDeque;
-import java.util.List;
 import java.util.Queue;
 import org.junit.jupiter.api.Test;
 
@@ -112,7 +112,7 @@ final class TeleopTrajectoryTest {
     Queue<Runnable> tasks = new ArrayDeque<>();
     var planner = TestRobot.trailblazer(() -> 0, tasks::add);
     var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
-    var segments = List.of(segment);
+    var segments = ImmutableList.of(segment);
     Pose2d start = TrailblazerTrenchAuto.START;
     Pose2d moved = CompAutoField.offset(start, -0.4, 0.0);
 

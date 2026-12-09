@@ -1,7 +1,9 @@
 package frc.robot.autos;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.preview.PreviewRunner;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
@@ -10,7 +12,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,9 +37,9 @@ final class AutoClipsTest {
           continue;
         }
         var name = file.getFileName().toString().replace(".java", "");
-        for (var alliance : List.of("Blue", "Red")) {
-          for (var robot : List.of("581", "9991", "9981")) {
-            cases.add(Arguments.of(name, alliance, robot, source));
+        for (var alliance : ImmutableList.of("Blue", "Red")) {
+          for (var robot : ImmutableList.of("581", "9991", "9981")) {
+            cases.add(arguments(name, alliance, robot, source));
           }
         }
       }
@@ -69,7 +70,7 @@ final class AutoClipsTest {
             source,
             0.0,
             new BuildIdentity("test", "test", 0L),
-            List.of());
+            ImmutableList.of());
     var result = PreviewRunner.run(autoClass, request, () -> {});
     var clips =
         result.clips().stream()

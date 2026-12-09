@@ -125,7 +125,7 @@ final class AutoAlignTest {
     requested = false;
     step();
     assertThat(align.getState()).isEqualTo(AutoAlignState.IDLE);
-    assertThat(trailblazer.lastResult().commandedFieldSpeeds().vxMetersPerSecond).isZero();
+    assertThat(trailblazer.lastResult().commandedFieldSpeeds().vxMetersPerSecond).isEqualTo(0);
 
     requested = true;
     step();
