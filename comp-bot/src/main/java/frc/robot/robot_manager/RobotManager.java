@@ -2,13 +2,10 @@ package frc.robot.robot_manager;
 
 import static edu.wpi.first.units.Units.Meters;
 
-import com.team581.autos.Point;
 import com.team581.math.MathHelpers;
 import com.team581.swerve.SwerveAssist;
-import com.team581.trailblazer.Trailblazer;
 import com.team581.util.FeedLocation;
 import com.team581.util.FieldUtil;
-import com.team581.util.profiling.DiagnosticCadence;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.geometry.Pose2d;
@@ -47,7 +44,6 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
   public final XboxController driverController;
   private final HealthManager health;
   private final HubActivity hubActivity;
-  private final Trailblazer trailblazer;
 
   public final PowerManager powerManager;
   private Pose2d robotPose = Pose2d.kZero;
@@ -82,7 +78,6 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
       XboxController driverController,
       HealthManager health,
       HubActivity hubActivity,
-      Trailblazer trailblazer,
       Hardware hardware,
       PowerManager powerManager) {
     super(SubsystemPriority.ROBOT_MANAGER, RobotState.IDLE);
@@ -95,9 +90,22 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
     this.driverController = driverController;
     this.health = health;
     this.hubActivity = hubActivity;
-    this.trailblazer = trailblazer;
     this.hardware = hardware;
     this.powerManager = powerManager;
+  }
+
+  /** Starts hold-to-align; only honored while teleop-enabled. */
+  public void autoAlignRequest() {
+    if (DriverStation.isTeleopEnabled()) {
+      setStateFromRequest(RobotState.AUTO_ALIGN);
+    }
+  }
+
+  /** Ends hold-to-align and returns to normal driver control. */
+  public void cancelAutoAlignRequest() {
+    if (getState() == RobotState.AUTO_ALIGN) {
+      idleRequest();
+    }
   }
 
   public void cancelIntakeRequest() {
@@ -148,6 +156,11 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
 
   public void intakeAutoRequest() {
     hopperManager.setDriverWantsIntake(true);
+  }
+
+  /** Whether the mechanism auto align waits on (the hood demo move) has arrived. */
+  public boolean isAutoAlignMechanismReady() {
+    return shooterHood.isAlignDemoReady();
   }
 
   public void prepareFeedRequest() {
@@ -408,6 +421,14 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
         smartFeedingPowerManagerRequest();
         hopperManager.idleRequest();
       }
+      case AUTO_ALIGN -> {
+        vision.tagsRequest();
+        shooter.idleRequest();
+        shooterHood.alignDemoRequest();
+        swerve.trajectoryRequest();
+        powerManager.idleRequest();
+        hopperManager.idleRequest();
+      }
     }
   }
 
@@ -425,12 +446,9 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
 
     isMoving = velocity > 0.2;
 
-    // If using clamped points FF we are using the HOME FIELD
     nearTrench =
         !trenchOverride
-            && ((Point.CLAMPED_POINTS_FEATURE_FLAG.getAsBoolean()
-                    ? FieldUtil.inHomeFieldTrench(robotPose.getTranslation())
-                    : FieldUtil.inTrench(robotPose.getTranslation()))
+            && (FieldUtil.inTrench(robotPose.getTranslation())
                 || SwerveAssist.ableToTrenchAssist(robotPose, speeds));
 
     Pose2d robotPoseUsedForScoring =
@@ -443,13 +461,24 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
             ? AimParameterUtil.getStaticScoringParameters(robotPoseUsedForScoring, speeds)
             : AimParameterUtil.getScoringParameters(robotPoseUsedForScoring, speeds);
 
-    feedingParameters =
-        getState() == RobotState.WARMUP_FEED || !swerve.driverWantsSotm()
-            ? AimParameterUtil.getStaticFeedingParameters(feedLocation, robotPose, speeds)
-            : AimParameterUtil.getFeedingParameters(feedLocation, robotPose, speeds);
+    boolean needFeedingParams =
+        !DriverStation.isAutonomous()
+            || getState() == RobotState.PREPARE_FEED
+            || getState() == RobotState.FEED
+            || getState() == RobotState.WARMUP_FEED;
+    if (needFeedingParams) {
+      feedingParameters =
+          getState() == RobotState.WARMUP_FEED || !swerve.driverWantsSotm()
+              ? AimParameterUtil.getStaticFeedingParameters(feedLocation, robotPose, speeds)
+              : AimParameterUtil.getFeedingParameters(feedLocation, robotPose, speeds);
+    }
 
-    fallbackFeedingParameters =
-        AimParameterUtil.getFallbackFeedingParameters(robotPose.getRotation());
+    if (getState() == RobotState.PREPARE_FALLBACK_FEED
+        || getState() == RobotState.FALLBACK_FEED
+        || !DriverStation.isAutonomous()) {
+      fallbackFeedingParameters =
+          AimParameterUtil.getFallbackFeedingParameters(robotPose.getRotation());
+    }
     isInAllianceZone =
         !health.isLocalizationHealthy()
             ? hubActivity.getTOFBasedHubActive()
@@ -470,6 +499,7 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
     return switch (currentState) {
       // No auto transitions for these states
       case UNJAM, FORCE_SCORE, WARMUP_FEED, WARMUP_SCORE, IDLE -> currentState;
+      case AUTO_ALIGN -> DriverStation.isTeleopEnabled() ? currentState : RobotState.IDLE;
       case PREPARE_FORCE_SCORE -> {
         if (shooter.getGoalStatusDebounced() == ShooterGoalStatus.READY
             && shooterHood.getGoalStatus() == ShooterHoodGoalStatus.READY) {
@@ -681,19 +711,19 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
         hopperManager.idleRequest();
         smartFeedingPowerManagerRequest();
       }
+      case AUTO_ALIGN -> {
+        shooterHood.alignDemoRequest();
+        swerve.trajectoryRequest();
+        hopperManager.idleRequest();
+      }
       default -> {}
     }
 
     swerve.setUseLooseTolerance(getState().isFeeding() && timeout(1.0));
 
-    if (DiagnosticCadence.shouldLogRoutine()) {
-      DogLog.log("RobotManager/Feeding/FeedLocation", feedLocation);
-    }
-    if (DiagnosticCadence.shouldLogHeavy()) {
-      DogLog.log("RobotManager/Feeding/FeedParameters", feedingParameters);
-      DogLog.log("RobotManager/Scoring/ScoringParameters", scoringParameters);
-      MechanismVisualizer.log(
-          robotPose, shooterHood.getAngle(), hopperManager.deploy.getPosition());
-    }
+    DogLog.log("RobotManager/Feeding/FeedLocation", feedLocation);
+    DogLog.log("RobotManager/Feeding/FeedParameters", feedingParameters);
+    DogLog.log("RobotManager/Scoring/ScoringParameters", scoringParameters);
+    MechanismVisualizer.log(robotPose, shooterHood.getAngle(), hopperManager.deploy.getPosition());
   }
 }

@@ -20,7 +20,10 @@ public enum RobotState {
   PREPARE_FALLBACK_FEED,
   FALLBACK_FEED,
 
-  UNJAM;
+  UNJAM,
+
+  /** Operator is holding auto align; the align manager owns swerve via Trailblazer 3. */
+  AUTO_ALIGN;
 
   public boolean isFeeding() {
     return switch (this) {

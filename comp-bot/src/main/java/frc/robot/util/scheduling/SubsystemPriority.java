@@ -7,6 +7,8 @@ public enum SubsystemPriority implements SubsystemPriorityBase {
   AUTOS(30),
   ROBOT_MANAGER(29),
   HOPPER_MANAGER(29),
+  // Runs after RobotManager so it sees this loop's AUTO_ALIGN request, before swerve applies it.
+  AUTO_ALIGN(28),
   HEALTH(28),
   POWER_MANAGER(28),
 
