@@ -163,7 +163,7 @@ final class SwervePlantTest {
     assertThat(a).hasSameSizeAs(b);
     for (int i = 0; i < a.size(); i++) {
       assertThat(a.get(i).x()).isEqualTo(b.get(i).x());
-      assertThat(a.get(i).achievedModules()).isEqualTo(b.get(i).achievedModules());
+      assertThat(a.get(i).achievedModules()).containsExactlyElementsOf(b.get(i).achievedModules());
     }
   }
 
