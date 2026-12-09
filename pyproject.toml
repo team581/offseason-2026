@@ -10,3 +10,11 @@ members = [
   "shared/src/main/python/profiling",
   "tools/cad",
 ]
+
+# cadquery-ocp ships no type stubs; its submodules star-import from one compiled
+# extension module, so ty cannot resolve `from OCP.X import Y` members.
+[[tool.ty.overrides]]
+include = ["tools/cad/import_offseason.py"]
+
+[tool.ty.overrides.rules]
+missing-module-member = "ignore"

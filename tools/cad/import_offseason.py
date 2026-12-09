@@ -1,6 +1,3 @@
-# cadquery-ocp ships no type stubs; its submodules star-import from one compiled
-# extension module, so ty cannot resolve `from OCP.X import Y` members.
-# ty: ignore[import-not-found]
 """Convert the offseason Onshape export package to articulated DogLog Studio assets.
 
 Run from the repository root:
