@@ -142,7 +142,7 @@ final class SimHarnessTest {
       for (var start : starts) {
         flipped.add(frc.robot.config.CompAutoField.FIELD.flipPose(start));
       }
-      starts = flipped;
+      starts = ImmutableList.copyOf(flipped);
     }
 
     int run = 0;
