@@ -1,13 +1,14 @@
 #:schema https://spot.frc581.com/spot-config.schema.json
 
 [cameras.left]
-serial = "CHANGE-ME-left"
+serial = "f"
 required = true
 mode = "640x480@120"
 controls = { auto_exposure = "manual", exposure_time_absolute = 50, gain = 1 }
 mount = { x = -0.068656, y = 0.380299, z = 0.339588, roll = 0.0, pitch = -20.0, yaw = 90.0 }
 
-[cameras.left.calibrations."640x480"]
+# Calibrations belong to the lens, so they are keyed by its serial.
+[devices.f.calibrations."640x480"]
 fx = 486.55838051801857
 fy = 486.16465888574663
 cx = 337.6271914886429
@@ -16,13 +17,13 @@ distortion = [-0.08920277156193215, 0.11395782994918846, -0.0006177016452474246,
 rms = 0.21671275699622275
 
 [cameras.right]
-serial = "CHANGE-ME-right"
+serial = "e"
 required = false
 mode = "640x480@120"
 controls = { auto_exposure = "manual", exposure_time_absolute = 50, gain = 1 }
 mount = { x = -0.17145, y = -0.378714, z = 0.317068, roll = 0.0, pitch = -20.0, yaw = -90.0 }
 
-[cameras.right.calibrations."640x480"]
+[devices.e.calibrations."640x480"]
 fx = 485.22714440524544
 fy = 485.2050152053196
 cx = 324.50469689213844
@@ -31,13 +32,13 @@ distortion = [-0.09948349064143425, 0.13412293525870608, -0.00017105212871407996
 rms = 0.3706733892173063
 
 [cameras.back]
-serial = "CHANGE-ME-back"
+serial = "b"
 required = true
 mode = "640x480@120"
 controls = { auto_exposure = "manual", exposure_time_absolute = 50, gain = 1 }
 mount = { x = -0.318389, y = 0.08255, z = 0.342468, roll = 0.0, pitch = -20.0, yaw = 180.0 }
 
-[cameras.back.calibrations."640x480"]
+[devices.b.calibrations."640x480"]
 fx = 483.88491184025906
 fy = 484.0609635967046
 cx = 317.21924295163484
