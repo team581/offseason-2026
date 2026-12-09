@@ -465,7 +465,7 @@ public final class Autofix {
         .orElse(null);
   }
 
-  private List<Draft> pointOffTheObstacle(WaypointEntry goal) {
+  private ImmutableList<Draft> pointOffTheObstacle(WaypointEntry goal) {
     var call = callFor(goal);
     if (call == null || samples.size() < 2) {
       return ImmutableList.of();
@@ -507,7 +507,7 @@ public final class Autofix {
               insertBefore(call, text),
               false));
     }
-    return drafts;
+    return ImmutableList.copyOf(drafts);
   }
 
   // ----- Geometry -----
@@ -602,7 +602,7 @@ public final class Autofix {
     return insertAfter(goalCall, "." + call);
   }
 
-  private List<Draft> tighterCorner(WaypointEntry corner) {
+  private ImmutableList<Draft> tighterCorner(WaypointEntry corner) {
     double within = corner.withinMeters();
     double anchor = anchorProgress(corner);
     double contact = local(clip.startProgressMeters());
@@ -625,7 +625,7 @@ public final class Autofix {
                 false));
       }
     }
-    return drafts;
+    return ImmutableList.copyOf(drafts);
   }
 
   private Pose2d toBlue(Pose2d pose) {
