@@ -408,7 +408,7 @@ public final class WarmPreviewWorker {
                           "autofix",
                           false,
                           null,
-                          List.of(),
+                          ImmutableList.of(),
                           t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
                 }
                 try {
@@ -640,13 +640,15 @@ public final class WarmPreviewWorker {
       @Nullable String requestId, JsonNode params, Runnable checkCancelled) {
     var clipNode = params.get("clip");
     if (clipNode == null) {
-      return new AutofixResponse(requestId, "autofix", false, null, List.of(), "Missing clip");
+      return new AutofixResponse(
+          requestId, "autofix", false, null, ImmutableList.of(), "Missing clip");
     }
     PreviewSchema.ClipEntry wanted;
     try {
       wanted = MAPPER.treeToValue(clipNode, PreviewSchema.ClipEntry.class);
     } catch (IOException | IllegalArgumentException e) {
-      return new AutofixResponse(requestId, "autofix", false, null, List.of(), "Invalid clip");
+      return new AutofixResponse(
+          requestId, "autofix", false, null, ImmutableList.of(), "Invalid clip");
     }
     var whole = (ObjectNode) params.deepCopy();
     whole.put("scope", "WHOLE_AUTO");
@@ -657,12 +659,17 @@ public final class WarmPreviewWorker {
     var base = baseResponse.result();
     if (!baseResponse.ok() || base == null) {
       return new AutofixResponse(
-          requestId, "autofix", false, wanted.id(), List.of(), baseResponse.errorMessage());
+          requestId,
+          "autofix",
+          false,
+          wanted.id(),
+          ImmutableList.of(),
+          baseResponse.errorMessage());
     }
     var clip = Autofix.matchClip(base, wanted);
     if (clip == null) {
       return new AutofixResponse(
-          requestId, "autofix", true, wanted.id(), List.of(), "The clip is already gone.");
+          requestId, "autofix", true, wanted.id(), ImmutableList.of(), "The clip is already gone.");
     }
     String source = textOrDefault(whole, "sourceContent", "");
     var alliance = "Red".equalsIgnoreCase(base.alliance()) ? Alliance.Red : Alliance.Blue;

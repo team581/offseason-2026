@@ -499,7 +499,7 @@ public final class Follower {
   public List<PathClipCheck.Clip> clips(FieldClearance field) {
     var geometry = installed;
     return path == null || geometry == null || activeGoals.isEmpty()
-        ? List.of()
+        ? ImmutableList.of()
         : PathClipCheck.check(plannedPoses(geometry, activeGoals), field);
   }
 

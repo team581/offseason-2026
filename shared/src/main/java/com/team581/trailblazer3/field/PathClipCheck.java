@@ -1,12 +1,12 @@
 package com.team581.trailblazer3.field;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static java.util.Comparator.comparingDouble;
 
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -129,7 +129,7 @@ public final class PathClipCheck {
         }
       }
     }
-    clips.sort(Comparator.comparingDouble(Clip::startProgress));
+    clips.sort(comparingDouble(Clip::startProgress));
     return List.copyOf(clips);
   }
 
