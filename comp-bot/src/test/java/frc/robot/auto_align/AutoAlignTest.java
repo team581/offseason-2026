@@ -7,7 +7,6 @@ import edu.wpi.first.hal.AllianceStationID;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.simulation.DriverStationSim;
 import frc.robot.autos.TestRobot;
@@ -22,11 +21,13 @@ import org.junit.jupiter.api.Test;
 final class AutoAlignTest {
   private static final double DT = 0.02;
 
-  /** A start 1.8 m in front of the target, past its first point, in the target's own frame. */
+  /** A start 1.8 m out from the target on the side it is approached from, past its first point. */
   private static Pose2d behind(AutoAlignTarget target) {
-    return target
-        .finalPose(Alliance.Blue)
-        .transformBy(new Transform2d(-1.8, 0.0, Rotation2d.kZero));
+    var stop = target.finalPose(Alliance.Blue);
+    var approach = target.waitPose(Alliance.Blue).getTranslation().minus(stop.getTranslation());
+    return new Pose2d(
+        stop.getTranslation().plus(approach.div(approach.getNorm()).times(1.8)),
+        stop.getRotation());
   }
 
   private final Queue<Runnable> pathTasks = new ArrayDeque<>();

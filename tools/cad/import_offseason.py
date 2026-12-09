@@ -17,6 +17,7 @@ import json
 import struct
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import trimesh
@@ -197,7 +198,7 @@ def main():
     project_dir = repo_root if output == default_output else output
     model_dir = output.relative_to(project_dir)
     config_path = project_dir / "doglog.jsonc"
-    config = (
+    config: dict[str, Any] = (
         json.loads(config_path.read_text())
         if config_path.exists()
         else {"$schema": "https://doglog.studio/doglog.schema.json", "robots": []}

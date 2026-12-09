@@ -99,14 +99,14 @@ final class AutoAlignPreviewTest {
     int waitLine = pointsLine + 3;
     int stopLine = pointsLine + 4;
     assertThat(source.lines().skip(throughLine - 1).findFirst().orElseThrow())
-        .contains(".through(-1.25, 0.0)");
+        .contains(".through(1.25, 0.0)");
     assertThat(source.lines().skip(waitLine - 1).findFirst().orElseThrow()).contains(".waitAt(");
 
     var waiting = run(worker, request(source, pointsLine, 2000));
     assertThat(waiting.activeSegmentId()).isEqualTo("RIGHT_TRENCH");
     assertThat(waiting.segments())
         .extracting(s -> s.id())
-        .containsExactly("HUB_FRONT", "RIGHT_TRENCH", "RIGHT_CLIMB_TOWER");
+        .containsExactly("HUB_FRONT", "RIGHT_TRENCH");
     assertThat(states(waiting)).containsExactly("PLANNING", "WAITING", "ALIGNING", "ALIGNED");
     assertThat(waiting.align()).isNotNull();
     assertThat(waiting.align().alignedSeconds()).isNotNull();
@@ -124,8 +124,8 @@ final class AutoAlignPreviewTest {
     // An unsaved edit to the blend radius shows up in the next preview.
     var edited =
         source.replace(
-            ".through(-1.25, 0.0)\n          .within(0.25)",
-            ".through(-1.25, 0.0)\n          .within(0.6)");
+            ".through(1.25, 0.0)\n          .within(0.25)",
+            ".through(1.25, 0.0)\n          .within(0.6)");
     assertThat(edited).isNotEqualTo(source);
     var live = run(worker, request(edited, pointsLine, 0));
     assertThat(live.waypoints().get(0).withinMeters()).isEqualTo(0.6);

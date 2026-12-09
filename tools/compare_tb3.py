@@ -158,7 +158,9 @@ def metrics(result):
         ),
         "moduleAuditFailures": result.get("moduleAuditFailures", 0),
         # Absent before schema version 2, when obstacles were avoided instead of reported.
-        "plannedClips": sum(1 for c in result.get("clips", []) if c["kind"] == "PLANNED"),
+        "plannedClips": sum(
+            1 for c in result.get("clips", []) if c["kind"] == "PLANNED"
+        ),
         "limiterShare": {
             k: round(v / total, 3) for k, v in sorted(counts.items()) if total
         },
@@ -258,6 +260,8 @@ class Worker:
         wpilib_java = Path.home() / "wpilib/2026/jdk/bin/java"
         if not java_home and wpilib_java.exists():
             java = str(wpilib_java)
+        if java is None:
+            raise RuntimeError("Java not found; set JAVA_HOME or install WPILib")
         native = manifest["jniLibraryPath"]
         env = dict(
             os.environ,
@@ -285,13 +289,17 @@ class Worker:
             stdout=subprocess.PIPE,
             stderr=self.log,
         )
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
+        self.stdin = self.process.stdin
+        self.stdout = self.process.stdout
         ready = self.receive()
         if ready.get("type") != "ready":
             raise RuntimeError(ready)
 
     def receive(self):
         while True:
-            line = self.process.stdout.readline()
+            line = self.stdout.readline()
             if not line:
                 raise RuntimeError(f"Preview worker stopped; see {self.log_path}")
             try:
@@ -312,8 +320,8 @@ class Worker:
                 "disturbances": disturbances,
             },
         }
-        self.process.stdin.write(json.dumps(request) + "\n")
-        self.process.stdin.flush()
+        self.stdin.write(json.dumps(request) + "\n")
+        self.stdin.flush()
         response = self.receive()
         if not response.get("ok"):
             return None, response.get("errorMessage") or "preview failed"
