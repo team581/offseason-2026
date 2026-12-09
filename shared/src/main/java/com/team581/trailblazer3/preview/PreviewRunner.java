@@ -148,16 +148,18 @@ public final class PreviewRunner {
   }
 
   /**
-   * Robot drivetrain, wheel c-c, 3-inch bumper, and 2026 max intake extension configuration for a
-   * team number.
+   * Robot drivetrain, wheel c-c, bumper, and 2026 max intake extension configuration for a team
+   * number. The bumper is outside to outside, front to back ({@code bumperLengthMeters}) and side
+   * to side ({@code bumperWidthMeters}). It is only drawn; obstacles are checked with the clearance
+   * size.
    */
   public record RobotProfile(
       String id,
       TrailblazerConfig config,
       double wheelBaseMeters,
       double trackWidthMeters,
-      double bumperHalfLengthMeters,
-      double bumperHalfWidthMeters,
+      double bumperLengthMeters,
+      double bumperWidthMeters,
       double intakeExtensionMeters,
       double clearanceHalfSizeMeters) {}
 
@@ -181,7 +183,8 @@ public final class PreviewRunner {
 
   /** Returns the {@link RobotProfile} for {@code 581}, {@code 9991}, or {@code 9981}. */
   public static RobotProfile robotProfile(String robotConfigId) {
-    double bumperSideThickness = Units.inchesToMeters(3.0);
+    // Not measured: wheel center-to-center plus 3 inches of bumper per side.
+    double unmeasuredBumperPadding = 2 * Units.inchesToMeters(3.0);
     double maxIntakeExt2026 = Units.inchesToMeters(11.8);
     double clearanceHalfSize = Units.inchesToMeters(35.0 / 2.0);
     return switch (robotConfigId == null ? "581" : robotConfigId.trim()) {
@@ -193,8 +196,8 @@ public final class PreviewRunner {
             TrailblazerConfig.OFFSEASON_BOT,
             modX * 2.0,
             modY * 2.0,
-            modX + bumperSideThickness,
-            modY + bumperSideThickness,
+            modX * 2.0 + unmeasuredBumperPadding,
+            modY * 2.0 + unmeasuredBumperPadding,
             maxIntakeExt2026,
             clearanceHalfSize);
       }
@@ -206,8 +209,8 @@ public final class PreviewRunner {
             TrailblazerConfig.NEW_MEMBER_BOT,
             modX * 2.0,
             modY * 2.0,
-            modX + bumperSideThickness,
-            modY + bumperSideThickness,
+            modX * 2.0 + unmeasuredBumperPadding,
+            modY * 2.0 + unmeasuredBumperPadding,
             maxIntakeExt2026,
             clearanceHalfSize);
       }
@@ -219,8 +222,9 @@ public final class PreviewRunner {
             TrailblazerConfig.COMP_BOT,
             modX * 2.0,
             modY * 2.0,
-            modX + bumperSideThickness,
-            modY + bumperSideThickness,
+            // Measured bumper to bumper; doglog.jsonc's "581 Comp Bot" dimensions must match.
+            0.8312,
+            0.8817,
             maxIntakeExt2026,
             clearanceHalfSize);
       }
@@ -642,13 +646,16 @@ public final class PreviewRunner {
         new RobotFootprint(
             PreviewSchema.round6(profile.wheelBaseMeters()),
             PreviewSchema.round6(profile.trackWidthMeters()),
-            PreviewSchema.round6(profile.bumperHalfLengthMeters()),
-            PreviewSchema.round6(profile.bumperHalfWidthMeters()),
-            PreviewSchema.round6(profile.bumperHalfLengthMeters() * 2.0),
-            PreviewSchema.round6(profile.bumperHalfWidthMeters() * 2.0),
+            PreviewSchema.round6(profile.bumperLengthMeters() / 2.0),
+            PreviewSchema.round6(profile.bumperWidthMeters() / 2.0),
+            PreviewSchema.round6(profile.bumperLengthMeters()),
+            PreviewSchema.round6(profile.bumperWidthMeters()),
             PreviewSchema.round6(profile.intakeExtensionMeters()),
             PreviewSchema.round6(
-                profile.bumperHalfLengthMeters() + profile.intakeExtensionMeters())),
+                profile.bumperLengthMeters() / 2.0 + profile.intakeExtensionMeters()),
+            profile.config().robot().modulePositionsMeters().stream()
+                .map(p -> PreviewSchema.round6List(new double[] {p.getX(), p.getY()}))
+                .toList()),
         toPoseEntry(startPose),
         sim.waypoints,
         new MathPathEntry(

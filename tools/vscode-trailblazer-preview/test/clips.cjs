@@ -266,7 +266,7 @@ void test('webview: a clip dot shows its label, a click zooms to it, and Fix… 
 	});
 	const planned = clip();
 	const result = {
-		schemaVersion: 2,
+		schemaVersion: 3,
 		autoClass: 'TestAuto',
 		scope: 'WHOLE_AUTO',
 		activeSegmentId: 'WHOLE_AUTO',

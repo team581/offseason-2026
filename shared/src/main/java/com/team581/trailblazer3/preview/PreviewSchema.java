@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -376,7 +377,9 @@ public final class PreviewSchema {
   }
 
   /**
-   * Robot drivebase, 3-inch bumper, and 2026 maximum forward intake extension dimensions in meters.
+   * Robot drivebase, measured bumper, and 2026 maximum forward intake extension dimensions in
+   * meters. {@code modulePositionsMeters} is {@code [x, y]} per module, forward and left of center,
+   * in front left, front right, back left, back right order.
    */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record RobotFootprint(
@@ -387,7 +390,13 @@ public final class PreviewSchema {
       double bumperLengthMeters,
       double bumperWidthMeters,
       double intakeExtensionMeters,
-      double frontIntakeExtentMeters) {}
+      double frontIntakeExtentMeters,
+      List<List<Double>> modulePositionsMeters) {
+    public RobotFootprint {
+      modulePositionsMeters =
+          modulePositionsMeters == null ? ImmutableList.of() : List.copyOf(modulePositionsMeters);
+    }
+  }
 
   /** Sampled pose along the analytical PathBuilder geometry with planned heading. */
   @JsonIgnoreProperties(ignoreUnknown = true)
@@ -468,7 +477,13 @@ public final class PreviewSchema {
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record SweepCell(double x, double y, @Nullable Double alignedSeconds) {}
 
-  /** Timestamped closed-loop simulation sample with speeds, pace heatmap, and slowdown factor. */
+  /**
+   * Timestamped closed-loop simulation sample with speeds, pace heatmap, and slowdown factor.
+   * Achieved and commanded {@code vx}, {@code vy}, and {@code omega} are field-relative. {@code
+   * commandedModules} and {@code achievedModules} are {@code [angle, speed]} per module in front
+   * left, front right, back left, back right order, with robot-relative angles in radians and
+   * speeds in m/s signed along the angle.
+   */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record TrajectorySample(
       double timestampSeconds,
@@ -481,6 +496,9 @@ public final class PreviewSchema {
       double vxMetersPerSec,
       double vyMetersPerSec,
       double omegaRadiansPerSec,
+      double commandedVxMetersPerSec,
+      double commandedVyMetersPerSec,
+      double commandedOmegaRadiansPerSec,
       double commandedSpeedMetersPerSec,
       double achievedSpeedMetersPerSec,
       double maxSpeedMetersPerSec,
@@ -492,8 +510,13 @@ public final class PreviewSchema {
       String status,
       String diagnostic,
       long geometryGeneration,
-      double clearanceMeters) {
+      double clearanceMeters,
+      List<Double> commandedModules,
+      List<Double> achievedModules) {
     public TrajectorySample {
+      commandedModules =
+          commandedModules == null ? ImmutableList.of() : List.copyOf(commandedModules);
+      achievedModules = achievedModules == null ? ImmutableList.of() : List.copyOf(achievedModules);
       requireNonNull(segmentId);
       requireNonNull(limitingFactor);
       requireNonNull(status);
@@ -534,7 +557,7 @@ public final class PreviewSchema {
     }
   }
 
-  public static final int SCHEMA_VERSION = 2;
+  public static final int SCHEMA_VERSION = 3;
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -558,12 +581,21 @@ public final class PreviewSchema {
     }
   }
 
-  /** Rounds a finite double to 6 decimal places for deterministic cross-runner output. */
   public static double round6(double value) {
     if (!Double.isFinite(value)) {
       return 0.0;
     }
     return Math.round(value * 1_000_000.0) / 1_000_000.0;
+  }
+
+  /** Rounds a finite double to 6 decimal places for deterministic cross-runner output. */
+  /** {@link #round6} of each value, as a list for the JSON result. */
+  public static List<Double> round6List(double[] values) {
+    var out = new ArrayList<Double>(values.length);
+    for (double value : values) {
+      out.add(round6(value));
+    }
+    return out;
   }
 
   /** Serializes a {@link PreviewResult} to compact single-line JSON. */

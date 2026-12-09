@@ -9,9 +9,11 @@ import {
 	type DisturbanceEvent,
 	type DisturbanceKind,
 	type PreviewResult,
+	type RobotModel,
 	type SegmentDescriptor,
 	type WaypointEntry,
 	FULL_FIELD_VIEWPORT,
+	applyRobotModel,
 	boundsToViewport,
 	computeAutoCropBounds,
 	computeClipViewport,
@@ -25,6 +27,15 @@ import {
 	wheelZoomFactor,
 	zoomViewportAtCursor,
 } from '../schema.ts';
+import {
+	SWERVE_WIDGET_MARGIN_PX,
+	SWERVE_WIDGET_SIZE_PX,
+	type SwerveWidgetSlot,
+	drawSwerveWidget,
+	pickSwerveWidgetSlot,
+	swerveSpeedScale,
+	swerveWidgetAvoidPoints,
+} from './swerve-widget.ts';
 import {
 	ALIGN_STATE_COLORS,
 	CAMERA_TRANSITION_MS,
@@ -551,6 +562,32 @@ function bootWebview() {
 	let baselineResult: PreviewResult | null = null;
 	let segments: SegmentDescriptor[] = [];
 	let diagnostics: DiagnosticEntry[] = [];
+	/** The worker's diagnostics, before the DogLog robot notes are added. */
+	let workerDiagnostics: DiagnosticEntry[] = [];
+	/** The robot as DogLog Studio's config draws it, or null to draw the Java numbers. */
+	let robotModel: RobotModel | null = null;
+	let robotDiagnostics: DiagnosticEntry[] = [];
+	const drawnCache = new WeakMap<PreviewResult, { model: RobotModel | null; drawn: PreviewResult }>();
+	/** `result` with its footprint drawn from DogLog, cached so each frame draws the same object. */
+	function drawn(result: PreviewResult): PreviewResult;
+	function drawn(result: PreviewResult | null): PreviewResult | null;
+	function drawn(result: PreviewResult | null): PreviewResult | null {
+		if (!result) return null;
+		const hit = drawnCache.get(result);
+		if (hit && hit.model === robotModel) return hit.drawn;
+		const next = applyRobotModel(result, robotModel);
+		drawnCache.set(result, { model: robotModel, drawn: next });
+		return next;
+	}
+	/** Whether the swerve overlay is shown, remembered for the workspace by the extension */
+	let swerveWidgetOn = document.body.dataset.swerveWidget !== 'false';
+	/** The overlay's corner, picked when the path or the settled camera changes */
+	let swerveSlot: SwerveWidgetSlot | null = null;
+	let swerveSlotKey = '';
+	const swerveScaleCache = new WeakMap<PreviewResult, number>();
+	function combineDiagnostics() {
+		diagnostics = [...workerDiagnostics, ...robotDiagnostics];
+	}
 	let stale = false;
 	let pinnedWholeAuto = Boolean(saved?.pinnedWholeAuto);
 	let diffMode = Boolean(saved?.diffMode);
@@ -615,6 +652,8 @@ function bootWebview() {
 	const el = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
 	const canvasStage = el<HTMLElement>('.canvas-stage');
 	const minimap = el<HTMLDivElement>('#field-minimap');
+	const swerveCanvas = el<HTMLCanvasElement>('#swerve-widget');
+	const swerveBtn = el<HTMLButtonElement>('#btn-swerve');
 	const minimapCanvas = el<HTMLCanvasElement>('#minimap-canvas');
 	const minimapOutline = el<HTMLDivElement>('#minimap-outline');
 	const diagStrip = el<HTMLDivElement>('#diagnostics-strip');
@@ -629,6 +668,7 @@ function bootWebview() {
 	const segPopover = el<HTMLDivElement>('#segment-popover');
 	const hudTopLeft = el<HTMLElement>('.hud-top-left');
 	const hudTopRight = el<HTMLElement>('.hud-top-right');
+	const hudBottomLeft = el<HTMLElement>('.hud-bottom-left');
 	const modeCursorBtn = el<HTMLButtonElement>('#mode-cursor');
 	const modeWholeBtn = el<HTMLButtonElement>('#mode-whole');
 	const disturbancesBtn = el<HTMLButtonElement>('#btn-disturbances');
@@ -1406,6 +1446,8 @@ function bootWebview() {
 		modeCursorBtn.setAttribute('aria-pressed', String(!pinnedWholeAuto && selectedSegmentId === null));
 		modeWholeBtn.setAttribute('aria-pressed', String(pinnedWholeAuto));
 		diffBtn.setAttribute('aria-pressed', String(diffMode));
+		swerveBtn.setAttribute('aria-pressed', String(swerveWidgetOn));
+		swerveBtn.title = swerveWidgetOn ? 'Hide swerve modules' : 'Show swerve modules';
 		setPlayButtonState(timeline.isPlaying());
 		updateFitButtonState();
 		exportVideoBtn.disabled = exportingVideo || !currentResult || currentResult.trajectory.length === 0;
@@ -1763,8 +1805,8 @@ function bootWebview() {
 		}
 
 		lastTransform = renderFieldCanvas(fieldCanvas!, {
-			result: currentResult,
-			baselineResult,
+			result: drawn(currentResult),
+			baselineResult: drawn(baselineResult),
 			diffMode,
 			disturbances,
 			selectedDisturbanceId,
@@ -1787,6 +1829,7 @@ function bootWebview() {
 			autofixPreview: previewCandidate,
 		});
 		renderMinimap(vp);
+		renderSwerveWidget(vp, revealProgress);
 		renderTimelineCanvas(timelineCanvas!, {
 			result: currentResult,
 			hoveredTimeSeconds: timeline.hoveredTimeSeconds,
@@ -1796,6 +1839,109 @@ function bootWebview() {
 		if (camera.isTransitioning() || revealActive || timeline.isPlaying() || activeWaypointIndex !== null) {
 			scheduleFrame();
 		}
+	}
+
+	/**
+	 * Draws the swerve overlay at the cursor. Its corner is picked again only once the camera has settled on a new
+	 * view or the path changed, never while playing, so it does not jump under the pointer.
+	 */
+	function renderSwerveWidget(vp: CameraViewport, revealProgress: number) {
+		const result = drawn(currentResult);
+		const transform = lastTransform;
+		if (!swerveWidgetOn || !result || !transform || result.trajectory.length === 0) {
+			swerveCanvas.hidden = true;
+			return;
+		}
+		const settled =
+			!camera.isTransitioning() && !zoomActive && canvasStage.dataset.panning !== 'true' && !timeline.isPlaying();
+		const key = `${resultIdentity(result)}|${vp.centerX.toFixed(3)},${vp.centerY.toFixed(3)},${vp.spanX.toFixed(3)},${vp.spanY.toFixed(3)}|${transform.widthCssPx}x${transform.heightCssPx}|${viewRotation()}`;
+		if (!swerveSlot || (settled && key !== swerveSlotKey)) {
+			swerveSlot = pickSwerveSlot(result, transform);
+			swerveSlotKey = key;
+		}
+		if (!swerveSlot) {
+			swerveCanvas.hidden = true;
+			return;
+		}
+		const displayTime =
+			revealProgress < 1
+				? result.totalDurationSeconds * revealProgress
+				: (timeline.activeTimeSeconds() ?? result.totalDurationSeconds);
+		const sample = sampleTrajectoryAtTime(result.trajectory, displayTime);
+		if (!sample) {
+			swerveCanvas.hidden = true;
+			return;
+		}
+		swerveCanvas.hidden = false;
+		swerveCanvas.style.left = `${swerveSlot.x}px`;
+		swerveCanvas.style.top = `${swerveSlot.y}px`;
+		const dpr = window.devicePixelRatio || 1;
+		const backing = Math.round(SWERVE_WIDGET_SIZE_PX * dpr);
+		if (swerveCanvas.width !== backing || swerveCanvas.height !== backing) {
+			swerveCanvas.width = backing;
+			swerveCanvas.height = backing;
+		}
+		const ctx = swerveCanvas.getContext('2d');
+		if (!ctx) return;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, SWERVE_WIDGET_SIZE_PX, SWERVE_WIDGET_SIZE_PX);
+		let maxSpeed = swerveScaleCache.get(result);
+		if (maxSpeed === undefined) {
+			maxSpeed = swerveSpeedScale(result);
+			swerveScaleCache.set(result, maxSpeed);
+		}
+		drawSwerveWidget(ctx, 0, 0, SWERVE_WIDGET_SIZE_PX, {
+			sample,
+			footprint: result.robotFootprint,
+			maxSpeed,
+			viewRotationRadians: viewRotation(),
+		});
+	}
+
+	const resultIds = new WeakMap<PreviewResult, number>();
+	let nextResultId = 1;
+	function resultIdentity(result: PreviewResult): number {
+		let id = resultIds.get(result);
+		if (id === undefined) {
+			id = nextResultId++;
+			resultIds.set(result, id);
+		}
+		return id;
+	}
+
+	/** The corner whose overlay square covers the least of the path and robot, below the top bars and above the status */
+	function pickSwerveSlot(result: PreviewResult, transform: ScreenTransform): SwerveWidgetSlot | null {
+		const w = transform.widthCssPx;
+		const h = transform.heightCssPx;
+		const size = SWERVE_WIDGET_SIZE_PX;
+		const m = SWERVE_WIDGET_MARGIN_PX;
+		const stage = canvasStage.getBoundingClientRect();
+		const below = (hud: HTMLElement) => {
+			const box = hud.getBoundingClientRect();
+			return box.height > 0 ? box.top + box.height - stage.top + 6 : m;
+		};
+		const above = (hud: HTMLElement) => {
+			const box = hud.getBoundingClientRect();
+			return box.height > 0 ? box.top - stage.top - 6 - size : h - m - size;
+		};
+		const right = w - m - size;
+		const corners: SwerveWidgetSlot[] = [
+			{ corner: 'bottom-right', x: right, y: h - m - size },
+			{ corner: 'top-right', x: right, y: below(hudTopRight) },
+			{ corner: 'top-left', x: m, y: below(hudTopLeft) },
+			{ corner: 'bottom-left', x: m, y: above(hudBottomLeft) },
+		];
+		const slots = corners.filter((slot) => slot.x >= 0 && slot.y >= 0 && slot.y + size <= h);
+		if (slots.length === 0) return null;
+		const rotation = transform.rotationRadians;
+		const c = Math.cos(rotation);
+		const s = Math.sin(rotation);
+		const toScreen = (fx: number, fy: number) => {
+			const dx = transform.toScreenX(fx) - w / 2;
+			const dy = transform.toScreenY(fy) - h / 2;
+			return { x: w / 2 + dx * c - dy * s, y: h / 2 + dx * s + dy * c };
+		};
+		return pickSwerveWidgetSlot(slots, swerveWidgetAvoidPoints(result, toScreen), size);
 	}
 
 	/** Shows the zoom box while zoomActive and part of the field is out of view, with an outline of what the canvas shows */
@@ -1808,7 +1954,7 @@ function bootWebview() {
 		minimap.dataset.visible = String(visible);
 		if (!visible) return;
 		renderFieldCanvas(minimapCanvas, {
-			result: currentResult,
+			result: drawn(currentResult),
 			viewport: FULL_FIELD_VIEWPORT,
 			revealProgress: 1,
 			activeTimeSeconds: timeline.activeTimeSeconds(),
@@ -1829,6 +1975,8 @@ function bootWebview() {
 			zoomActiveTimer = null;
 			zoomActive = false;
 			minimap.dataset.visible = 'false';
+			// The camera has settled: the swerve overlay may pick a new corner.
+			scheduleFrame();
 		}, ZOOM_ACTIVE_MS);
 	}
 
@@ -2067,6 +2215,13 @@ function bootWebview() {
 		persistState();
 		vscode?.postMessage({ type: 'setMode', pinnedWholeAuto: true, segmentId: null });
 	};
+	swerveBtn.onclick = () => {
+		swerveWidgetOn = !swerveWidgetOn;
+		vscode?.postMessage({ type: 'setSwerveWidget', visible: swerveWidgetOn });
+		updateControlsUI();
+		scheduleFrame();
+	};
+
 	diffBtn.onclick = () => {
 		diffMode = !diffMode;
 		updateControlsUI();
@@ -2802,6 +2957,8 @@ function bootWebview() {
 				sourceRevision?: number;
 				segmentId?: string | null;
 				diagnostics?: DiagnosticEntry[];
+				robotModel?: RobotModel | null;
+				robotDiagnostics?: DiagnosticEntry[];
 				segments?: SegmentDescriptor[];
 				lastResult?: unknown;
 				align?: Partial<AlignOptions>;
@@ -2820,6 +2977,15 @@ function bootWebview() {
 
 			if (msg.type === 'triggerVideoExport') {
 				triggerExportVideo();
+				return;
+			}
+
+			if (msg.type === 'robotModel') {
+				robotModel = msg.robotModel ?? null;
+				robotDiagnostics = msg.robotDiagnostics ?? [];
+				combineDiagnostics();
+				updateControlsUI();
+				scheduleFrame();
 				return;
 			}
 
@@ -2845,12 +3011,13 @@ function bootWebview() {
 						const startedAt = performance.now();
 						const outcome = await exportPathVideo(
 							{
-								result: currentResult,
-								baselineResult,
+								result: drawn(currentResult),
+								baselineResult: drawn(baselineResult),
 								diffMode,
 								disturbances,
 								fieldImage: fieldImageFor(currentResult),
 								includeTelemetry: videoTelemetry,
+								swerveWidgetCorner: swerveWidgetOn ? (swerveSlot?.corner ?? 'bottom-right') : null,
 							},
 							targetFormat,
 							async (framesBase64, fps) => {
@@ -2944,7 +3111,8 @@ function bootWebview() {
 				hasInitializedCamera = false;
 				selectedSegmentId = null;
 				segments = [];
-				diagnostics = [];
+				diagnostics = workerDiagnostics = robotDiagnostics = [];
+				robotModel = null;
 				stale = false;
 				updateControlsUI();
 				updateTelemetryUI();
@@ -3008,7 +3176,10 @@ function bootWebview() {
 					diffMode = msg.diffMode;
 				}
 				segments = parsed.segments;
-				diagnostics = msg.diagnostics ?? parsed.diagnostics;
+				workerDiagnostics = msg.diagnostics ?? parsed.diagnostics;
+				robotModel = msg.robotModel ?? null;
+				robotDiagnostics = msg.robotDiagnostics ?? [];
+				combineDiagnostics();
 				if (focusedClip) {
 					const still = findMatchingClip(parsed, focusedClip);
 					focusedClip = still;
@@ -3087,7 +3258,10 @@ function bootWebview() {
 				sourceRevision = msg.sourceRevision;
 				stale = true;
 				renderClipCard();
-				if (msg.diagnostics) diagnostics = msg.diagnostics;
+				if (msg.diagnostics) {
+					workerDiagnostics = msg.diagnostics;
+					combineDiagnostics();
+				}
 				if (msg.segments) segments = msg.segments;
 				if (!currentResult && msg.lastResult) {
 					try {

@@ -172,6 +172,19 @@ body {
 	}
 }
 
+/* Swerve modules at the cursor, after DogLog Studio's swerve widget; placed in the emptiest corner by script. */
+.swerve-widget {
+	position: absolute;
+	z-index: 8;
+	width: 120px;
+	height: 120px;
+	border-radius: 8px;
+	pointer-events: none;
+	box-shadow:
+		0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent),
+		0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
 .hud-anchor {
 	position: absolute;
 	z-index: 10;
@@ -529,6 +542,12 @@ body {
 .diag-pill[data-severity='WARNING'] {
 	background: var(--warn-bg);
 	color: var(--warn-fg);
+}
+
+.diag-pill[data-severity='INFO'] {
+	background: var(--vscode-badge-background, rgba(128, 128, 128, 0.2));
+	color: var(--vscode-badge-foreground, inherit);
+	font-weight: 500;
 }
 
 .badge {

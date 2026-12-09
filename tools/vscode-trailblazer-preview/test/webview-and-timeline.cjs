@@ -29,6 +29,7 @@ void test('webview template has no PIN word badge, includes Diff and timeline co
 		script: 'https://vscode-resource.test/preview".bundle.js',
 		fieldImage: 'https://vscode-resource.test/field.png',
 		fieldImage2025: 'https://vscode-resource.test/field-2025.png',
+		swerveWidget: 'false',
 	});
 
 	assert.match(html, /script-src 'nonce-nonce-123'/);
@@ -43,6 +44,9 @@ void test('webview template has no PIN word badge, includes Diff and timeline co
 	assert.match(html, /id="btn-diff"/);
 	assert.match(html, /id="diff-delta-badge"/);
 	assert.match(html, /id="btn-play"/);
+	assert.match(html, /data-swerve-widget="false"/);
+	assert.match(html, /id="btn-swerve"/);
+	assert.match(html, /id="swerve-widget"/);
 	assert.match(html, /id="btn-speed"/);
 	assert.match(html, /id="btn-cursor-time"/);
 	assert.match(html, /id="timeline-slider"/);
@@ -285,7 +289,7 @@ void test('timeline bar webview supports scroll-to-scrub, pointer drag, fault do
 	});
 
 	const sampleResult = {
-		schemaVersion: 2,
+		schemaVersion: 3,
 		clips: [],
 		autoClass: 'TestAuto',
 		scope: 'WHOLE_AUTO',

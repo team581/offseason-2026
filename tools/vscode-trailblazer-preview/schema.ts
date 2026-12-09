@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface PointEntry {
 	x: number;
@@ -52,6 +52,31 @@ export interface RobotFootprint {
 	bumperWidthMeters: number;
 	intakeExtensionMeters: number;
 	frontIntakeExtentMeters: number;
+	/** `[x, y]` per module, forward and left of center: front left, front right, back left, back right. */
+	modulePositionsMeters?: [number, number][];
+	/**
+	 * Bands drawn past the bumper at full extension, from DogLog Studio's robot config. Set only by the
+	 * webview; when absent the Java intake extension is drawn on the front.
+	 */
+	extensions?: RobotExtension[];
+}
+
+export type RobotSide = 'front' | 'back' | 'left' | 'right';
+
+/** A sliding part drawn as a band past one side of the bumper, as deep as its travel. */
+export interface RobotExtension {
+	name: string;
+	side: RobotSide;
+	depthMeters: number;
+}
+
+/** The robot as DogLog Studio's config (`doglog.jsonc`) describes it, for drawing only. */
+export interface RobotModel {
+	/** The DogLog robot entry's name. */
+	name: string;
+	lengthMeters: number;
+	widthMeters: number;
+	extensions: RobotExtension[];
 }
 
 export interface WaypointEntry {
@@ -173,6 +198,9 @@ export interface TrajectorySample {
 	vxMetersPerSec: number;
 	vyMetersPerSec: number;
 	omegaRadiansPerSec: number;
+	commandedVxMetersPerSec: number;
+	commandedVyMetersPerSec: number;
+	commandedOmegaRadiansPerSec: number;
 	commandedSpeedMetersPerSec: number;
 	achievedSpeedMetersPerSec: number;
 	maxSpeedMetersPerSec: number;
@@ -185,6 +213,12 @@ export interface TrajectorySample {
 	diagnostic: string;
 	geometryGeneration?: number;
 	clearanceMeters?: number;
+	/**
+	 * `[angle, speed]` per module (front left, front right, back left, back right): robot-relative
+	 * radians and m/s signed along the angle.
+	 */
+	commandedModules: number[];
+	achievedModules: number[];
 }
 
 export interface PassedMarkerEntry {
@@ -267,7 +301,7 @@ export interface AutofixResponse {
 }
 
 export interface DiagnosticEntry {
-	severity: 'ERROR' | 'WARNING';
+	severity: 'ERROR' | 'WARNING' | 'INFO';
 	code: string;
 	message: string;
 	segmentId: string | null;
@@ -851,6 +885,9 @@ export function interpolateTrajectoryAtTime(
 		vxMetersPerSec: lerp(prev.vxMetersPerSec, next.vxMetersPerSec),
 		vyMetersPerSec: lerp(prev.vyMetersPerSec, next.vyMetersPerSec),
 		omegaRadiansPerSec: lerp(prev.omegaRadiansPerSec, next.omegaRadiansPerSec),
+		commandedVxMetersPerSec: lerp(prev.commandedVxMetersPerSec, next.commandedVxMetersPerSec),
+		commandedVyMetersPerSec: lerp(prev.commandedVyMetersPerSec, next.commandedVyMetersPerSec),
+		commandedOmegaRadiansPerSec: lerp(prev.commandedOmegaRadiansPerSec, next.commandedOmegaRadiansPerSec),
 		commandedSpeedMetersPerSec: lerp(prev.commandedSpeedMetersPerSec, next.commandedSpeedMetersPerSec),
 		achievedSpeedMetersPerSec: lerp(prev.achievedSpeedMetersPerSec, next.achievedSpeedMetersPerSec),
 		maxSpeedMetersPerSec: lerp(prev.maxSpeedMetersPerSec, next.maxSpeedMetersPerSec),
@@ -859,5 +896,27 @@ export function interpolateTrajectoryAtTime(
 		heatmapNormalized: lerp(prev.heatmapNormalized, next.heatmapNormalized),
 		progressMeters: lerp(prev.progressMeters, next.progressMeters),
 		clearanceMeters,
+	};
+}
+
+/**
+ * The result with its footprint drawn from DogLog Studio's robot config: bumper size and extension bands.
+ * Trailblazer's own numbers stay in the worker; this only changes what is drawn.
+ */
+export function applyRobotModel(result: PreviewResult, model: RobotModel | null): PreviewResult {
+	if (!model) return result;
+	const halfL = model.lengthMeters / 2;
+	const front = model.extensions.filter((e) => e.side === 'front').reduce((m, e) => Math.max(m, e.depthMeters), 0);
+	return {
+		...result,
+		robotFootprint: {
+			...result.robotFootprint,
+			halfLengthMeters: halfL,
+			halfWidthMeters: model.widthMeters / 2,
+			bumperLengthMeters: model.lengthMeters,
+			bumperWidthMeters: model.widthMeters,
+			frontIntakeExtentMeters: halfL + front,
+			extensions: model.extensions,
+		},
 	};
 }

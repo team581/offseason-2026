@@ -11,5 +11,5 @@
 		"allowImportingTsExtensions": true,
 		"noEmit": true
 	},
-	"include": ["extension.ts", "project.ts", "schema.ts", "worker.ts", "webview.ts"]
+	"include": ["extension.ts", "project.ts", "robot-config.ts", "schema.ts", "worker.ts", "webview.ts"]
 }

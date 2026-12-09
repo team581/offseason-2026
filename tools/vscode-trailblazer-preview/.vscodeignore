@@ -6,8 +6,7 @@ tsconfig.webview.json
 test/**
 *.vsix
 *.vsix.sha256
-media/preview.ts
-media/renderer.ts
+media/*.ts
 project.ts
 schema.ts
 worker.ts

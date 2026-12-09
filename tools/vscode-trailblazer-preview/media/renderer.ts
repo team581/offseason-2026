@@ -1360,16 +1360,9 @@ export function drawRobotFootprintWithIntake(
 
 	ctx.save();
 
-	// 1. Forward (+X) 2026 max intake extension box
-	if (frontIntakeX > halfL + 1e-3) {
-		const intakeCorners = [
-			toWorld(frontIntakeX, wheelHalfY),
-			toWorld(halfL, wheelHalfY),
-			toWorld(halfL, -wheelHalfY),
-			toWorld(frontIntakeX, -wheelHalfY),
-		];
+	const fillBand = (corners: { wx: number; wy: number }[]) => {
 		ctx.beginPath();
-		intakeCorners.forEach((c, idx) => {
+		corners.forEach((c, idx) => {
 			const sx = transform.toScreenX(c.wx);
 			const sy = transform.toScreenY(c.wy);
 			if (idx === 0) ctx.moveTo(sx, sy);
@@ -1388,9 +1381,35 @@ export function drawRobotFootprintWithIntake(
 			ctx.fill();
 			ctx.stroke();
 		}
+	};
+
+	// 1. Extensions at full travel: DogLog's sliding parts as full-width bands past the bumper, or
+	// without DogLog the Java front intake extension.
+	if (footprint.extensions) {
+		for (const ext of footprint.extensions) {
+			if (ext.depthMeters <= 1e-3) continue;
+			if (ext.side === 'front' || ext.side === 'back') {
+				const sign = ext.side === 'front' ? 1 : -1;
+				const near = sign * halfL;
+				const far = sign * (halfL + ext.depthMeters);
+				fillBand([toWorld(far, halfW), toWorld(near, halfW), toWorld(near, -halfW), toWorld(far, -halfW)]);
+			} else {
+				const sign = ext.side === 'left' ? 1 : -1;
+				const near = sign * halfW;
+				const far = sign * (halfW + ext.depthMeters);
+				fillBand([toWorld(halfL, far), toWorld(halfL, near), toWorld(-halfL, near), toWorld(-halfL, far)]);
+			}
+		}
+	} else if (frontIntakeX > halfL + 1e-3) {
+		fillBand([
+			toWorld(frontIntakeX, wheelHalfY),
+			toWorld(halfL, wheelHalfY),
+			toWorld(halfL, -wheelHalfY),
+			toWorld(frontIntakeX, -wheelHalfY),
+		]);
 	}
 
-	// 2. Main chassis + 3-inch bumper perimeter rectangle
+	// 2. Main chassis + bumper perimeter rectangle
 	const bumperCorners = [
 		toWorld(halfL, halfW),
 		toWorld(-halfL, halfW),

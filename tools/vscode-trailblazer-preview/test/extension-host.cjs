@@ -55,6 +55,12 @@ void test('extension host gates on workspace trust, opens split pane with ViewCo
 			},
 			onDidChangeTextDocument: () => ({ dispose() {} }),
 			onDidSaveTextDocument: () => ({ dispose() {} }),
+			createFileSystemWatcher: () => ({
+				onDidChange: () => ({ dispose() {} }),
+				onDidCreate: () => ({ dispose() {} }),
+				onDidDelete: () => ({ dispose() {} }),
+				dispose() {},
+			}),
 			openTextDocument: async (p) => ({ lineCount: 200, uri: { fsPath: p } }),
 		},
 		window: {
@@ -214,6 +220,12 @@ void test('extension host applies a checked autofix as one edit, highlights it, 
 			onDidGrantWorkspaceTrust: () => ({ dispose() {} }),
 			onDidChangeTextDocument: () => ({ dispose() {} }),
 			onDidSaveTextDocument: () => ({ dispose() {} }),
+			createFileSystemWatcher: () => ({
+				onDidChange: () => ({ dispose() {} }),
+				onDidCreate: () => ({ dispose() {} }),
+				onDidDelete: () => ({ dispose() {} }),
+				dispose() {},
+			}),
 			openTextDocument: async () => doc,
 			applyEdit: async (edit) => {
 				for (const e of edit.edits) {

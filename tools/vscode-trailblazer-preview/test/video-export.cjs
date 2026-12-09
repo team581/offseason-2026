@@ -20,11 +20,13 @@ const {
 	renderVideoFrame,
 	renderVideoStaticLayer,
 	uint8ArrayToBase64,
+	videoSwerveWidgetSlot,
+	VIDEO_SWERVE_WIDGET_SIZE,
 } = require('../media/video-export.ts');
 
 function makeSampleResult(overrides = {}) {
 	return {
-		schemaVersion: 2,
+		schemaVersion: 3,
 		clips: [],
 		autoClass: 'RightTrenchAuto',
 		scope: 'SEGMENT',
@@ -191,6 +193,8 @@ function makeMockCanvasContext() {
 		quadraticCurveTo() {},
 		arc() {},
 		rect() {},
+		arcTo() {},
+		rotate() {},
 		clip() {},
 		fill() {},
 		stroke() {},
@@ -289,6 +293,39 @@ void test('video export helpers compute fast plans, viewports, filenames, and re
 	const { ctx: cleanCtx, drawnTexts: cleanTexts } = makeMockCanvasContext();
 	renderVideoFrame(cleanCtx, {}, tf, { ...renderCtx, includeTelemetry: false }, cleanPlan, 2.0);
 	assert.equal(cleanTexts.length, 0);
+
+	// The swerve overlay is drawn in its preview corner only when it is shown
+	const { ctx: widgetCtx, drawnTexts: widgetTexts } = makeMockCanvasContext();
+	renderVideoFrame(
+		widgetCtx,
+		{},
+		tf,
+		{ ...renderCtx, includeTelemetry: false, swerveWidgetCorner: 'bottom-right' },
+		cleanPlan,
+		2.0,
+	);
+	assert.deepEqual(widgetTexts.map((d) => d.text).sort(), ['BL', 'BR', 'FL', 'FR']);
+	const slot = videoSwerveWidgetSlot('bottom-right', cleanPlan, false);
+	assert.ok(widgetTexts.every((d) => d.x > slot.x && d.x < slot.x + VIDEO_SWERVE_WIDGET_SIZE));
+	assert.ok(widgetTexts.every((d) => d.y > slot.y && d.y < slot.y + VIDEO_SWERVE_WIDGET_SIZE));
+	const { ctx: hiddenCtx, drawnTexts: hiddenTexts } = makeMockCanvasContext();
+	renderVideoFrame(
+		hiddenCtx,
+		{},
+		tf,
+		{ ...renderCtx, includeTelemetry: false, swerveWidgetCorner: null },
+		cleanPlan,
+		2.0,
+	);
+	assert.equal(hiddenTexts.length, 0);
+
+	// Top corners sit below the telemetry pills, bottom corners above the footer
+	const topLeft = videoSwerveWidgetSlot('top-left', shortPlan, true);
+	const topRight = videoSwerveWidgetSlot('top-right', shortPlan, true);
+	const bottomLeft = videoSwerveWidgetSlot('bottom-left', shortPlan, true);
+	assert.ok(topLeft.y > 60 && topRight.y >= 56);
+	assert.equal(bottomLeft.y + VIDEO_SWERVE_WIDGET_SIZE, shortPlan.stageHeight - 16);
+	assert.equal(topRight.x + VIDEO_SWERVE_WIDGET_SIZE, shortPlan.width - 16);
 
 	// Base64 roundtrip
 	const sampleBytes = new Uint8Array([0, 1, 2, 250, 255]);
@@ -584,6 +621,12 @@ void test('webview export button and extension host export command wire up end-t
 			onDidGrantWorkspaceTrust: () => ({ dispose() {} }),
 			onDidChangeTextDocument: () => ({ dispose() {} }),
 			onDidSaveTextDocument: () => ({ dispose() {} }),
+			createFileSystemWatcher: () => ({
+				onDidChange: () => ({ dispose() {} }),
+				onDidCreate: () => ({ dispose() {} }),
+				onDidDelete: () => ({ dispose() {} }),
+				dispose() {},
+			}),
 			openTextDocument: async (p) => ({ lineCount: 200, uri: { fsPath: p } }),
 		},
 		window: {

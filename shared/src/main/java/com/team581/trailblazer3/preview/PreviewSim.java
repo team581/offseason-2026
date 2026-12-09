@@ -151,7 +151,7 @@ final class PreviewSim {
   final double dt;
   private final boolean recording;
   private final Runnable checkCancelled;
-  private final double responseAlpha;
+  private final SwervePlant plant;
 
   private final List<WaypointSpan> waypointSpans;
   final List<DiagnosticEntry> diagnostics;
@@ -224,7 +224,7 @@ final class PreviewSim {
     this.checkCancelled = checkCancelled;
     this.waypointSpans =
         recording ? SourceSpanAnalyzer.waypointSpans(sourceText) : ImmutableList.of();
-    responseAlpha = -Math.expm1(-dt / profile.config().carpet().driveResponseLagSeconds());
+    plant = new SwervePlant(profile.config(), dt);
     int n = this.disturbances.size();
     eventStarted = new boolean[n];
     eventFinished = new boolean[n];
@@ -237,7 +237,9 @@ final class PreviewSim {
     pushFieldDOmegaDeg = new double[n];
   }
 
-  private void applyPushes(double tickStart, double tickEnd) {
+  /** Returns whether any push changed the robot's speed this loop. */
+  private boolean applyPushes(double tickStart, double tickEnd) {
+    boolean pushed = false;
     for (int d = 0; d < disturbances.size(); d++) {
       DisturbanceEvent ev = disturbances.get(d);
       if (!"PUSH".equalsIgnoreCase(ev.kind()) || eventFinished[d]) {
@@ -266,6 +268,7 @@ final class PreviewSim {
         pushFieldDOmegaDeg[d] = ev.dOmegaDegreesPerSec();
       }
       double frac = overlap / pushDuration;
+      pushed = true;
       speeds =
           new ChassisSpeeds(
               speeds.vxMetersPerSecond + frac * pushFieldDvx[d],
@@ -281,6 +284,7 @@ final class PreviewSim {
         recordPush(ev.id(), pushStart, pushEnd, d);
       }
     }
+    return pushed;
   }
 
   private void applyVisionJumps() {
@@ -476,20 +480,16 @@ final class PreviewSim {
 
   /** Moves the plant one loop toward {@code command}, then applies pushes and advances time. */
   void advance(ChassisSpeeds command) {
-    speeds =
-        new ChassisSpeeds(
-            speeds.vxMetersPerSecond
-                + responseAlpha * (command.vxMetersPerSecond - speeds.vxMetersPerSecond),
-            speeds.vyMetersPerSecond
-                + responseAlpha * (command.vyMetersPerSecond - speeds.vyMetersPerSecond),
-            speeds.omegaRadiansPerSecond
-                + responseAlpha * (command.omegaRadiansPerSecond - speeds.omegaRadiansPerSecond));
+    plant.step(command, pose.getRotation());
+    speeds = plant.fieldSpeeds(pose.getRotation());
     pose =
         new Pose2d(
             pose.getX() + speeds.vxMetersPerSecond * dt,
             pose.getY() + speeds.vyMetersPerSecond * dt,
             pose.getRotation().plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * dt)));
-    applyPushes(simTime, simTime + dt);
+    if (applyPushes(simTime, simTime + dt)) {
+      plant.match(speeds, pose.getRotation());
+    }
     simTime += dt;
     if (active != null) {
       active.elapsed += dt;
@@ -522,6 +522,7 @@ final class PreviewSim {
               speeds.vxMetersPerSecond + deltaVel.getX(),
               speeds.vyMetersPerSecond + deltaVel.getY(),
               speeds.omegaRadiansPerSecond + Math.toRadians(ev.dOmegaDegreesPerSec()));
+      plant.match(speeds, pose.getRotation());
       if (recording) {
         appliedDisturbances.add(
             new AppliedDisturbanceEntry(
@@ -758,7 +759,8 @@ final class PreviewSim {
     applyVisionJumps();
 
     var current = active;
-    TickResult tick = current != null ? current.follower.update(simTime, pose, speeds) : IDLE;
+    TickResult tick =
+        current != null ? current.follower.update(simTime, pose, speeds, plant.angles()) : IDLE;
     String segId = current != null ? current.segment.id() : idleSegmentId;
     int segIdx = current != null ? current.index : idleSegmentIndex;
     long gen = tick.geometryGeneration();
@@ -823,6 +825,10 @@ final class PreviewSim {
       limiterCounts.merge(tick.limitingFactor(), 1, Integer::sum);
     }
 
+    var commandedModules = new double[2 * plant.moduleCount()];
+    var achievedModules = new double[2 * plant.moduleCount()];
+    plant.commanded(cmd, pose.getRotation(), commandedModules);
+    plant.states(achievedModules);
     double pace = 1.0 / Math.max(0.15, achSpeed);
     double heatmapNorm = MathUtil.clamp(achSpeed / maxSpeed, 0.0, 1.0);
     trajectory.add(
@@ -837,6 +843,9 @@ final class PreviewSim {
             PreviewSchema.round6(speeds.vxMetersPerSecond),
             PreviewSchema.round6(speeds.vyMetersPerSecond),
             PreviewSchema.round6(speeds.omegaRadiansPerSecond),
+            PreviewSchema.round6(cmd.vxMetersPerSecond),
+            PreviewSchema.round6(cmd.vyMetersPerSecond),
+            PreviewSchema.round6(cmd.omegaRadiansPerSecond),
             PreviewSchema.round6(cmdSpeed),
             PreviewSchema.round6(achSpeed),
             PreviewSchema.round6(maxSpeed),
@@ -848,7 +857,9 @@ final class PreviewSim {
             tick.status().name(),
             tick.diagnostic(),
             gen,
-            PreviewSchema.round6(clearanceMeters)));
+            PreviewSchema.round6(clearanceMeters),
+            PreviewSchema.round6List(commandedModules),
+            PreviewSchema.round6List(achievedModules)));
 
     if (current == null) {
       return tick;

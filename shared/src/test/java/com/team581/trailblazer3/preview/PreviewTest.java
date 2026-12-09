@@ -342,10 +342,14 @@ final class PreviewTest {
     assertThat(decoded.totalDurationSeconds()).isGreaterThan(0.1);
     assertEquals(22.0 * 0.0254, decoded.robotFootprint().wheelBaseMeters(), 1e-5);
     assertEquals(23.5 * 0.0254, decoded.robotFootprint().trackWidthMeters(), 1e-5);
-    assertEquals(28.0 * 0.0254, decoded.robotFootprint().bumperLengthMeters(), 1e-5);
-    assertEquals(29.5 * 0.0254, decoded.robotFootprint().bumperWidthMeters(), 1e-5);
+    assertEquals(0.8312, decoded.robotFootprint().bumperLengthMeters(), 1e-5);
+    assertEquals(0.8817, decoded.robotFootprint().bumperWidthMeters(), 1e-5);
     assertEquals(11.8 * 0.0254, decoded.robotFootprint().intakeExtensionMeters(), 1e-5);
-    assertEquals(25.8 * 0.0254, decoded.robotFootprint().frontIntakeExtentMeters(), 1e-5);
+    assertEquals(
+        0.8312 / 2 + 11.8 * 0.0254, decoded.robotFootprint().frontIntakeExtentMeters(), 1e-5);
+    assertThat(decoded.robotFootprint().modulePositionsMeters()).hasSize(4);
+    assertThat(decoded.trajectory().get(0).commandedModules()).hasSize(8);
+    assertThat(decoded.trajectory().get(0).achievedModules()).hasSize(8);
 
     String badVersionJson =
         json.replace("\"schemaVersion\":" + PreviewSchema.SCHEMA_VERSION, "\"schemaVersion\":999");

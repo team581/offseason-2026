@@ -27,6 +27,7 @@ import {
 	drawWaypointGlyph,
 	drawWaypointPolyline,
 } from './renderer.ts';
+import { type SwerveWidgetCorner, drawSwerveWidget, swerveSpeedScale } from './swerve-widget.ts';
 
 export const VIDEO_WIDTH = 1280;
 export const VIDEO_HEIGHT = 720;
@@ -52,7 +53,12 @@ export interface VideoRenderContext {
 	disturbances: readonly DisturbanceEvent[];
 	fieldImage: HTMLImageElement | null;
 	includeTelemetry: boolean;
+	/** The swerve overlay's corner in the preview, or null when it is hidden */
+	swerveWidgetCorner?: SwerveWidgetCorner | null;
 }
+
+/** The swerve overlay's side in exported frames. */
+export const VIDEO_SWERVE_WIDGET_SIZE = 150;
 
 export interface VideoExportOutcome {
 	format: 'mp4' | 'webm';
@@ -259,12 +265,39 @@ export function renderVideoFrame(
 
 	ctx.restore(); // end field clip
 
+	if (context.swerveWidgetCorner && sample) {
+		const slot = videoSwerveWidgetSlot(context.swerveWidgetCorner, plan, includeTelemetry);
+		drawSwerveWidget(ctx, slot.x, slot.y, VIDEO_SWERVE_WIDGET_SIZE, {
+			sample,
+			footprint,
+			maxSpeed: swerveSpeedScale(result),
+		});
+	}
+
 	if (includeTelemetry) {
 		drawCornerTelemetryHud(ctx, result, baselineResult, diffMode, sample, recentMarkers[0] ?? null, plan.width);
 		drawVideoTimelineFooter(ctx, result, disturbances, t, plan);
 	}
 
 	ctx.restore();
+}
+
+/** Where the swerve overlay goes in a frame: the preview's corner, clear of the telemetry pills and footer. */
+export function videoSwerveWidgetSlot(
+	corner: SwerveWidgetCorner,
+	plan: Pick<VideoExportPlan, 'width' | 'stageHeight'>,
+	includeTelemetry: boolean,
+): { x: number; y: number } {
+	const size = VIDEO_SWERVE_WIDGET_SIZE;
+	const margin = 16;
+	const left = corner.endsWith('left');
+	const top = corner.startsWith('top');
+	// The top-left pill can carry a marker toast below it.
+	const topY = includeTelemetry ? (left ? 96 : 60) : margin;
+	return {
+		x: left ? margin : plan.width - margin - size,
+		y: top ? topY : plan.stageHeight - margin - size,
+	};
 }
 
 function findRecentMarkers(

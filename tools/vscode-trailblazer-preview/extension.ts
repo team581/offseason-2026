@@ -26,12 +26,15 @@ import {
 	type PreviewResult,
 	type SegmentDescriptor,
 } from './schema';
+import { DOGLOG_CONFIG_FILE, compareRobotModel, readRobotModel } from './robot-config';
 import { renderWebview } from './webview';
 import { WarmPreviewWorkerClient } from './worker';
 
 const DISTURBANCE_STORAGE_KEY = 'trailblazer.preview.disturbancesByFile';
 const ALIGN_OPTIONS_STORAGE_KEY = 'trailblazer.preview.alignOptions';
 const VIDEO_EXPORT_DIR_KEY = 'trailblazer.preview.lastVideoExportDir';
+/** Whether the swerve overlay is shown; on unless the user hid it in this workspace. */
+const SWERVE_WIDGET_KEY = 'trailblazer.preview.swerveWidget';
 
 let ffmpegCheckPromise: Promise<boolean> | null = null;
 
@@ -547,6 +550,24 @@ export function activate(context: vscode.ExtensionContext) {
 		return { result: null, kind: null };
 	}
 
+	/**
+	 * The robot as `doglog.jsonc` draws it, with info notes and the mismatch warning against the
+	 * result's Java numbers. Read fresh each time: the file is small and DogLog edits it directly.
+	 */
+	function robotModelMessage(session: PanelSession, result: PreviewResult) {
+		let text: string | null = null;
+		try {
+			text = readFileSync(path.join(session.workspaceRoot, DOGLOG_CONFIG_FILE), 'utf8');
+		} catch {
+			text = null;
+		}
+		const load = readRobotModel(text, result.robotConfigId);
+		return {
+			robotModel: load.model,
+			robotDiagnostics: [...compareRobotModel(load.model, result.robotFootprint), ...load.notes],
+		};
+	}
+
 	async function runPreview(session: PanelSession, force = false) {
 		if (activeSession !== session || !vscode.workspace.isTrusted) return;
 		const parsedSpans = session.segments.length > 0 ? session.segments : analyzeJavaSourceSpans(session.sourceText);
@@ -626,6 +647,7 @@ export function activate(context: vscode.ExtensionContext) {
 					cursorLine: session.cursorLine,
 					sourceRevision,
 					diagnostics: validated.diagnostics,
+					...robotModelMessage(session, validated),
 				});
 			} else {
 				session.stale = true;
@@ -768,6 +790,7 @@ export function activate(context: vscode.ExtensionContext) {
 			script: asset('preview.bundle.js'),
 			fieldImage: asset('Field2d_2026FRCFieldV2/image.png'),
 			fieldImage2025: asset('Field2d_2025FRCFieldWeldedV3/image.png'),
+			swerveWidget: String(context.workspaceState?.get<boolean>(SWERVE_WIDGET_KEY) ?? true),
 		});
 
 		const session: PanelSession = {
@@ -821,6 +844,7 @@ export function activate(context: vscode.ExtensionContext) {
 				clip?: ClipEntry;
 				key?: string;
 				candidate?: AutofixCandidate;
+				visible?: boolean;
 			}) => {
 				if (activeSession !== session) return;
 				switch (msg.type) {
@@ -844,6 +868,9 @@ export function activate(context: vscode.ExtensionContext) {
 						session.pinnedWholeAuto = Boolean(msg.pinnedWholeAuto);
 						session.selectedSegmentId = msg.segmentId ?? null;
 						void runPreview(session, true);
+						break;
+					case 'setSwerveWidget':
+						void context.workspaceState?.update(SWERVE_WIDGET_KEY, msg.visible === true);
 						break;
 					case 'setDiffMode':
 						session.diffMode = Boolean(msg.diffMode);
@@ -1062,6 +1089,19 @@ export function activate(context: vscode.ExtensionContext) {
 				void runPreview(session, true);
 			}, 220);
 		}),
+		...(() => {
+			// Redraw the robot when DogLog's config changes, without rerunning the worker.
+			const watcher = vscode.workspace.createFileSystemWatcher(`**/${DOGLOG_CONFIG_FILE}`);
+			const onConfig = () => {
+				const session = activeSession;
+				if (!session?.latestResult) return;
+				void session.panel.webview.postMessage({
+					type: 'robotModel',
+					...robotModelMessage(session, session.latestResult),
+				});
+			};
+			return [watcher, watcher.onDidChange(onConfig), watcher.onDidCreate(onConfig), watcher.onDidDelete(onConfig)];
+		})(),
 		vscode.workspace.onDidSaveTextDocument((doc) => {
 			if (!activeSession || !vscode.workspace.isTrusted) return;
 			const isAuto = doc.uri.fsPath === activeSession.filePath;
