@@ -1,96 +1,55 @@
 package frc.robot.localization;
 
-import frc.robot.vision.VisionMeasurement;
-import java.util.ArrayDeque;
+import frc.robot.swerve.Swerve;
 
-/** Capture-time evidence heuristic in metres, not covariance or probability. */
+/**
+ * How wrong the robot pose could be, in meters. The same kind of number as a vision measurement's
+ * deviation, so the two can be compared directly.
+ */
 public final class TrustFactor {
-  private record Penalty(double time, double value) {}
-
   private static final double TRUSTWORTHY_M = .5;
   private static final double LOST_M = 1;
   // Odometry drift per meter driven.
   private static final double DRIFT_PER_M = .05;
 
-  // Measurements this close in time are from the same moment, so they count as one observation.
-  private static final double SAME_MOMENT_S = .02;
+  private double deviation = Double.POSITIVE_INFINITY;
 
-  private final ArrayDeque<Penalty> history = new ArrayDeque<>();
+  public void drive(double distanceM) {
+    deviation += distanceM * DRIFT_PER_M;
+  }
 
-  private double score = Double.POSITIVE_INFINITY;
-  private double evidenceTimestamp = Double.NEGATIVE_INFINITY;
-  private double groupStart = Double.NEGATIVE_INFINITY;
-  private double groupWorst;
-  private double groupPenalty;
-  private double penalty;
-  private double time;
-
-  public double evidenceAge(double now) {
-    return now - evidenceTimestamp;
+  /**
+   * Takes in a measurement that is about to be sent to the estimator.
+   *
+   * @param measurementDeviation How wrong the measurement could be, in meters.
+   * @return The std dev to send with it, which makes the estimator move the pose toward the
+   *     measurement by {@code deviation² / (deviation² + measurementDeviation²)}.
+   */
+  public double fuse(double measurementDeviation) {
+    // The estimator moves the pose by TRANSLATION_STD_DEV / (TRANSLATION_STD_DEV + std).
+    double std =
+        Swerve.TRANSLATION_STD_DEV
+            * (measurementDeviation * measurementDeviation)
+            / (deviation * deviation);
+    // A camera's error is mostly a fixed offset, so more measurements don't average it away: the
+    // pose is only as good as the best one.
+    deviation = Math.min(deviation, measurementDeviation);
+    return std;
   }
 
   public double get() {
-    return score;
-  }
-
-  /** Caller supplies only measurements actually submitted to the estimator. */
-  public void ingest(VisionMeasurement value) {
-    if (value.timestamp() < evidenceTimestamp) return;
-    // Disagreement with the estimate plus this measurement's own deviation, counted once.
-    double evidence = value.innovationM() + value.std();
-    if (!Double.isFinite(evidence) || value.innovationM() < 0) return;
-    if (value.timestamp() - groupStart > SAME_MOMENT_S) {
-      groupStart = value.timestamp();
-      groupWorst = evidence;
-      groupPenalty = penaltyAt(groupStart);
-    } else {
-      groupWorst = Math.max(groupWorst, evidence);
-    }
-    score = groupWorst + Math.max(0., penalty - groupPenalty);
-    evidenceTimestamp = value.timestamp();
+    return deviation;
   }
 
   public boolean isLost() {
-    return score >= LOST_M;
+    return deviation >= LOST_M;
   }
 
   public boolean isTrustworthy() {
-    return score <= TRUSTWORTHY_M;
+    return deviation <= TRUSTWORTHY_M;
   }
 
-  public void reset(double now, boolean explicitlySeeded) {
-    if (!Double.isFinite(now)) throw new IllegalArgumentException("finite reset time required");
-    score = explicitlySeeded ? TRUSTWORTHY_M : Double.POSITIVE_INFINITY;
-    evidenceTimestamp = groupStart = Double.NEGATIVE_INFINITY;
-    penalty = 0.;
-    time = now;
-    history.clear();
-    history.addLast(new Penalty(now, 0.));
-  }
-
-  public void updateOdometry(double distanceM, double elapsedS) {
-    if (!Double.isFinite(distanceM) || !Double.isFinite(elapsedS) || distanceM < 0 || elapsedS < 0)
-      throw new IllegalArgumentException("nonnegative finite metres and seconds required");
-    // Only driving makes odometry drift; a stationary robot keeps its trust indefinitely.
-    double delta = distanceM * DRIFT_PER_M;
-    score += delta;
-    penalty += delta;
-    time += elapsedS;
-    history.addLast(new Penalty(time, penalty));
-    while (history.size() > 256) history.removeFirst();
-  }
-
-  private double penaltyAt(double timestamp) {
-    if (history.isEmpty()) return penalty;
-    Penalty previous = history.getFirst();
-    for (var next : history) {
-      if (next.time() >= timestamp) {
-        double span = next.time() - previous.time();
-        double fraction = span <= 0 ? 0 : Math.max(0, (timestamp - previous.time()) / span);
-        return previous.value() + fraction * (next.value() - previous.value());
-      }
-      previous = next;
-    }
-    return penalty;
+  public void reset(boolean explicitlySeeded) {
+    deviation = explicitlySeeded ? TRUSTWORTHY_M : Double.POSITIVE_INFINITY;
   }
 }

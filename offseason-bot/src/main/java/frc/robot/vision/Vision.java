@@ -14,6 +14,7 @@ import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.wpilibj.Alert.AlertType;
 import frc.robot.util.scheduling.SubsystemPriority;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
@@ -56,6 +58,9 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
 
   private record Arrival(String camera, TimestampedEstimate sample) {}
 
+  /** Where an accepted frame put the robot, relative to the robot's pose at capture. */
+  private record Sighting(double timestamp, Translation2d offset, double std) {}
+
   private static final double MAX_AGE_S = .25;
   private static final double FUTURE_TOLERANCE_S = .005;
   // Candidates with more reprojection error than this aren't contenders.
@@ -70,6 +75,8 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
   // Error in Spot's capture timestamps, which robot motion turns into position error.
   private static final double TIMESTAMP_ERROR_S = .02;
   private static final double NO_TAGS_WARNING_S = 2;
+  // Frames from two cameras captured this close together are compared to check the deviations.
+  private static final double SAME_MOMENT_S = .05;
   private static final Set<SpotCameraStatus.State> STREAMING =
       Sets.immutableEnumSet(
           SpotCameraStatus.State.STREAMING, SpotCameraStatus.State.FALLING_BEHIND);
@@ -130,6 +137,8 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
   private final Map<String, Double> lastTimestamp = new HashMap<>();
   private final Map<String, Reason> reasons = new HashMap<>();
   private final Set<String> faults = new HashSet<>();
+  private final Map<String, Sighting> sightings = new HashMap<>();
+  private OptionalDouble deviationCheck = OptionalDouble.empty();
   private List<VisionMeasurement> measurements = ImmutableList.of();
 
   private Optional<SpotStatus> spotStatus = Optional.empty();
@@ -195,14 +204,6 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     measurements = fusionEnabled.getAsBoolean() ? List.copyOf(accepted) : ImmutableList.of();
   }
 
-  /**
-   * Multiplier for estimator deviations. The cameras see the same tags at the same time, so their
-   * errors are correlated and more cameras must not add confidence.
-   */
-  public double correlationFactor() {
-    return Math.sqrt(cameras.size());
-  }
-
   /** Measurements accepted this loop, oldest first. Each is returned once. */
   public List<VisionMeasurement> drainMeasurements() {
     var result = measurements;
@@ -219,6 +220,7 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     measurements = ImmutableList.of();
     incoming.clear();
     lastTimestamp.clear();
+    sightings.clear();
     resetTime = timestamp;
   }
 
@@ -282,6 +284,25 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     }
   }
 
+  /**
+   * Logs how far this frame is from another camera's frame of the same moment, divided by their
+   * combined deviation. Above 1 more than a third of the time means the deviations are too small.
+   */
+  private void checkDeviation(String camera, Sighting sighting) {
+    for (var entry : sightings.entrySet()) {
+      var other = entry.getValue();
+      if (entry.getKey().equals(camera)
+          || Math.abs(sighting.timestamp() - other.timestamp()) > SAME_MOMENT_S) {
+        continue;
+      }
+      double check =
+          sighting.offset().getDistance(other.offset()) / Math.hypot(sighting.std(), other.std());
+      deviationCheck = OptionalDouble.of(check);
+      DogLog.log("Vision/Spot/DeviationCheck", check);
+    }
+    sightings.put(camera, sighting);
+  }
+
   /** Checks an estimate and, if it's trustworthy, adds a measurement of it to {@code accepted}. */
   private Reason evaluate(
       String camera, TimestampedEstimate sample, Motion motion, List<VisionMeasurement> accepted) {
@@ -316,13 +337,17 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     if (!isOnField(pose)) return Reason.FIELD_BOUNDS;
     if (motion.tiltRad() > MAX_TILT_RAD) return Reason.ROBOT_TILT;
 
-    accepted.add(
-        new VisionMeasurement(
-            pose,
-            timestamp,
-            std(estimate, candidate, motion),
-            pose.getTranslation().getDistance(robotThen.getTranslation())));
+    double std = std(estimate, candidate, motion);
+    checkDeviation(
+        camera,
+        new Sighting(timestamp, pose.getTranslation().minus(robotThen.getTranslation()), std));
+    accepted.add(new VisionMeasurement(pose, timestamp, std));
     return Reason.ACCEPTED;
+  }
+
+  /** The latest value logged to Vision/Spot/DeviationCheck. */
+  OptionalDouble deviationCheck() {
+    return deviationCheck;
   }
 
   Optional<Reason> reason(String camera) {

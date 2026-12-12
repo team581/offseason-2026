@@ -340,7 +340,7 @@ final class RobotManagerShooterCoverageTest {
       set(manager, "isInSafeFeedingLocation", true);
       set(manager, "scoringParameters", new AimingParameters(-180, 2.79, 5, 0, -180));
       set(manager, "feedingParameters", new AimingParameters(-180, 8.0, 5, 0, -180));
-      ((TrustFactor) get(manager.localization, "trustFactor")).reset(0, true);
+      ((TrustFactor) get(manager.localization, "trustFactor")).reset(true);
       set(manager.localization.imu, "accel", 0.0);
       set(swerve, "driverStillDecidingSotm", false);
       set(swerve, "currentMaxLinearRate", 4.0);
@@ -501,7 +501,7 @@ final class RobotManagerShooterCoverageTest {
       set(manager, "isInSafeFeedingLocation", true);
       set(manager, "scoringParameters", new AimingParameters(-180, 2.79, 5, 0, -180));
       set(manager, "feedingParameters", new AimingParameters(-180, 8.0, 5, 0, -180));
-      ((TrustFactor) get(manager.localization, "trustFactor")).reset(0, true);
+      ((TrustFactor) get(manager.localization, "trustFactor")).reset(true);
       set(manager.localization.imu, "accel", 0.0);
       set(swerve, "driverStillDecidingSotm", false);
       set(swerve, "currentMaxLinearRate", 4.0);
