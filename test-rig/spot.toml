@@ -1,0 +1,133 @@
+#:schema https://spot.frc581.com/spot-config.schema.json
+
+[cameras.a]
+serial = "a"
+
+[cameras.a.controls]
+auto_exposure = "manual"
+exposure_time_absolute = 50
+gain = 1
+
+[cameras.a.mount]
+pitch = 0
+roll = 180
+x = 0
+y = -0.1524
+yaw = 0
+z = 0
+
+[cameras.b]
+mode = "640x480@120"
+required = true
+serial = "b"
+
+[cameras.b.controls]
+auto_exposure = "manual"
+exposure_time_absolute = 50
+gain = 1
+
+[cameras.b.mount]
+pitch = 0
+roll = 180
+x = 0
+y = 0
+yaw = 0
+z = 0
+
+[cameras.c]
+serial = "c"
+
+[cameras.c.controls]
+auto_exposure = "manual"
+exposure_time_absolute = 50
+gain = 1
+
+[cameras.c.mount]
+pitch = 0
+roll = 180
+x = 0
+y = 0.0762
+yaw = 0
+z = 0
+
+[cameras.f]
+mode = "640x480@120"
+required = true
+serial = "f"
+
+[cameras.f.controls]
+auto_exposure = "manual"
+exposure_time_absolute = 50
+gain = 1
+
+[cameras.f.mount]
+pitch = 0
+roll = 180
+x = 0
+y = 0.1524
+yaw = 0
+z = 0
+
+[cameras.g]
+serial = "200901010001"
+
+[cameras.g.controls]
+auto_exposure = "aperture_priority"
+exposure_time_absolute = 50
+gain = 1
+
+[cameras.g.mount]
+pitch = 0
+roll = 180
+x = 0
+y = -0.0762
+yaw = 0
+z = 0
+
+[devices.200901010001.calibrations.1280x800]
+cx = 628.769017988549
+cy = 396.2336663595628
+distortion = [-0.08331885569655838, 0.06691159218942981, -0.0007962228427179476, -0.0000921845410012261, -0.04297435298431935]
+fx = 801.1434927905539
+fy = 801.2500832026998
+rms = 0.21813299727384652
+
+[devices.a.calibrations.1280x800]
+cx = 668.1848081566218
+cy = 377.039008170786
+distortion = [-0.06844285395367739, 0.04019498807880951, -0.0005984397853350039, 0.0006487267628055494, -0.026814495632138485]
+fx = 804.1988204710358
+fy = 804.5100425533263
+rms = 0.2234282556116371
+
+[devices.b.calibrations.640x480]
+cx = 315.82985311222933
+cy = 257.9802591154185
+distortion = [-0.09295103983016786, 0.12466791485490232, -0.00007302378247010897, -0.00024519383002361966, -0.1104131360700315]
+fx = 481.4817676653471
+fy = 481.6440652421391
+rms = 0.17097411917048952
+
+[devices.c.calibrations.1280x800]
+cx = 657.4530096255492
+cy = 371.344300835435
+distortion = [-0.07058157683014486, 0.05340330080793358, 0.0006273824881455037, -0.0001479136644537417, -0.03877648662503634]
+fx = 795.4329581208464
+fy = 795.4396233922982
+rms = 0.22397621829212364
+
+[devices.e.calibrations.640x480]
+cx = 324.50469689213844
+cy = 207.8983618579101
+distortion = [-0.09948349064143425, 0.13412293525870608, -0.00017105212871407996, -0.00030704710075745117, -0.11360614859723724]
+fx = 485.22714440524544
+fy = 485.2050152053196
+rms = 0.3706733892173063
+
+[devices.f.calibrations.640x480]
+cx = 337.6271914886429
+cy = 225.24805759907937
+distortion = [-0.08920277156193215, 0.11395782994918846, -0.0006177016452474246, 0.0009343239247063074, -0.10225560729122124]
+fx = 486.55838051801857
+fy = 486.16465888574663
+rms = 0.21671275699622275
