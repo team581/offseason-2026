@@ -12,6 +12,7 @@ import com.team581.spot.TimestampedEstimate;
 import com.team581.util.AprilTags;
 import com.team581.util.state_machines.StateMachineSubsystem;
 import dev.doglog.DogLog;
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -292,7 +293,7 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     for (var entry : sightings.entrySet()) {
       var other = entry.getValue();
       if (entry.getKey().equals(camera)
-          || Math.abs(sighting.timestamp() - other.timestamp()) > SAME_MOMENT_S) {
+          || !MathUtil.isNear(0, sighting.timestamp() - other.timestamp(), SAME_MOMENT_S)) {
         continue;
       }
       double check =
