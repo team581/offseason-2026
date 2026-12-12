@@ -293,7 +293,7 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     for (var entry : sightings.entrySet()) {
       var other = entry.getValue();
       if (entry.getKey().equals(camera)
-          || !MathUtil.isNear(0, sighting.timestamp() - other.timestamp(), SAME_MOMENT_S)) {
+          || !MathUtil.isNear(sighting.timestamp(), other.timestamp(), SAME_MOMENT_S)) {
         continue;
       }
       double check =
