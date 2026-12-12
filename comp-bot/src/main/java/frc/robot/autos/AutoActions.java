@@ -50,8 +50,12 @@ public final class AutoActions {
         blueShootPosition.getDistance(FieldUtil.BLUE_HUB_TRANSLATION));
   }
 
-  /** Homes mechanisms, enables auto intaking, and prioritizes flywheel/intake power on cycle 1. */
+  /**
+   * Resets robot manager to idle, homes mechanisms, enables auto intaking, and prioritizes
+   * flywheel/intake power on cycle 1.
+   */
   public static void startFirstIntakeCycle(RobotManager robot) {
+    robot.idleRequest();
     homeSubsystems(robot);
     robot.intakeAutoRequest();
     robot.powerManager.firstAutoSegmentRequest();
