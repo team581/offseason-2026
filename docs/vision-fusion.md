@@ -22,7 +22,7 @@ Our pose is still bad:
 
 ## My solution
 
-A **deviation** is how wrong a position could be: ±0.1 m means the real position is within 10 cm about 2 times out of 3. The robot keeps two:
+A **deviation** is how wrong a position could be: ±0.1 m means the real X and the real Y are each within 10 cm about 2 times out of 3. The robot keeps two:
 
 - `frameDeviation` for each camera frame in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java).
 - `trustFactor` for the robot pose.
@@ -78,7 +78,8 @@ Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/loc
 
    </details>
 
-3. After each frame, `trustFactor = min(trustFactor, frameDeviation)`, so an equally good next frame pulls halfway.
+3. After each frame, `trustFactor = min(trustFactor, frameDeviation + 0.05 × meters driven since the frame was captured)`, so an equally good next frame pulls about halfway.
+   - The frame describes the pose when it was captured, so drift since then still counts. Frames are at most 0.25 s old, so the speed now stands in for the speed since capture.
 
    <details>
    <summary>Why the min</summary>
@@ -92,7 +93,8 @@ Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/loc
 ## Calibration
 
 - Log `Vision/Spot/DeviationCheck` with DogLog: the distance between two cameras' frames from the same moment ÷ `√(frameDeviation₁² + frameDeviation₂²)`.
-- If it's above 1 more than a third of the time, raise `MIN_STD_M` (close tags) or `STD_PER_RANGE_SQUARED` (far tags) in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java), and if it's almost never above 1, lower them.
+- If it's above 1.5 more than a third of the time, raise `MIN_STD_M` (close tags) or `STD_PER_RANGE_SQUARED` (far tags) in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java), and if it's almost never above 1.5, lower them.
+- Why 1.5 and not 1: the check is a distance in X and Y together, so even with correct deviations it's above 1 about 61% of the time. It's above √(2 ln 3) ≈ 1.48 a third of the time.
 
 ## What I tried with log replay
 

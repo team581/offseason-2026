@@ -287,7 +287,9 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
 
   /**
    * Logs how far this frame is from another camera's frame of the same moment, divided by their
-   * combined deviation. Above 1 more than a third of the time means the deviations are too small.
+   * combined deviation. Above 1.5 more than a third of the time means the deviations are too small.
+   * The threshold isn't 1 because this is a distance in X and Y together: with correct deviations
+   * it follows a Rayleigh distribution, which is above √(2 ln 3) ≈ 1.48 a third of the time.
    */
   private void checkDeviation(String camera, Sighting sighting) {
     for (var entry : sightings.entrySet()) {

@@ -140,12 +140,15 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     resetVisionHistory(false);
   }
 
-  private void ingestMeasurements(List<VisionMeasurement> results) {
+  private void ingestMeasurements(List<VisionMeasurement> results, double now, double speedMps) {
     for (var result : results) {
       // The estimator deletes newer corrections when it gets an older one.
       if (result.timestamp() < lastMeasurementTimestamp) continue;
       lastMeasurementTimestamp = result.timestamp();
-      double std = trustFactor.fuse(result.std());
+      // Measurements are at most a quarter second old, so the speed now stands in for the speed
+      // since capture.
+      double distanceSinceCapture = speedMps * Math.max(0., now - result.timestamp());
+      double std = trustFactor.fuse(result.std(), distanceSinceCapture);
       drivetrain.addVisionMeasurement(
           result.pose(),
           Utils.fpgaToCurrentTime(result.timestamp()),
@@ -172,12 +175,12 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     }
 
     double now = vision.tickTime();
-    var speeds = drivetrain.getState().Speeds;
+    double speedMps = MathHelpers.getLinearVelocity(drivetrain.getState().Speeds);
     double elapsed =
         Double.isFinite(lastVisionLoopTimestamp) ? Math.max(0., now - lastVisionLoopTimestamp) : 0.;
-    trustFactor.drive(MathHelpers.getLinearVelocity(speeds) * elapsed);
+    trustFactor.drive(speedMps * elapsed);
     lastVisionLoopTimestamp = now;
-    ingestMeasurements(vision.drainMeasurements());
+    ingestMeasurements(vision.drainMeasurements(), now, speedMps);
     robotPose = drivetrain.getState().Pose;
   }
 }
