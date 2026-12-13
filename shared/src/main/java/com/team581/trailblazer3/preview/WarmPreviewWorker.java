@@ -848,7 +848,11 @@ public final class WarmPreviewWorker {
                 compileMs,
                 identity,
                 disturbances,
-                parseAlignOptions(params));
+                parseAlignOptions(params),
+                DriveProfile.parse(params.get("expectedProfile")),
+                params.hasNonNull("simProfile")
+                    ? DriveProfile.parse(params.get("simProfile"))
+                    : null);
         PreviewResult previewResult = PreviewRunner.run(autoClass, req, checkCancelled);
         checkCancelled.run();
         return new WorkerResponse(

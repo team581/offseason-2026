@@ -224,7 +224,8 @@ final class PreviewSim {
     this.checkCancelled = checkCancelled;
     this.waypointSpans =
         recording ? SourceSpanAnalyzer.waypointSpans(sourceText) : ImmutableList.of();
-    plant = new SwervePlant(profile.config(), dt);
+    // Trailblazer plans and follows with profile.config(); the robot moves like simConfig.
+    plant = new SwervePlant(profile.simConfig(), dt);
     int n = this.disturbances.size();
     eventStarted = new boolean[n];
     eventFinished = new boolean[n];

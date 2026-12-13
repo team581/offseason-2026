@@ -126,7 +126,8 @@ spotless {
 		target '**/*.json'
 		simple().indentWithSpaces(2)
 
-		targetExclude('.pathplanner/**', '**/node_modules/**', 'tools/vscode-trailblazer-preview/**')
+		// tools/tb3_baselines.json is written by tools/compare_tb3.py, one case per line.
+		targetExclude('.pathplanner/**', '**/node_modules/**', 'tools/vscode-trailblazer-preview/**', 'tools/tb3_baselines.json')
 	}
 }
 

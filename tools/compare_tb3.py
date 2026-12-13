@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Compare Trailblazer 3 autos between a baseline revision and the working tree.
+"""Run Trailblazer 3 autos in the preview on different simulated robots and flag regressions.
 
-Runs every auto on both alliances and every robot in the VS Code preview worker, with and
-without a fixed set of disturbances, and reports the metrics in
-openspec/changes/per-module-constraints/measurements.md. Exits 1 when any metric is worse than
-the baseline by more than its tolerance.
+Every case is one auto, alliance, robot, drive profile, and disturbance, named
+`<Auto>:<Alliance>:<Robot>:<Profile>:<Disturbance>`, ex. `RightTrenchAuto:Red:581:lag95-mismatch:none`.
+Profiles come from tools/tb3_profiles.json: `default` is the robot's own TrailblazerConfig, `<name>`
+is a variant that Trailblazer also expects, and `<name>-mismatch` moves like the variant while
+Trailblazer keeps the robot's own profile.
+
+Each case is compared with its baseline in tools/tb3_baselines.json. Exits 1 when a case regresses
+or its preview fails.
+
+    python3 tools/compare_tb3.py                      # every case, both alliances
+    python3 tools/compare_tb3.py --case <ID>          # repeat one case
+    python3 tools/compare_tb3.py --update-baseline    # accept the current numbers
 """
 
 import argparse
@@ -15,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -23,16 +32,17 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = "com.team581.trailblazer3.preview.WarmPreviewWorker"
 ROBOTS = ["581", "9991", "9981"]
 ALLIANCES = ["Blue", "Red"]
-CACHE = "trailblazer-comparisons-v2"
+PROFILES_FILE = ROOT / "tools/tb3_profiles.json"
+BASELINE_FILE = ROOT / "tools/tb3_baselines.json"
 
 # Metric: (label, worse when, tolerance). "higher" means a larger value is worse.
 METRICS = {
     "driveSeconds": ("Drive time (s)", "higher", 0.02),
     "peakSpeed": ("Peak speed (m/s)", None, 0),
-    "maxCrossTrackMeters": ("Cross-track (m)", "higher", 0.005),
+    "maxCrossTrackMeters": ("Peak path error (m)", "higher", 0.005),
     "minClearanceMeters": ("Clearance (m)", "lower", 0.005),
     "headingOvershootDeg": ("Heading overshoot (deg)", "higher", 0.5),
-    "headingToleranceMisses": ("Tolerance misses", "higher", 0),
+    "headingToleranceMisses": ("Heading misses", "higher", 0),
     "errorCount": ("Errors", "higher", 0),
     "plannedClips": ("Planned clips", "higher", 0),
     "moduleAuditFailures": ("Audit failures", "higher", 0),
@@ -51,6 +61,13 @@ DISTURBANCES = [
     "spin",
     "vision-position-jump",
     "vision-heading-jump",
+]
+# Columns in the printed report.
+REPORT = [
+    "driveSeconds",
+    "maxCrossTrackMeters",
+    "headingToleranceMisses",
+    "minClearanceMeters",
 ]
 
 
@@ -307,19 +324,17 @@ class Worker:
             except json.JSONDecodeError:
                 self.log.write(line)
 
-    def preview(self, auto, alliance, robot, disturbances):
-        request = {
-            "id": "compare",
-            "method": "preview",
-            "params": {
-                "autoClass": auto,
-                "scope": "WHOLE_AUTO",
-                "alliance": alliance,
-                "robotConfigId": robot,
-                "seed": 581,
-                "disturbances": disturbances,
-            },
+    def preview(self, auto, alliance, robot, disturbances, profiles=None):
+        params = {
+            "autoClass": auto,
+            "scope": "WHOLE_AUTO",
+            "alliance": alliance,
+            "robotConfigId": robot,
+            "seed": 581,
+            "disturbances": disturbances,
         }
+        params.update(profiles or {})
+        request = {"id": "compare", "method": "preview", "params": params}
         self.stdin.write(json.dumps(request) + "\n")
         self.stdin.flush()
         response = self.receive()
@@ -333,36 +348,88 @@ class Worker:
         self.log.close()
 
 
-def run_cases(root, cases, references, raw_dir=None):
-    """Runs (auto, alliance, robot, disturbance) cases; references hold undisturbed runs."""
-    worker = Worker(root, build(root))
+def load_profiles():
+    """Profile name -> (preview request fields, robots it runs on, description)."""
+    profiles = {"default": ({}, ROBOTS, "robot's own")}
+    for variant in json.loads(PROFILES_FILE.read_text())["variants"]:
+        name, overrides = variant["name"], variant["profile"]
+        robots = variant.get("robots", ROBOTS)
+        text = " ".join(f"{k}={v}" for k, v in overrides.items())
+        profiles[name] = ({"expectedProfile": overrides}, robots, f"both {text}")
+        profiles[f"{name}-mismatch"] = (
+            {"simProfile": overrides},
+            robots,
+            f"sim {text}",
+        )
+    return profiles
+
+
+def case_id(case):
+    return ":".join(case)
+
+
+def parse_case(text, profiles):
+    parts = text.split(":")
+    if len(parts) == 4:
+        parts.append("none")
+    if len(parts) != 5:
+        raise SystemExit(
+            f"Bad case {text!r}; use <Auto>:<Alliance>:<Robot>:<Profile>[:<Disturbance>]"
+        )
+    auto, alliance, robot, profile, disturbance = parts
+    if alliance not in ALLIANCES or robot not in ROBOTS:
+        raise SystemExit(f"Bad alliance or robot in {text!r}")
+    if profile not in profiles:
+        raise SystemExit(f"Unknown profile {profile!r}; see {PROFILES_FILE.name}")
+    if disturbance != "none" and disturbance not in DISTURBANCES:
+        raise SystemExit(f"Unknown disturbance {disturbance!r}")
+    return (auto, alliance, robot, profile, disturbance)
+
+
+def run_cases(cases, profiles, raw_dir=None):
+    """Runs cases in the working tree's preview."""
+    worker = Worker(ROOT, build(ROOT))
+    # Each (auto, alliance, robot)'s undisturbed default run, which places its disturbances.
+    references = {}
     rows = {}
+    # Undisturbed default runs first: they place the disturbances.
+    ordered = sorted(cases, key=lambda c: (c[4] != "none", c[3] != "default"))
+    needed = {
+        (a, side, r, "default", "none") for a, side, r, _, d in cases if d != "none"
+    }
+    ordered = sorted(needed - set(cases)) + ordered
     try:
-        for auto, alliance, robot, disturbance in cases:
-            key = (auto, alliance, robot, disturbance)
+        for case in ordered:
+            auto, alliance, robot, profile, disturbance = case
             events = []
             if disturbance != "none":
                 reference = references.get((auto, alliance, robot))
                 if reference is None:
+                    rows[case] = {"failure": "no undisturbed run to place it"}
                     continue
                 events = disturbance_events(disturbance, reference)
-            result, failure = worker.preview(auto, alliance, robot, events)
+            result, failure = worker.preview(
+                auto, alliance, robot, events, profiles[profile][0]
+            )
             if result is None:
-                rows[key] = {
+                rows[case] = {
                     "failure": failure,
                     "errors": ["PREVIEW_FAILED"],
                     "errorCount": 1,
                 }
                 continue
-            if disturbance == "none":
+            if disturbance == "none" and profile == "default":
                 references.setdefault((auto, alliance, robot), result)
-            rows[key] = metrics(result)
+            row = metrics(result)
+            row["disturbanceEvents"] = events
+            rows[case] = row
             if raw_dir:
-                name = "-".join(key) + ".json"
-                (raw_dir / name).write_text(json.dumps(result))
+                (raw_dir / (case_id(case).replace(":", "-") + ".json")).write_text(
+                    json.dumps(result)
+                )
     finally:
         worker.close()
-    return rows
+    return {c: rows[c] for c in cases if c in rows}
 
 
 def regressions(before, after, names):
@@ -385,140 +452,180 @@ def fmt(value):
     return str(value)
 
 
+def baseline_row(row):
+    """The numbers a baseline keeps for a case."""
+    keep = {k: row[k] for k in METRICS if k in row}
+    keep["errors"] = row.get("errors", [])
+    return keep
+
+
+def load_baseline(path):
+    return json.loads(path.read_text())["cases"] if path.exists() else {}
+
+
+def save_baseline(path, cases):
+    """One case per line, sorted, so a diff shows which cases changed."""
+    lines = [
+        f"  {json.dumps(k)}: {json.dumps(v, sort_keys=True)}"
+        for k, v in sorted(cases.items())
+    ]
+    path.write_text('{"cases": {\n' + ",\n".join(lines) + "\n}}\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ref", default="HEAD", help="Baseline branch or commit")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--case",
+        action="append",
+        help="Run only this case, ex. RightTrenchAuto:Red:581:lag95-mismatch:none; repeatable",
+    )
     parser.add_argument(
         "--auto", action="append", help="Auto class; repeat for multiple autos"
     )
     parser.add_argument("--robot", action="append", choices=ROBOTS)
     parser.add_argument(
+        "--profile", action="append", help="Profile name; repeat for several"
+    )
+    parser.add_argument(
         "--no-disturbances", action="store_true", help="Skip the disturbance suite"
     )
     parser.add_argument(
-        "--baseline-only",
+        "--update-baseline",
         action="store_true",
-        help="Only measure the baseline revision (reproduce measurements-before.json)",
+        help=f"Save these results as the baseline in {BASELINE_FILE.name}",
+    )
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=BASELINE_FILE,
+        help=f"Baseline file (default: tools/{BASELINE_FILE.name})",
     )
     parser.add_argument("--output", type=Path, help="Save every number as JSON")
     parser.add_argument("--raw-dir", type=Path, help="Save raw preview results here")
     args = parser.parse_args()
 
-    autos = args.auto or sorted(
-        p.stem
-        for p in (ROOT / "comp-bot/src/main/java/frc/robot/autos").glob("*.java")
-        if re.search(r"\bextends\s+TrailblazerAuto<", p.read_text())
-    )
-    robots = args.robot or ROBOTS
-    disturbances = ["none"] + ([] if args.no_disturbances else DISTURBANCES)
-    undisturbed = [
-        (a, side, r, "none") for a in autos for side in ALLIANCES for r in robots
-    ]
-    disturbed = [
-        (a, side, r, d)
-        for a in autos
-        for side in ALLIANCES
-        for r in robots
-        for d in disturbances
-        if d != "none"
-    ]
+    profiles = load_profiles()
+    if args.case:
+        wanted = [parse_case(text, profiles) for text in args.case]
+    else:
+        autos = args.auto or sorted(
+            p.stem
+            for p in (ROOT / "comp-bot/src/main/java/frc/robot/autos").glob("*.java")
+            if re.search(r"\bextends\s+TrailblazerAuto<", p.read_text())
+        )
+        robots = args.robot or ROBOTS
+        names = args.profile or list(profiles)
+        for name in names:
+            if name not in profiles:
+                parser.error(f"unknown profile {name!r}")
+        disturbances = [] if args.no_disturbances else DISTURBANCES
+        wanted = []
+        for a in autos:
+            for side in ALLIANCES:
+                for r in robots:
+                    for name in names:
+                        if r in profiles[name][1]:
+                            wanted.append((a, side, r, name, "none"))
+                    # Disturbances run on the robot's own profile only.
+                    if "default" in names:
+                        wanted += [(a, side, r, "default", d) for d in disturbances]
+
     started = time.monotonic()
-    revision, base_root = checkout(args.ref)
     if args.raw_dir:
-        (args.raw_dir / "before").mkdir(parents=True, exist_ok=True)
-        (args.raw_dir / "after").mkdir(parents=True, exist_ok=True)
+        args.raw_dir.mkdir(parents=True, exist_ok=True)
+    baseline_name = str(args.baseline)
+    stored = load_baseline(args.baseline)
+    before = {c: stored[case_id(c)] for c in wanted if case_id(c) in stored}
+    after = run_cases(wanted, profiles, args.raw_dir)
 
-    cache_dir = base_root / ".gradle" / CACHE
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / "results.json"
-    cached = json.loads(cache_file.read_text()) if cache_file.exists() else {}
-    references = {}
-    wanted = undisturbed + disturbed
-    missing = [c for c in wanted if "|".join(c) not in cached]
-    if missing:
-        # Undisturbed runs must come first: they place the disturbances.
-        need = sorted(set(missing) | set(undisturbed), key=lambda c: c[3] != "none")
-        rows = run_cases(
-            base_root,
-            need,
-            references,
-            args.raw_dir / "before" if args.raw_dir else None,
-        )
-        for key, row in rows.items():
-            cached["|".join(key)] = row
-        refs_file = cache_dir / "references.json"
-        refs_file.write_text(
-            json.dumps({"|".join(k): v for k, v in references.items()})
-        )
-        cache_file.write_text(json.dumps(cached))
-    else:
-        references = {
-            tuple(k.split("|")): v
-            for k, v in json.loads((cache_dir / "references.json").read_text()).items()
-        }
-    before = {c: cached.get("|".join(c)) for c in wanted}
-
-    if args.baseline_only:
-        after = before
-    else:
-        after = run_cases(
-            ROOT,
-            undisturbed + disturbed,
-            dict(references),
-            args.raw_dir / "after" if args.raw_dir else None,
-        )
-
-    failed = []
-    print(f"\nBaseline: {revision[:12]} ({args.ref})\n")
+    print(f"\nBaseline: {baseline_name}\n")
     print(
-        "| Auto | Alliance | Robot | Disturbance | Metric | Before | After | Change |"
+        "| Case | Inputs | " + " | ".join(METRICS[n][0] for n in REPORT) + " | Result |"
     )
-    print("|---|---|---|---|---|---:|---:|---:|")
+    print("|---|---|" + "---:|" * len(REPORT) + "---|")
+    flagged = []
     report = []
     for case in wanted:
         old, new = before.get(case), after.get(case)
-        if old is None or new is None:
-            continue
-        names = list(METRICS) if case[3] == "none" else DISTURBED_METRICS
-        for name in names:
-            if name not in old or name not in new:
-                continue
-            delta = new[name] - old[name]
-            print(
-                f"| {case[0]} | {case[1]} | {case[2]} | {case[3]} | {METRICS[name][0]} | "
-                f"{fmt(old[name])} | {fmt(new[name])} | {delta:+.3f} |"
+        names = list(METRICS) if case[4] == "none" else DISTURBED_METRICS
+        if new is None or "failure" in new:
+            status = f"FAILED: {(new or {}).get('failure', 'not run')}"
+            bad = []
+        elif old is None:
+            status = "NEW (no baseline)"
+            bad = []
+        else:
+            bad = regressions(old, new, names)
+            status = (
+                "REGRESSED: "
+                + ", ".join(f"{METRICS[n][0]} {fmt(b)} -> {fmt(a)}" for n, b, a in bad)
+                if bad
+                else "ok"
             )
-        bad = regressions(old, new, names)
-        for name, b, a in bad:
-            failed.append((*case, name, b, a))
+        if new and new.get("errors") and "failure" not in new:
+            status += f" (errors: {', '.join(new['errors'])})"
+        cells = []
+        for name in REPORT:
+            value = (new or {}).get(name)
+            if value is None:
+                cells.append("-")
+            elif old is not None and name in old:
+                cells.append(f"{fmt(value)} ({value - old[name]:+.3f})")
+            else:
+                cells.append(fmt(value))
+        print(
+            f"| {case_id(case)} | {profiles[case[3]][2]} | "
+            + " | ".join(cells)
+            + f" | {status} |"
+        )
+        if bad or status.startswith("FAILED"):
+            flagged.append((case, status))
         report.append(
             {
+                "case": case_id(case),
                 "auto": case[0],
                 "alliance": case[1],
                 "robot": case[2],
-                "disturbance": case[3],
+                "profile": case[3],
+                "disturbance": case[4],
+                "request": profiles[case[3]][0],
                 "before": old,
                 "after": new,
                 "regressions": [n for n, _, _ in bad],
+                "status": status,
             }
         )
-    if failed:
-        print("\nRegressions:")
-        for auto, alliance, robot, disturbance, name, b, a in failed:
-            print(
-                f"- {auto} {alliance} {robot} {disturbance}: {METRICS[name][0]} "
-                f"{fmt(b)} -> {fmt(a)} ({a - b:+.3f})"
-            )
+
+    if flagged:
+        print("\nFlagged cases. Repeat one with:")
+        for case, status in flagged:
+            print(f"  python3 tools/compare_tb3.py --case {case_id(case)}  # {status}")
     print(
-        f"\nElapsed: {time.monotonic() - started:.1f}s. "
+        f"\n{len(wanted)} cases, {len(flagged)} flagged, "
+        f"{sum(1 for c in wanted if c not in before)} without a baseline. "
+        f"Elapsed: {time.monotonic() - started:.1f}s. "
         "Drive time covers driving segments, not shooting waits."
     )
     if args.output:
         args.output.write_text(
-            json.dumps({"revision": revision, "rows": report}, indent=2) + "\n"
+            json.dumps({"baseline": baseline_name, "rows": report}, indent=2) + "\n"
         )
-    return 1 if failed else 0
+    if args.update_baseline:
+        stored = load_baseline(args.baseline)
+        filtered = args.case or args.auto or args.robot or args.profile
+        if not filtered and not args.no_disturbances:
+            stored = {}  # A full run drops cases that no longer exist.
+        for case in wanted:
+            row = after.get(case)
+            if row is not None and "failure" not in row:
+                stored[case_id(case)] = baseline_row(row)
+        save_baseline(args.baseline, stored)
+        print(f"Saved {len(stored)} baselines to {args.baseline}")
+        return 0
+    return 1 if flagged else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

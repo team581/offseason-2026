@@ -78,7 +78,41 @@ public final class PreviewRunner {
       double compileMs,
       BuildIdentity buildIdentity,
       List<DisturbanceEvent> disturbances,
-      PreviewSchema.AlignOptions align) {
+      PreviewSchema.AlignOptions align,
+      DriveProfile expectedProfile,
+      @Nullable DriveProfile simProfile) {
+    public PreviewRequest(
+        String autoClassName,
+        String scope,
+        @Nullable String segmentId,
+        int cursorLine,
+        @Nullable String previousSegmentId,
+        String alliance,
+        String robotConfigId,
+        long seed,
+        String sourceText,
+        double compileMs,
+        BuildIdentity buildIdentity,
+        List<DisturbanceEvent> disturbances,
+        PreviewSchema.AlignOptions align) {
+      this(
+          autoClassName,
+          scope,
+          segmentId,
+          cursorLine,
+          previousSegmentId,
+          alliance,
+          robotConfigId,
+          seed,
+          sourceText,
+          compileMs,
+          buildIdentity,
+          disturbances,
+          align,
+          DriveProfile.NONE,
+          null);
+    }
+
     public PreviewRequest(
         String autoClassName,
         String scope,
@@ -144,6 +178,7 @@ public final class PreviewRunner {
       requireNonNull(buildIdentity);
       disturbances = disturbances == null ? ImmutableList.of() : List.copyOf(disturbances);
       align = align == null ? PreviewSchema.AlignOptions.DEFAULT : align;
+      expectedProfile = expectedProfile == null ? DriveProfile.NONE : expectedProfile;
     }
   }
 
@@ -161,7 +196,53 @@ public final class PreviewRunner {
       double bumperLengthMeters,
       double bumperWidthMeters,
       double intakeExtensionMeters,
-      double clearanceHalfSizeMeters) {}
+      double clearanceHalfSizeMeters,
+      TrailblazerConfig simConfig) {
+    /**
+     * {@code config} is what Trailblazer expects; {@code simConfig} is how the preview's drivetrain
+     * moves. This constructor makes them the same.
+     */
+    public RobotProfile(
+        String id,
+        TrailblazerConfig config,
+        double wheelBaseMeters,
+        double trackWidthMeters,
+        double bumperLengthMeters,
+        double bumperWidthMeters,
+        double intakeExtensionMeters,
+        double clearanceHalfSizeMeters) {
+      this(
+          id,
+          config,
+          wheelBaseMeters,
+          trackWidthMeters,
+          bumperLengthMeters,
+          bumperWidthMeters,
+          intakeExtensionMeters,
+          clearanceHalfSizeMeters,
+          config);
+    }
+
+    /**
+     * This robot with Trailblazer expecting {@code expected} and the preview moving like {@code
+     * simulated}, both applied to the robot's own numbers. A null {@code simulated} moves like
+     * {@code expected}.
+     */
+    public RobotProfile withProfiles(DriveProfile expected, @Nullable DriveProfile simulated) {
+      var expectedConfig = expected.applyTo(config);
+      var simulatedConfig = simulated == null ? expectedConfig : simulated.applyTo(config);
+      return new RobotProfile(
+          id,
+          expectedConfig,
+          wheelBaseMeters,
+          trackWidthMeters,
+          bumperLengthMeters,
+          bumperWidthMeters,
+          intakeExtensionMeters,
+          clearanceHalfSizeMeters,
+          simulatedConfig);
+    }
+  }
 
   private record ExtractedAuto(
       Pose2d startPose, List<NamedSegment> segments, List<DiagnosticEntry> diagnostics) {}
@@ -243,7 +324,7 @@ public final class PreviewRunner {
 
     Alliance alliance = "Red".equalsIgnoreCase(request.alliance()) ? Alliance.Red : Alliance.Blue;
     String allianceName = alliance == Alliance.Red ? "Red" : "Blue";
-    RobotProfile profile = robotProfile(request.robotConfigId());
+    RobotProfile profile = robotProfile(request);
     FieldClearance clearance = buildClearance(profile, alliance);
 
     var capturedLines = new IdentityHashMap<AutoSegment, List<Integer>>();
@@ -780,6 +861,12 @@ public final class PreviewRunner {
       }
     }
     return PreviewField.FIELD_2026;
+  }
+
+  /** The request's robot, with the drivetrain profiles it asks for. */
+  static RobotProfile robotProfile(PreviewRequest request) {
+    return robotProfile(request.robotConfigId())
+        .withProfiles(request.expectedProfile(), request.simProfile());
   }
 
   static PoseEntry toPoseEntry(Pose2d pose) {

@@ -10,6 +10,7 @@ import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.networktables.PubSubOption;
 import edu.wpi.first.util.datalog.DataLogReader;
 import edu.wpi.first.wpilibj.DataLogManager;
 import edu.wpi.first.wpilibj.RobotController;
@@ -21,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -86,6 +88,8 @@ final class SimHarnessTest {
   private long nextLoopNanos;
 
   private final Map<String, double[]> windows = new HashMap<>();
+
+  private final List<String> failures = new ArrayList<>();
 
   private void line(String format, Object... args) {
     var s = String.format(Locale.ROOT, format, args);
@@ -250,8 +254,23 @@ final class SimHarnessTest {
     }
   }
 
+  /**
+   * Selects {@code autoName} while disabled, checks the robot reports it and its start pose, then
+   * runs autonomous until Trailblazer reaches {@code AT_GOAL} and the auto reaches {@code
+   * SIM_EXPECT_STEP} (default {@code DONE}), or {@code SIM_AUTO_SECONDS} (default 15) pass. Records
+   * a failure for the wrong auto, the wrong start pose, a timeout, or a keepout violation.
+   */
   private void runAuto(String autoName) {
     var nt = NetworkTableInstance.getDefault();
+    // DogLog publishes under /Robot/ from its own thread, so read every value it queued.
+    var queued =
+        new PubSubOption[] {PubSubOption.pollStorage(1000), PubSubOption.keepDuplicates(true)};
+    var selected = nt.getStringTopic("/Robot/Autos/SelectedAutoName").subscribe("");
+    var atStart = nt.getBooleanTopic("/Robot/Autos/AtExpectedStartPose").subscribe(false);
+    var steps = nt.getStringTopic("/Robot/Autos/Step").subscribe("", queued);
+    var statuses = nt.getStringTopic("/Robot/Trailblazer3/Status").subscribe("", queued);
+    var keepout =
+        nt.getBooleanTopic("/Robot/Trailblazer3/KeepoutViolation").subscribe(false, queued);
     var chooser = nt.getStringTopic("/SmartDashboard/Autos/SelectedAuto/selected").publish();
     ds(false, true);
     for (int i = 0; i < 150; i++) {
@@ -261,14 +280,61 @@ final class SimHarnessTest {
     }
     var robotManager = field(robot, "robotManager");
     var localization = robotManagerField(robotManager, "localization");
-    line("auto=%s startPose=%s", autoName, call(localization, "getPose"));
+    line(
+        "auto=%s selected=%s startPose=%s atExpectedStartPose=%s",
+        autoName, selected.get(), call(localization, "getPose"), atStart.get());
+    if (!autoName.equals(selected.get())) {
+      failures.add("Wrong auto: robot selected " + selected.get());
+      return;
+    }
+    if (!atStart.get()) {
+      failures.add("Robot is not at the auto's start pose");
+      return;
+    }
+
+    String doneStep = System.getenv().getOrDefault("SIM_EXPECT_STEP", "DONE");
+    double timeout = Double.parseDouble(System.getenv().getOrDefault("SIM_AUTO_SECONDS", "15"));
+    steps.readQueue();
+    statuses.readQueue();
+    keepout.readQueue();
+    var seenSteps = new LinkedHashSet<String>();
+    boolean atGoal = false;
+    boolean violated = false;
+    double t = 0;
     long enableUs = RobotController.getFPGATime();
     ds(true, true);
-    runFor(Double.parseDouble(System.getenv().getOrDefault("SIM_AUTO_SECONDS", "15")));
-    long disableUs = RobotController.getFPGATime();
-    line("endPose=%s", call(localization, "getPose"));
-    ds(false, true);
-    markWindow("auto", enableUs, disableUs);
+    try {
+      while (t < timeout && !violated && !(atGoal && seenSteps.contains(doneStep))) {
+        loop();
+        t += PERIOD;
+        for (var step : steps.readQueue()) {
+          seenSteps.add(step.value);
+        }
+        for (var status : statuses.readQueue()) {
+          atGoal |= "AT_GOAL".equals(status.value);
+        }
+        for (var violation : keepout.readQueue()) {
+          violated |= violation.value;
+        }
+      }
+    } finally {
+      ds(false, true);
+    }
+    markWindow("auto", enableUs, RobotController.getFPGATime());
+    line(
+        "endPose=%s steps=%s atGoal=%s keepoutViolation=%s after=%.2fs",
+        call(localization, "getPose"), seenSteps, atGoal, violated, t);
+    if (violated) {
+      failures.add("Keepout violation");
+    } else if (!atGoal || !seenSteps.contains(doneStep)) {
+      failures.add(
+          String.format(
+              Locale.ROOT,
+              "No AT_GOAL and %s within %.0fs; steps %s",
+              doneStep,
+              timeout,
+              seenSteps));
+    }
   }
 
   private int runFor(double seconds) {
@@ -430,6 +496,8 @@ final class SimHarnessTest {
     Thread.sleep(1000);
     DataLogManager.getLog().flush();
     summarizeLog(startMicros);
-    Files.writeString(Path.of(System.getenv().getOrDefault("SIM_OUT", "sim-summary.txt")), out);
+    Files.writeString(
+        Path.of(System.getenv().getOrDefault("SIM_OUT", "build/sim-summary.txt")), out);
+    assertThat(failures).isEmpty();
   }
 }

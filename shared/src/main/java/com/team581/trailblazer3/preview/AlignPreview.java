@@ -430,7 +430,7 @@ final class AlignPreview {
       Map<AutoSegment, List<Integer>> capturedLines,
       long startNs) {
     Alliance alliance = "Red".equalsIgnoreCase(request.alliance()) ? Alliance.Red : Alliance.Blue;
-    RobotProfile profile = PreviewRunner.robotProfile(request.robotConfigId());
+    RobotProfile profile = PreviewRunner.robotProfile(request);
     PreviewField field = PreviewRunner.fieldFor(cls);
     FieldClearance clearance = PreviewRunner.buildClearance(profile, alliance, field);
     AlignOptions options = request.align();

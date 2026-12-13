@@ -1,0 +1,60 @@
+{
+  "_comment": "Simulated drivetrains for tools/compare_tb3.py. Each variant changes the named TrailblazerConfig numbers (see DriveProfile.java) and runs twice: '<name>' where Trailblazer expects that drivetrain too, and '<name>-mismatch' where Trailblazer keeps the robot's own profile. 'default' always runs.",
+  "variants": [
+    {
+      "profile": {
+        "yawMoiKgMetersSq": 4.06,
+        "massKg": 48
+      },
+      "name": "light",
+      "robots": ["581"]
+    },
+    {
+      "profile": {
+        "yawMoiKgMetersSq": 6.14,
+        "massKg": 72
+      },
+      "name": "heavy",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"driveGearRatio": 6.12},
+      "name": "fast",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"driveGearRatio": 8.14},
+      "name": "torque",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"wheelRadiusMeters": 0.04826},
+      "name": "worn",
+      "robots": ["581"]
+    },
+    {
+      "profile": {
+        "steerMotor": "Falcon500",
+        "driveMotor": "Falcon500",
+        "slipCurrentAmps": 80
+      },
+      "name": "falcon",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"steerGearRatio": 21.43},
+      "name": "slowsteer",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"driveResponseLagSeconds": 0.075},
+      "name": "lag75",
+      "robots": ["581"]
+    },
+    {
+      "profile": {"driveResponseLagSeconds": 0.095},
+      "name": "lag95",
+      "robots": ["581"]
+    }
+  ]
+}
