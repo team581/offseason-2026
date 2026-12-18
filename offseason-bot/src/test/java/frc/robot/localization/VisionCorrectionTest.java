@@ -3,12 +3,12 @@ package frc.robot.localization;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.data.Offset.offset;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import frc.robot.localization.VisionCorrection.Frame;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 final class VisionCorrectionTest {
@@ -19,7 +19,7 @@ final class VisionCorrectionTest {
   @Test
   void differentCamerasCombine() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", .1, 0, .1), frame("b", .3, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", .1, 0, .1), frame("b", .3, 0, .1)));
     assertThat(correction.get().getX()).isCloseTo(.2, offset(1e-12));
     assertThat(correction.deviation()).isCloseTo(.1 / Math.sqrt(2), offset(1e-12));
   }
@@ -27,8 +27,8 @@ final class VisionCorrectionTest {
   @Test
   void equallyGoodMeasurementMovesHalfway() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", 0, 0, .1)));
-    correction.update(List.of(frame("a", .2, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", 0, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", .2, 0, .1)));
     assertThat(correction.get().getX()).isCloseTo(.1, offset(1e-12));
     assertThat(correction.deviation()).isCloseTo(.1, offset(1e-12));
   }
@@ -36,16 +36,16 @@ final class VisionCorrectionTest {
   @Test
   void estimatorPoseMatchesTheCorrection() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", .4, .1, .1)));
+    correction.update(ImmutableList.of(frame("a", .4, .1, .1)));
     // The estimator has only odometry so far.
     var odometry = new Pose2d(2, 3, Rotation2d.kCCW_Pi_2);
     var sent = correction.measurementToSend(odometry, 1.);
     assertThat(sent).isPresent();
-    assertThat(sent.get().getTranslation().getDistance(new Translation2d(2.4, 3.1)))
+    assertThat(sent.orElseThrow().getTranslation().getDistance(new Translation2d(2.4, 3.1)))
         .isLessThan(1e-12);
-    assertThat(sent.get().getRotation()).isEqualTo(odometry.getRotation());
+    assertThat(sent.orElseThrow().getRotation()).isEqualTo(odometry.getRotation());
     // Nothing changed, so nothing new to send.
-    assertThat(correction.measurementToSend(sent.get(), 1.02)).isEmpty();
+    assertThat(correction.measurementToSend(sent.orElseThrow(), 1.02)).isEmpty();
 
     // Later estimator poses include the correction; the one it was computed from doesn't.
     var later = new Pose2d(2.9, 3.1, Rotation2d.kCCW_Pi_2);
@@ -58,7 +58,8 @@ final class VisionCorrectionTest {
 
   @Test
   void frameOrderDoesNotMatter() {
-    var frames = List.of(frame("a", .1, .05, .1), frame("b", .3, 0, .2), frame("a", .12, 0, .3));
+    var frames =
+        ImmutableList.of(frame("a", .1, .05, .1), frame("b", .3, 0, .2), frame("a", .12, 0, .3));
     var forward = new VisionCorrection();
     forward.update(frames);
     var backward = new VisionCorrection();
@@ -69,7 +70,7 @@ final class VisionCorrectionTest {
   @Test
   void framesFromOneCameraCountOnce() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", .1, 0, .1), frame("a", .3, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", .1, 0, .1), frame("a", .3, 0, .1)));
     assertThat(correction.get().getX()).isCloseTo(.2, offset(1e-12));
     assertThat(correction.deviation()).isCloseTo(.1, offset(1e-12));
   }
@@ -77,8 +78,8 @@ final class VisionCorrectionTest {
   @Test
   void oneCameraSurprisedInARowMeansTheRobotWasHit() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", 0, 0, .05)));
-    var hit = List.of(frame("a", .5, 0, .05));
+    correction.update(ImmutableList.of(frame("a", 0, 0, .05)));
+    var hit = ImmutableList.of(frame("a", .5, 0, .05));
     assertThat(correction.update(hit)).isFalse();
     assertThat(correction.update(hit)).isFalse();
     assertThat(correction.update(hit)).isTrue();
@@ -90,12 +91,12 @@ final class VisionCorrectionTest {
   @Test
   void oneSurprisingLoopIsIgnored() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", 0, 0, .05)));
-    assertThat(correction.update(List.of(frame("a", 1, 0, .05)))).isFalse();
+    correction.update(ImmutableList.of(frame("a", 0, 0, .05)));
+    assertThat(correction.update(ImmutableList.of(frame("a", 1, 0, .05)))).isFalse();
     assertThat(correction.get().getX()).isCloseTo(0, offset(1e-12));
     // Agreeing again clears the surprise.
-    assertThat(correction.update(List.of(frame("a", .01, 0, .05)))).isTrue();
-    assertThat(correction.update(List.of(frame("a", 1, 0, .05)))).isFalse();
+    assertThat(correction.update(ImmutableList.of(frame("a", .01, 0, .05)))).isTrue();
+    assertThat(correction.update(ImmutableList.of(frame("a", 1, 0, .05)))).isFalse();
   }
 
   @Test
@@ -113,9 +114,9 @@ final class VisionCorrectionTest {
   @Test
   void staleEstimatorStateIsNotSentTwice() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", .4, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", .4, 0, .1)));
     correction.measurementToSend(Pose2d.kZero, 1.);
-    correction.update(List.of(frame("a", .5, 0, .1)));
+    correction.update(ImmutableList.of(frame("a", .5, 0, .1)));
     assertThat(correction.measurementToSend(Pose2d.kZero, 1.)).isEmpty();
     assertThat(correction.measurementToSend(new Pose2d(.4, 0, Rotation2d.kZero), 1.004))
         .isPresent();
@@ -124,8 +125,9 @@ final class VisionCorrectionTest {
   @Test
   void twoCamerasSurprisedTogetherAreBelievedAtOnce() {
     var correction = new VisionCorrection();
-    correction.update(List.of(frame("a", 0, 0, .05)));
-    assertThat(correction.update(List.of(frame("a", .5, 0, .05), frame("b", .5, 0, .05)))).isTrue();
+    correction.update(ImmutableList.of(frame("a", 0, 0, .05)));
+    assertThat(correction.update(ImmutableList.of(frame("a", .5, 0, .05), frame("b", .5, 0, .05))))
+        .isTrue();
     assertThat(correction.get().getX()).isGreaterThan(.49);
   }
 
@@ -133,7 +135,7 @@ final class VisionCorrectionTest {
   void unseededPoseTakesTheFirstMeasurementWhole() {
     var correction = new VisionCorrection();
     assertThat(correction.isLost()).isTrue();
-    assertThat(correction.update(List.of(frame("a", .3, -.2, .2)))).isTrue();
+    assertThat(correction.update(ImmutableList.of(frame("a", .3, -.2, .2)))).isTrue();
     assertThat(correction.get().getX()).isCloseTo(.3, offset(1e-12));
     assertThat(correction.get().getY()).isCloseTo(-.2, offset(1e-12));
     assertThat(correction.deviation()).isCloseTo(.2, offset(1e-12));

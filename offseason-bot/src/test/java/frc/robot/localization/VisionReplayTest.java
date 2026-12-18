@@ -2,13 +2,13 @@ package frc.robot.localization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import com.google.common.collect.ImmutableList;
 import com.team581.spot.Spot;
 import com.team581.spot.SpotCameraStatus;
 import com.team581.spot.SpotEstimate;
 import com.team581.spot.SpotStatus;
 import com.team581.util.AprilTags;
 import edu.wpi.first.hal.HAL;
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.VecBuilder;
 import edu.wpi.first.math.estimator.PoseEstimator;
 import edu.wpi.first.math.geometry.Pose2d;
@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.DoubleFunction;
@@ -260,7 +261,7 @@ final class VisionReplayTest {
     var vision =
         new Vision(
             new Spot(nt, "", AprilTags.FIELD_LAYOUT),
-            ImmutableList.copyOf(s.cameras()),
+            s.cameras(),
             poseAt,
             () -> new Vision.Motion(motion[0], motion[1], 0),
             () -> clock[0],
@@ -366,7 +367,7 @@ final class VisionReplayTest {
         var send = correction.measurementToSend(estimate, lastOdometryTime);
         if (send.isPresent()) {
           estimator.addVisionMeasurement(
-              send.get(), lastOdometryTime, VecBuilder.fill(1e-6, 1e-6, 1e6));
+              send.orElseThrow(), lastOdometryTime, VecBuilder.fill(1e-6, 1e-6, 1e6));
           estimatorCalls++;
         }
         // Swerve and Trailblazer read the estimator's pose, which should match.
@@ -405,7 +406,7 @@ final class VisionReplayTest {
       }
       for (int h = 0; h < hitTimes.length; h++) {
         for (double offset : hitOffsets) {
-          if (Math.abs(now - (hitTimes[h] + offset)) < LOOP_S / 2) {
+          if (MathUtil.isNear(now, (hitTimes[h] + offset), LOOP_S / 2)) {
             hitErrors.get(offset).add(error);
           }
         }
@@ -431,7 +432,7 @@ final class VisionReplayTest {
     try (var out =
         new PrintWriter(
             Files.newBufferedWriter(
-                dir.resolve("loops_" + method.name().toLowerCase() + ".csv")))) {
+                dir.resolve("loops_" + method.name().toLowerCase(Locale.ROOT) + ".csv")))) {
       out.println("t,x,y,truth_x,truth_y,error,trust,odometry_x,odometry_y");
       for (var row : loopRows) {
         out.printf(
@@ -453,7 +454,7 @@ final class VisionReplayTest {
     result.put("scenario", s.name());
     result.put("match", s.meta().get("match"));
     result.put("source", s.meta().get("source"));
-    result.put("method", method.name().toLowerCase());
+    result.put("method", method.name().toLowerCase(Locale.ROOT));
     result.put("durationS", duration);
     result.put("distanceM", s.meta().get("distance_m"));
     result.put("framesPublished", s.frames().size());
