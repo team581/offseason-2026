@@ -153,7 +153,7 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
   private boolean closed;
 
   /**
-   * @param poseAt The robot's odometry pose at an FPGA timestamp.
+   * @param poseAt The robot's odometry pose, without vision corrections, at an FPGA timestamp.
    * @param fusionEnabled Whether accepted measurements should reach the pose estimator.
    */
   public Vision(
@@ -341,10 +341,9 @@ public final class Vision extends StateMachineSubsystem<VisionState> implements 
     if (motion.tiltRad() > MAX_TILT_RAD) return Reason.ROBOT_TILT;
 
     double std = std(estimate, candidate, motion);
-    checkDeviation(
-        camera,
-        new Sighting(timestamp, pose.getTranslation().minus(robotThen.getTranslation()), std));
-    accepted.add(new VisionMeasurement(pose, timestamp, std));
+    var offset = pose.getTranslation().minus(robotThen.getTranslation());
+    checkDeviation(camera, new Sighting(timestamp, offset, std));
+    accepted.add(new VisionMeasurement(camera, pose, offset, timestamp, std));
     return Reason.ACCEPTED;
   }
 

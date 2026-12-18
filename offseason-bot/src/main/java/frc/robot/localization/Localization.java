@@ -23,23 +23,26 @@ import frc.robot.swerve.Swerve;
 import frc.robot.util.scheduling.SubsystemPriority;
 import frc.robot.vision.Vision;
 import frc.robot.vision.VisionMeasurement;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 public class Localization extends StateMachineSubsystem<LocalizationState> {
   // Heading comes from the gyro; vision only corrects translation.
   private static final double VISION_HEADING_STD = 1e6;
+  // The correction is already fused, so the estimator takes it whole.
+  private static final double CORRECTION_STD = 1e-6;
 
   public final Imu imu;
   private final Swerve swerve;
   private final TunerSwerveDrivetrain drivetrain;
   private final Vision vision;
 
-  private final TrustFactor trustFactor = new TrustFactor();
+  private final VisionCorrection correction = new VisionCorrection();
 
   private Pose2d robotPose = Pose2d.kZero;
 
   private double lastVisionLoopTimestamp = Double.NaN;
-  private double lastMeasurementTimestamp = Double.NEGATIVE_INFINITY;
 
   // Set from the tunable's notifier thread, applied on the main loop
   private volatile double pendingHeadingResetDegrees = Double.NaN;
@@ -82,7 +85,7 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
   }
 
   public double getTrustFactor() {
-    return trustFactor.get();
+    return correction.deviation();
   }
 
   public boolean isLost() {
@@ -90,7 +93,7 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     if (RobotBase.isSimulation()) {
       return false;
     }
-    return trustFactor.isLost();
+    return correction.isLost();
   }
 
   public boolean isTrustworthy() {
@@ -98,7 +101,13 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     if (RobotBase.isSimulation()) {
       return true;
     }
-    return trustFactor.isTrustworthy();
+    return correction.isTrustworthy();
+  }
+
+  /** Odometry, without vision corrections, at an FPGA timestamp. */
+  public Optional<Pose2d> odometryAt(double timestamp) {
+    double time = Utils.fpgaToCurrentTime(timestamp);
+    return drivetrain.samplePoseAt(time).map(pose -> correction.odometry(pose, time));
   }
 
   public void resetPose(Pose2d estimatedPose) {
@@ -110,6 +119,7 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
   public void whileInState(LocalizationState currentState) {
     DogLog.log("Localization/EstimatedPose", getPose());
     DogLog.log("Localization/TrustFactor", getTrustFactor());
+    DogLog.log("Localization/VisionCorrection", correction.get());
     DogLog.log("Vision/Spot/PoseTrustworthy", isTrustworthy());
 
     if (DriverStation.isAutonomous()
@@ -141,27 +151,36 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
   }
 
   private void ingestMeasurements(List<VisionMeasurement> results, double now, double speedMps) {
+    var frames = new ArrayList<VisionCorrection.Frame>(results.size());
     for (var result : results) {
-      // The estimator deletes newer corrections when it gets an older one.
-      if (result.timestamp() < lastMeasurementTimestamp) continue;
-      lastMeasurementTimestamp = result.timestamp();
       // Measurements are at most a quarter second old, so the speed now stands in for the speed
-      // since capture.
+      // since capture. Drift since capture still applies to the pose now.
       double distanceSinceCapture = speedMps * Math.max(0., now - result.timestamp());
-      double std = trustFactor.fuse(result.std(), distanceSinceCapture);
-      drivetrain.addVisionMeasurement(
-          result.pose(),
-          Utils.fpgaToCurrentTime(result.timestamp()),
-          VecBuilder.fill(std, std, VISION_HEADING_STD));
+      frames.add(
+          new VisionCorrection.Frame(
+              result.camera(),
+              result.offset(),
+              result.std() + distanceSinceCapture * VisionCorrection.DRIFT_PER_M));
     }
+    correction.update(frames);
+    DogLog.log("Localization/VisionFrames", frames.size());
+
+    var state = drivetrain.getState();
+    robotPose = correction.pose(state.Pose, state.Timestamp);
+    correction
+        .measurementToSend(state.Pose, state.Timestamp)
+        .ifPresent(pose ->
+            drivetrain.addVisionMeasurement(
+                pose,
+                state.Timestamp,
+                VecBuilder.fill(CORRECTION_STD, CORRECTION_STD, VISION_HEADING_STD)));
   }
 
   private void resetVisionHistory(boolean seeded) {
     double now = Timer.getFPGATimestamp();
     vision.reset(now);
-    trustFactor.reset(seeded);
+    correction.reset(seeded);
     lastVisionLoopTimestamp = now;
-    lastMeasurementTimestamp = Double.NEGATIVE_INFINITY;
     robotPose = drivetrain.getState().Pose;
   }
 
@@ -178,9 +197,8 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     double speedMps = MathHelpers.getLinearVelocity(drivetrain.getState().Speeds);
     double elapsed =
         Double.isFinite(lastVisionLoopTimestamp) ? Math.max(0., now - lastVisionLoopTimestamp) : 0.;
-    trustFactor.drive(speedMps * elapsed);
+    correction.drive(speedMps * elapsed);
     lastVisionLoopTimestamp = now;
     ingestMeasurements(vision.drainMeasurements(), now, speedMps);
-    robotPose = drivetrain.getState().Pose;
   }
 }

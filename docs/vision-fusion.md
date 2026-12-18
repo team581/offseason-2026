@@ -5,6 +5,7 @@ Contains:
   - How to fix it
   - Calibration
   - What I tried in log replay
+  - One measurement per loop, and its replay at 600 frames a second
 
 ## We do too much right now
 
@@ -14,7 +15,7 @@ Currently, the robot calculates "how off" the pose estimate is three separate wa
 - That deviation is multiplied by a fudge factor, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/localization/Localization.java).
   - This is so that three cameras seeing a tag pull as hard as one.
   - Assumes every camera saw the tag. When only one did, that frame pulls too little.
-- A separate score is kept, with its own history, that the pose never uses, in [`TrustFactor.java`](../offseason-bot/src/main/java/frc/robot/localization/TrustFactor.java).
+- A separate score is kept, with its own history, that the pose never uses, in `TrustFactor.java` (since replaced by [`VisionCorrection.java`](../offseason-bot/src/main/java/frc/robot/localization/VisionCorrection.java)).
 
 Our pose is still bad:
 
@@ -89,6 +90,48 @@ Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/loc
    </details>
 
 `isTrustworthy()` and `isLost()` read `trustFactor`. The fudge factor and the separate score are deleted, and no new constants are added.
+
+## One measurement per loop
+
+Sending every frame to CTRE's estimator stops working as Spot gets faster:
+
+- **Frames are dropped.** The estimator deletes newer corrections when it gets an older one, so a frame captured before one already sent is skipped. Cameras have different delays, so at 600 frames a second about 28% of accepted frames were dropped in replay.
+- **Every frame pulls about halfway.** Once `trustFactor` is down to a frame's deviation, each equally good frame moves the pose about 50%, so the pose hops between cameras' offsets.
+
+[`VisionCorrection.java`](../offseason-bot/src/main/java/frc/robot/localization/VisionCorrection.java) fixes both while keeping CTRE's odometry and pose:
+
+1. Each frame is compared with **odometry at its own capture time**. The difference, its offset, is how far odometry had drifted then. Drift changes slowly, so offsets from frames captured at different times, in any order, can be combined. Nothing is dropped and each frame keeps its exact timestamp.
+2. Each loop, a camera's frames are averaged and count once, since its error is mostly a fixed offset. Different cameras combine, since their offsets are independent.
+3. The combined offset moves the correction by `trustFactor² / (trustFactor² + combined²)`, then `trustFactor = min(trustFactor, combined)`, as before.
+4. CTRE gets **one** measurement a loop, at the newest odometry sample, with a tiny std dev so it takes it whole: odometry now plus the correction. `getState().Pose`, `samplePoseAt` and everything that reads them see the same pose.
+5. A measurement more than 3 deviations away is a surprise. One camera surprised for one loop is ignored; three loops in a row, or two cameras in the same loop, means the robot slipped or was hit, so `trustFactor` jumps to the disagreement and the pose follows the cameras.
+
+Odometry without vision is CTRE's pose minus the corrections sent, so `Vision` compares frames with that (`Localization.odometryAt`).
+
+### Replay
+
+`tools/vision_replay/prepare.py` turns comp match logs into scenarios, and `VisionReplayTest` (skipped unless `VISION_REPLAY_DIR` is set) runs them through the real `Vision` class and both paths, with WPILib's `PoseEstimator` standing in for CTRE's. Comp logs have no wheel positions, so odometry is simulated on the logged path, and there's no Spot data yet, so Spot frames are generated. Median of 8 comp matches:
+
+| Frames | Path | Median error | p95 error | Jitter standing still | Frames dropped |
+| --- | --- | --- | --- | --- | --- |
+| Real Limelight, about 55/s | Today | 11.6 cm | 66 cm | 2.7 mm | 1.3% |
+| | New | 11.6 cm | 65 cm | 2.6 mm | 0% |
+| Faux Spot, 300/s | Today | 3.7 cm | 15.6 cm | 7.4 mm | 14% |
+| | New | 3.3 cm | 12.9 cm | 2.9 mm | 0% |
+| Faux Spot, 600/s | Today | 3.4 cm | 10.0 cm | 8.0 mm | 28% |
+| | New | 2.7 cm | 6.8 cm | 2.6 mm | 0% |
+
+In the first 0.1 s after a hit the new path is a little further off (9.6 cm vs 8.3 cm at 600/s), since it waits for cameras to agree; from 0.25 s on it's closer. On real Limelight frames, `Vision`'s deviations are too small while moving (frames are 15 to 20 cm off), for both paths alike.
+
+To rerun:
+
+```bash
+python3 tools/vision_replay/prepare.py /tmp/scenarios ~/.cache/fetch-logs/2026/CC/Q9/*.wpilog
+```
+
+```bash
+VISION_REPLAY_DIR=/tmp/scenarios ./gradlew :offseason-bot:test --tests '*VisionReplayTest' --rerun
+```
 
 ## Calibration
 

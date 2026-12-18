@@ -1,6 +1,5 @@
 package frc.robot;
 
-import com.ctre.phoenix6.Utils;
 import com.team581.Base581Robot;
 import com.team581.controller.ControllerBindings;
 import com.team581.math.MathHelpers;
@@ -56,7 +55,7 @@ public class Robot extends Base581Robot {
       new Vision(
           new Spot(VisionConfig.spotConfig(), AprilTags.FIELD_LAYOUT),
           VisionConfig.CAMERAS,
-          time -> hardware.drivetrain.samplePoseAt(Utils.fpgaToCurrentTime(time)),
+          time -> this.localization.odometryAt(time),
           () -> {
             var speeds = hardware.drivetrain.getState().Speeds;
             return new Vision.Motion(
