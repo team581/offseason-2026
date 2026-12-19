@@ -1,6 +1,5 @@
 package com.team581.trailblazer3.preview;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,8 +86,8 @@ final class PreviewTest {
       throws IOException {
     Path buildGradle = tempDir.resolve("build.gradle");
     Path settingsGradle = tempDir.resolve("settings.gradle");
-    Files.writeString(buildGradle, "// v1\n", UTF_8);
-    Files.writeString(settingsGradle, "rootProject.name = 'test'\n", UTF_8);
+    Files.writeString(buildGradle, "// v1\n");
+    Files.writeString(settingsGradle, "rootProject.name = 'test'\n");
     Path dummyClasses = tempDir.resolve("classes");
     Files.createDirectories(dummyClasses);
 
@@ -103,7 +102,7 @@ final class PreviewTest {
     assertThat(loaded).isPresent();
     assertThat(loadMs).isLessThan(100.0);
 
-    Files.writeString(buildGradle, "// v2 modified\n", UTF_8);
+    Files.writeString(buildGradle, "// v2 modified\n");
     assertThat(ClasspathManifestManager.loadIfValid(tempDir)).isEmpty();
   }
 
@@ -525,7 +524,7 @@ final class PreviewTest {
   @Test
   void warmWorkerOverlayCompilesReloadsEditedStaticSegmentAndHandlesCompileErrorsAndCancellation(
       @TempDir Path tempDir) throws Exception {
-    Files.writeString(tempDir.resolve("build.gradle"), "// test", UTF_8);
+    Files.writeString(tempDir.resolve("build.gradle"), "// test");
     String sysCp = System.getProperty("java.class.path", "");
     ClasspathManifestManager.writeManifest(
         tempDir,
