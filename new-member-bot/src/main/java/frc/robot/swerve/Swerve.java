@@ -533,26 +533,24 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
     ableToXSwerve =
         switch (getState()) {
-          case SCORE -> {
-            yield X_SWERVE_DEBOUNCER.calculate(
-                MathUtil.isNear(
-                        Math.toDegrees(MathUtil.angleModulus(Math.toRadians(scoringAngle))),
-                        drivetrainState.Pose.getRotation().getDegrees(),
-                        scoringTolerance,
-                        -180.0,
-                        180.0)
-                    && MathHelpers.getLinearVelocity(driveSource.getRequestedSpeeds()) < 1e-5);
-          }
-          case FEED -> {
-            yield X_SWERVE_DEBOUNCER.calculate(
-                MathUtil.isNear(
-                        Math.toDegrees(MathUtil.angleModulus(Math.toRadians(feedingAngle))),
-                        drivetrainState.Pose.getRotation().getDegrees(),
-                        feedingTolerance,
-                        -180.0,
-                        180.0)
-                    && MathHelpers.getLinearVelocity(driveSource.getRequestedSpeeds()) < 1e-5);
-          }
+          case SCORE ->
+              X_SWERVE_DEBOUNCER.calculate(
+                  MathUtil.isNear(
+                          Math.toDegrees(MathUtil.angleModulus(Math.toRadians(scoringAngle))),
+                          drivetrainState.Pose.getRotation().getDegrees(),
+                          scoringTolerance,
+                          -180.0,
+                          180.0)
+                      && MathHelpers.getLinearVelocity(driveSource.getRequestedSpeeds()) < 1e-5);
+          case FEED ->
+              X_SWERVE_DEBOUNCER.calculate(
+                  MathUtil.isNear(
+                          Math.toDegrees(MathUtil.angleModulus(Math.toRadians(feedingAngle))),
+                          drivetrainState.Pose.getRotation().getDegrees(),
+                          feedingTolerance,
+                          -180.0,
+                          180.0)
+                      && MathHelpers.getLinearVelocity(driveSource.getRequestedSpeeds()) < 1e-5);
           default -> false;
         };
 
