@@ -13,7 +13,7 @@ python3 tools/compare_tb3.py --output /tmp/tb3-times.json
 - Offset starts, localization resets, nonfinite input, and missed ticks.
 - Ideal and lagged plants.
 - Preview compilation, source spans, cursor selection, schema parity, and both alliances.
-- Auto transitions, timeouts, disabled wheel alignment, and bump tracker progression.
+- Auto transitions, timeouts, and bump tracker progression.
 
 ## Comparing a cleanup
 

@@ -7,7 +7,6 @@ import static java.util.Objects.requireNonNull;
 import com.team581.trailblazer3.HeadingPlan.GatePolicy;
 import com.team581.trailblazer3.HeadingPlan.TurnDirection;
 import com.team581.trailblazer3.field.FieldGeometry;
-import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -183,15 +182,6 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return change(goal -> goal.withHeading(HeadingPlan.to(Rotation2d.fromDegrees(degrees))));
     }
 
-    /** Aim the rear shooter at the Hub. */
-    public Builder faceHub() {
-      return change(goal ->
-          goal.withHeading(
-              HeadingPlan.of(
-                  new HeadingPlan.Target.Point(
-                      FieldUtil.BLUE_HUB_TRANSLATION, Rotation2d.k180deg))));
-    }
-
     /** End the segment at {@code pose} still moving at {@code speed} m/s, for the next segment. */
     public Builder finishThrough(Pose2d pose, double speed) {
       return add(Goal.finishThrough(pose, speed));
@@ -304,7 +294,7 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return add(Goal.stop(pose));
     }
 
-    /** Stop at {@code point}, facing 0° unless you add {@code face} or {@code faceHub}. */
+    /** Stop at {@code point}, facing 0° unless you add {@code face}. */
     public Builder stopAt(Translation2d point) {
       return add(Goal.stop(new Pose2d(point, Rotation2d.kZero)));
     }

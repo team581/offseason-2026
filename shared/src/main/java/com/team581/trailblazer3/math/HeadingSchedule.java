@@ -51,15 +51,6 @@ public final class HeadingSchedule {
           angle +=
               turnDelta(
                   angle, path.sample(anchor).tangent().getAngle().getRadians(), frame.direction());
-        } else if (frame.target() instanceof HeadingPlan.Target.Point point) {
-          var delta = point.target().minus(path.sample(anchor).position());
-          if (delta.getNorm() >= 0.25) {
-            angle +=
-                turnDelta(
-                    angle,
-                    delta.getAngle().getRadians() - point.mechanismOffset().getRadians(),
-                    frame.direction());
-          }
         }
         initial = angle;
       }

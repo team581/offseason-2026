@@ -10,7 +10,8 @@ import edu.wpi.first.math.geometry.Translation2d;
 
 /**
  * Which way the robot should face at a point. Set with the segment builder ({@code face}, {@code
- * faceHub}, {@code headingTolerance}, ...).
+ * headingTolerance}, ...). To aim at something, the robot code overrides the heading while driving
+ * instead; see {@code Trailblazer.update}.
  *
  * @param target what to face
  * @param offsetMeters where along the path the heading should be reached, relative to the point
@@ -46,15 +47,6 @@ public record HeadingPlan(
     record Fixed(Rotation2d angle) implements Target {
       public Fixed {
         checkArgument(Double.isFinite(angle.getRadians()), "Invalid fixed heading");
-      }
-    }
-
-    /** A field point, aimed at with a mechanism that is {@code mechanismOffset} from the front. */
-    record Point(Translation2d target, Rotation2d mechanismOffset) implements Target {
-      public Point {
-        checkArgument(
-            Double.isFinite(target.getNorm()) && Double.isFinite(mechanismOffset.getRadians()),
-            "Invalid aim point");
       }
     }
 
@@ -140,11 +132,6 @@ public record HeadingPlan(
     Target placed = target;
     if (target instanceof Target.Fixed fixed) {
       placed = new Target.Fixed(fixed.angle().plus(placement.getRotation()));
-    } else if (target instanceof Target.Point aim) {
-      placed =
-          new Target.Point(
-              aim.target().rotateBy(placement.getRotation()).plus(placement.getTranslation()),
-              aim.mechanismOffset());
     }
     return new HeadingPlan(
         placed,
@@ -164,8 +151,6 @@ public record HeadingPlan(
       flipped =
           new Target.Fixed(
               field.flipPose(new Pose2d(Translation2d.kZero, fixed.angle())).getRotation());
-    } else if (target instanceof Target.Point aim) {
-      flipped = new Target.Point(field.flipPoint(aim.target()), aim.mechanismOffset());
     }
     TurnDirection mirrored = direction;
     if (field.symmetry() == FieldGeometry.Symmetry.MIRROR_X) {

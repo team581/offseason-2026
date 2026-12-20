@@ -72,7 +72,7 @@ final class SwervePlantTest {
   }
 
   @Test
-  void previewHoldsTheLaunchWhileWheelsTurnAndRecordsModuleStates() {
+  void previewModelsWheelsTurningAndRecordsModuleStates() {
     var request =
         new PreviewRequest(
             StrafeAuto.class.getName(),
@@ -89,17 +89,12 @@ final class SwervePlantTest {
     var result = PreviewRunner.run(StrafeAuto.class, request, () -> {});
     var samples = result.trajectory();
     assertThat(samples).isNotEmpty();
-    // The wheels start forward and must turn 90°, so the first command is the steering creep.
     TrajectorySample first = samples.get(0);
-    assertThat(Math.hypot(first.commandedVxMetersPerSec(), first.commandedVyMetersPerSec()))
-        .isCloseTo(DrivetrainLimits.STEER_DEADBAND, within(1e-6));
     assertThat(first.commandedModules()).hasSize(8);
     assertThat(first.achievedModules()).hasSize(8);
-    double steerRate = DrivetrainLimits.derive(CONFIG, DT).steerRate();
-    double hold = (Math.PI / 2) / steerRate;
+    // The wheels start forward and the plant turns them toward the 90° strafe at the steer rate.
     var moving =
         samples.stream().filter(s -> s.achievedSpeedMetersPerSec() > 0.3).findFirst().orElseThrow();
-    assertThat(moving.timestampSeconds()).isGreaterThanOrEqualTo(hold - DT);
     for (int i = 0; i < 4; i++) {
       assertThat(Math.abs(Math.IEEEremainder(moving.achievedModules().get(2 * i), Math.PI)))
           .isCloseTo(Math.PI / 2, within(0.15));

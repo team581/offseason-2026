@@ -54,7 +54,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
   public enum TrajectoryOwner {
     DIRECT,
-    STAGED,
     FIRST_ENABLED,
     INTERPOLATED,
     BUMP
@@ -146,11 +145,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
   private ChassisSpeeds trajectoryCommand = new ChassisSpeeds();
   private boolean hasTrajectoryCommand;
-  private boolean aligningTrajectoryModules;
-  private Rotation2d trajectoryModuleDirection = Rotation2d.kZero;
-
-  private final SwerveRequest.PointWheelsAt trajectoryAlignment =
-      new SwerveRequest.PointWheelsAt().withDriveRequestType(DriveRequestType.Velocity);
 
   private final SwerveRequest.SwerveDriveBrake xRequest =
       new SwerveRequest.SwerveDriveBrake().withSteerRequestType(SteerRequestType.MotionMagicExpo);
@@ -207,12 +201,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     this.teleopDriveSource =
         new XboxControllerDriveSource(
             driverController, Swerve.MAX_LINEAR_RATE, Swerve.TELEOP_MAX_ANGULAR_RATE);
-  }
-
-  public void alignTrajectoryModules(Rotation2d robotRelativeDirection) {
-    setTrajectoryCommand(new ChassisSpeeds());
-    trajectoryModuleDirection = robotRelativeDirection;
-    aligningTrajectoryModules = true;
   }
 
   @Override
@@ -362,23 +350,8 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     return SwerveGoalStatus.WRONG_ANGLE;
   }
 
-  /** Measured robot-relative wheel directions, in radians. */
-  public double[] getModuleAnglesRadians() {
-    var states = drivetrainState.ModuleStates;
-    if (states == null) {
-      return new double[0];
-    }
-    var angles = new double[states.length];
-    for (int i = 0; i < states.length; i++) {
-      angles[i] = states[i].angle.getRadians();
-    }
-    return angles;
-  }
-
   public ChassisSpeeds getRequestedSpeeds() {
-    if (DriverStation.isAutonomous()
-        || (DriverStation.isDisabled() && hasTrajectoryCommand)
-        || getState() == SwerveState.TRAJECTORY) {
+    if (DriverStation.isAutonomous() || getState() == SwerveState.TRAJECTORY) {
       return trajectoryCommand;
     }
     return teleopDriveSource.getRequestedSpeeds();
@@ -422,7 +395,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     interpolatedTrajectory.setDirect(speeds);
     trajectoryCommand = speeds;
     hasTrajectoryCommand = true;
-    aligningTrajectoryModules = false;
   }
 
   public void setTrajectoryCommand(ChassisSpeeds speeds) {
@@ -439,11 +411,22 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
         interpolatedTrajectory.hasStep() ? TrajectoryOwner.INTERPOLATED : TrajectoryOwner.DIRECT;
     trajectoryCommand = speeds;
     hasTrajectoryCommand = true;
-    aligningTrajectoryModules = false;
   }
 
   public void setUseLooseTolerance(boolean value) {
     useLooseTolerance = value;
+  }
+
+  /**
+   * The heading swerve aims for while scoring or feeding, which Trailblazer should drive toward
+   * instead of its planned headings; null when swerve is not aiming.
+   */
+  public @Nullable Rotation2d trajectoryHeadingOverride() {
+    return switch (getState()) {
+      case WARMUP_SCORE, SCORE -> scoringAngleRotation;
+      case WARMUP_FEED, FEED -> feedingAngleRotation;
+      default -> null;
+    };
   }
 
   /**
@@ -478,11 +461,9 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     drivetrain.setOperatorPerspectiveForward(
         FmsUtil.isRedAlliance() ? Rotation2d.k180deg : Rotation2d.kZero);
 
-    if (DriverStation.isAutonomous() || (DriverStation.isDisabled() && hasTrajectoryCommand)) {
+    if (DriverStation.isAutonomous()) {
       var speeds = getRequestedSpeeds();
-      if (aligningTrajectoryModules) {
-        setControl(trajectoryAlignment.withModuleDirection(trajectoryModuleDirection));
-      } else if (DriverStation.isAutonomousEnabled() && currentState != SwerveState.MANUAL) {
+      if (DriverStation.isAutonomousEnabled() && currentState != SwerveState.MANUAL) {
         if (interpolatedTrajectory.hasStep()) {
           interpolatedTrajectory.setDirect(speeds);
         }
@@ -500,12 +481,9 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
                   .withTargetDirection(scoring ? scoringAngleRotation : feedingAngleRotation)
                   .withTargetRateFeedforward(scoring ? scoringFeedForward : feedingFeedForward));
         }
-      } else if ((DriverStation.isAutonomousEnabled()
-              && (interpolatedTrajectory.hasStep()
-                  || trajectoryOwner == TrajectoryOwner.FIRST_ENABLED))
-          || (DriverStation.isDisabled()
-              && hasTrajectoryCommand
-              && trajectoryOwner == TrajectoryOwner.STAGED)) {
+      } else if (DriverStation.isAutonomousEnabled()
+          && (interpolatedTrajectory.hasStep()
+              || trajectoryOwner == TrajectoryOwner.FIRST_ENABLED)) {
         setControl(interpolatedTrajectory);
       } else {
         setControl(
@@ -522,9 +500,7 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
         case TRAJECTORY -> {
           // Same requests autonomous uses: interpolated steps with wheel force feedforwards.
           var speeds = getRequestedSpeeds();
-          if (aligningTrajectoryModules) {
-            setControl(trajectoryAlignment.withModuleDirection(trajectoryModuleDirection));
-          } else if (interpolatedTrajectory.hasStep()
+          if (interpolatedTrajectory.hasStep()
               || trajectoryOwner == TrajectoryOwner.FIRST_ENABLED) {
             setControl(interpolatedTrajectory);
           } else {

@@ -423,8 +423,8 @@ final class LiveStartPreview {
     var segment = sequences.segmentFields().get(segmentField.orElseThrow());
     return sequences.byField().entrySet().stream()
         .filter(entry -> entry.getValue().get(0).segments().contains(segment))
-        .map(Map.Entry::getKey)
         .findFirst()
+        .map(Map.Entry::getKey)
         .orElse(null);
   }
 

@@ -50,7 +50,7 @@ Trailblazer.segment("cycle-1")
     .headingTolerance(15)
     .mark(Marker.START_INTAKE)
     .stopAt(SHOOT_POINT)
-    .faceHub()
+    .face(SHOOT_HEADING)
     .build();
 ```
 
@@ -64,7 +64,7 @@ Trailblazer.segment("cycle-1")
 |---|---|
 | `within(meters)` | Corner can be cut by 0.25 m |
 | `headingTolerance(degrees)` | 2.5° |
-| `face(degrees)`, `faceHub()` | A pose's heading |
+| `face(degrees)` | A pose's heading |
 | `reachHeadingBefore(meters)` | Reached at the point |
 | `clockwise()`, `counterClockwise()` | Shortest turn |
 | `waitForHeading()` | Doesn't stop to turn |
@@ -76,18 +76,30 @@ Segments drive at the robot's maximum. To slow one down, add `maxSpeed`, `maxAcc
 
 ## Auto align targets
 
+An auto align target is written like an auto: segments in a class, driven by a state machine. Write
+its points from the target with `relativeTo`: the target is (0, 0), +x is the way the robot faces when
+it arrives, and headings are relative to it.
+
 ```java
-HUB_FRONT(
-    Trailblazer.segment("hub-front")
-        .through(-1.0, 0.0)
-        .within(0.1)
-        .waitAt(-0.127, 0.0, 0.0)
-        .stopAt(0.0, 0.0, 0.0)
-        .alignAt(HUB_FRONT_SHOT)),
+final class HubFrontAlign extends WaitingAlign {
+  static final AutoSegment DIRECT =
+      Trailblazer.segment("auto-align-hub_front")
+          .relativeTo(HUB_FRONT_SHOT)
+          .through(-1.0, 0.0)
+          .within(0.25)
+          .stopAt(0.0, 0.0, 180.0)
+          .build();
+  // TO_WAIT stops at the wait point, FROM_WAIT drives on to the target.
+
+  static final List<AutoSegment> READY = List.of(DIRECT);
+  static final List<AutoSegment> NOT_READY = List.of(TO_WAIT, FROM_WAIT);
+}
 ```
 
-Points are written from the target: it is (0, 0) and +x is the way the robot faces when it arrives.
-`waitAt` is where the robot waits for the mechanism; it is skipped if the mechanism is ready.
+`WaitingAlign` drives `READY` when the mechanism is ready, and otherwise drives to the wait point and
+on once it is. Add the target to `AutoAlignTarget`. A target that never waits extends `AlignRoutine`
+with its own states. The preview runs each static `List<AutoSegment>` from where align is pressed;
+"Stops release" sets when the robot may leave its intermediate stops.
 
 ## Tuning
 
@@ -101,7 +113,13 @@ swerve module: its wheel speed, traction, motor force, and steering rate. A turn
 what each module has left, so a fast turn at speed slows the robot instead of slipping a wheel.
 
 A fixed heading (`through(pose)`, `stopAt(pose)`, `face(degrees)`) is planned over the path, so the profile
-already slows where the turn needs it. Facing travel or a point is planned in time and corrected each loop.
+already slows where the turn needs it. Facing travel is planned in time and corrected each loop.
+
+Segments only use static headings. To aim at something while driving, swerve overrides the heading: in
+the scoring and feeding states `Swerve.trajectoryHeadingOverride()` returns the aim, and `Autos` and
+`AutoAlign` pass it to `Trailblazer.update`. Trailblazer then drives toward that heading and its stop waits
+for it; when the override clears, the planned headings come back. Compute a shooting heading once, like
+`CompAutoField.rearToHubDegrees(SHOOT_POINT)`.
 
 ## Obstacles
 

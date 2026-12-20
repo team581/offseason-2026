@@ -1,6 +1,5 @@
 package frc.robot.auto_align;
 
-import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import frc.robot.autos.TrailblazerRoutine;
@@ -21,7 +20,7 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
   protected AlignRoutine(
       S initialState, RobotManager robot, Trailblazer trailblazer, List<AutoSegment> blueSegments) {
     super(initialState, robot, trailblazer);
-    segments = ImmutableList.copyOf(blueSegments);
+    segments = List.copyOf(blueSegments);
   }
 
   /** Stops driving and throws away this routine's plans. */

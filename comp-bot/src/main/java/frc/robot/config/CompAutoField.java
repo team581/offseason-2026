@@ -61,5 +61,17 @@ public final class CompAutoField {
     return alliance == Alliance.Blue ? blue : FIELD.flipPose(blue);
   }
 
+  /**
+   * The field heading in degrees that points the rear shooter at the Blue Hub from {@code blue}, a
+   * Blue-side point. Use it as a segment's static heading; while scoring, swerve aims the robot.
+   */
+  public static double rearToHubDegrees(Translation2d blue) {
+    return FieldUtil.BLUE_HUB_TRANSLATION
+        .minus(blue)
+        .getAngle()
+        .plus(Rotation2d.k180deg)
+        .getDegrees();
+  }
+
   private CompAutoField() {}
 }

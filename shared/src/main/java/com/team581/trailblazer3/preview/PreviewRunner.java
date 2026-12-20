@@ -30,7 +30,6 @@ import com.team581.trailblazer3.preview.PreviewSchema.SegmentDescriptor;
 import com.team581.trailblazer3.preview.PreviewSchema.WaypointEntry;
 import com.team581.trailblazer3.preview.SourceSpanAnalyzer.WaypointSpan;
 import com.team581.util.FieldUtil;
-import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -631,16 +630,6 @@ public final class PreviewRunner {
     if (hp.target() instanceof HeadingPlan.Target.Fixed fixed) {
       return fixed.angle();
     }
-    if (hp.target() instanceof HeadingPlan.Target.Point aim) {
-      Translation2d pos = goal.pose().getTranslation();
-      Translation2d delta = aim.target().minus(pos);
-      if (delta.getNorm() > 1e-6) {
-        return Rotation2d.fromRadians(
-            MathUtil.angleModulus(
-                Math.atan2(delta.getY(), delta.getX()) - aim.mechanismOffset().getRadians()));
-      }
-      return goal.pose().getRotation();
-    }
     if (hp.target() instanceof HeadingPlan.Target.Travel) {
       double anchor =
           goalIndexInSeg < builtPath.anchors().size()
@@ -658,16 +647,6 @@ public final class PreviewRunner {
     if (terminal.heading() != null) {
       if (terminal.heading().target() instanceof HeadingPlan.Target.Fixed fixed) {
         return new Pose2d(terminal.pose().getTranslation(), fixed.angle());
-      }
-      if (terminal.heading().target() instanceof HeadingPlan.Target.Point aim) {
-        Translation2d delta = aim.target().minus(terminal.pose().getTranslation());
-        if (delta.getNorm() > 1e-6) {
-          Rotation2d rot =
-              Rotation2d.fromRadians(
-                  MathUtil.angleModulus(
-                      Math.atan2(delta.getY(), delta.getX()) - aim.mechanismOffset().getRadians()));
-          return new Pose2d(terminal.pose().getTranslation(), rot);
-        }
       }
     }
     return terminal.pose();

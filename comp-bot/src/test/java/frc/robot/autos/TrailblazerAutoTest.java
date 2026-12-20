@@ -41,12 +41,6 @@ final class TrailblazerAutoTest {
     MIDPOINT
   }
 
-  private static void assertLaunchMatches(ChassisSpeeds staged, ChassisSpeeds live) {
-    assertEquals(live.vxMetersPerSecond, staged.vxMetersPerSecond, 1e-9);
-    assertEquals(live.vyMetersPerSecond, staged.vyMetersPerSecond, 1e-9);
-    assertEquals(live.omegaRadiansPerSecond, staged.omegaRadiansPerSecond, 1e-9);
-  }
-
   private static TickResult stepKinematics(
       Trailblazer planner, double[] time, Pose2d[] pose, ChassisSpeeds[] speeds) {
     var result = planner.update(pose[0], speeds[0]);
@@ -84,9 +78,6 @@ final class TrailblazerAutoTest {
       assertThat(TestRobot.hoodHomingRequests()).isEqualTo(hoodHomingRequests);
 
       rightAuto.prepareWhileDisabled(rightStart, true, true);
-      var rightLaunch = rightAuto.stagedLaunch(rightStart);
-      assertThat(rightLaunch).isNotEqualTo(new ChassisSpeeds());
-      assertThat(rightAuto.stagedLaunch(Pose2d.kZero)).isEqualTo(new ChassisSpeeds());
       assertThat(TestRobot.hoodHomingRequests()).isEqualTo(hoodHomingRequests + 1);
       assertThat(deploy.getState()).isEqualTo(DeployState.HOME_OUTWARD);
       assertThat(hood.getState()).isEqualTo(ShooterHoodState.HOMING);
@@ -99,7 +90,6 @@ final class TrailblazerAutoTest {
       assertThat(TestRobot.hoodHomingRequests()).isEqualTo(hoodHomingRequests + 1);
       var rightResult = planner.update(rightStart, new ChassisSpeeds());
       assertEquals(RuntimeStatus.RUNNING, rightResult.status());
-      assertLaunchMatches(rightLaunch, rightResult.commandedFieldSpeeds());
       assertThat(
               rightResult.commandedFieldSpeeds().vxMetersPerSecond
                   * rightStart.getRotation().getCos())
@@ -134,14 +124,11 @@ final class TrailblazerAutoTest {
       var leftStart = leftAuto.startPose();
       assertThat(leftAuto.isNearStartPose(leftStart)).isTrue();
       leftAuto.prepareWhileDisabled(leftStart, true, true);
-      var leftLaunch = leftAuto.stagedLaunch(leftStart);
-      assertThat(leftLaunch).isNotEqualTo(new ChassisSpeeds());
 
       leftAuto.robot.localization.resetPose(leftStart);
       leftAuto.periodic();
       var leftResult = planner.update(leftStart, new ChassisSpeeds());
       assertEquals(RuntimeStatus.RUNNING, leftResult.status());
-      assertLaunchMatches(leftLaunch, leftResult.commandedFieldSpeeds());
       assertThat(
               leftResult.commandedFieldSpeeds().vxMetersPerSecond
                   * leftStart.getRotation().getCos())
@@ -245,7 +232,7 @@ final class TrailblazerAutoTest {
   }
 
   @Test
-  void stagesFirstSegmentWhileLaterSegmentsAreStillQueued() {
+  void startsFirstSegmentWhileLaterSegmentsAreStillQueued() {
     assertThat(HAL.initialize(500, 0)).isTrue();
     TestRobot.alliance(Alliance.Blue);
     var work = new ArrayDeque<Runnable>();
@@ -255,19 +242,16 @@ final class TrailblazerAutoTest {
     var start = auto.startPose();
 
     auto.prepareWhileDisabled(start, true, true);
-    assertThat(auto.stagedLaunch(start)).isEqualTo(new ChassisSpeeds());
     work.removeFirst().run();
     assertThat(work).isNotEmpty();
     assertThat(auto.isPlanning()).isTrue();
     auto.prepareWhileDisabled(start, true, true);
 
-    var launch = auto.stagedLaunch(start);
-    assertThat(launch).isNotEqualTo(new ChassisSpeeds());
     robot.localization.resetPose(start);
     auto.periodic();
     var enabled = planner.update(start, new ChassisSpeeds());
     assertThat(enabled.status()).isEqualTo(RuntimeStatus.RUNNING);
-    assertLaunchMatches(launch, enabled.commandedFieldSpeeds());
+    assertThat(enabled.commandedFieldSpeeds()).isNotEqualTo(new ChassisSpeeds());
   }
 
   @Test

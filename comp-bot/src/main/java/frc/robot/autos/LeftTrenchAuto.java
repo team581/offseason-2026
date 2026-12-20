@@ -7,6 +7,7 @@ import com.team581.trailblazer3.Trailblazer;
 import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Translation2d;
+import frc.robot.config.CompAutoField;
 import frc.robot.robot_manager.RobotManager;
 
 /**
@@ -37,6 +38,7 @@ public final class LeftTrenchAuto extends TrailblazerAuto<LeftTrenchAuto.State> 
   private static final double RED_SHOOT_X = 13.576;
   private static final Translation2d SHOOT_POINT =
       fromRed(RED_SHOOT_X, RED_BUMP_Y, 0).getTranslation();
+  private static final double SHOOT_HEADING = CompAutoField.rearToHubDegrees(SHOOT_POINT);
 
   private static final Pose2d BUMP_LANDING = fromRed(13.16, RED_BUMP_Y, 0);
 
@@ -78,7 +80,7 @@ public final class LeftTrenchAuto extends TrailblazerAuto<LeftTrenchAuto.State> 
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   static final AutoSegment CYCLE_2_SEGMENT =
@@ -123,7 +125,7 @@ public final class LeftTrenchAuto extends TrailblazerAuto<LeftTrenchAuto.State> 
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   static final AutoSegment CYCLE_3_SEGMENT =
@@ -165,7 +167,7 @@ public final class LeftTrenchAuto extends TrailblazerAuto<LeftTrenchAuto.State> 
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   private final AutoSegment scoreSegment;

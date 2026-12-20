@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -52,8 +53,7 @@ public final class Trailblazer {
    */
   private record Planning(CompletableFuture<Plan> result, boolean live, double requestedAt) {}
 
-  private record Ready(PlannedPath path, ChassisSpeeds launch, List<PathClipCheck.Clip> clips)
-      implements Plan {}
+  private record Ready(PlannedPath path, List<PathClipCheck.Clip> clips) implements Plan {}
 
   private static final double PERIOD_SECONDS = 0.020;
 
@@ -128,6 +128,7 @@ public final class Trailblazer {
   private CompletableFuture<Void> warmUp = CompletableFuture.completedFuture(null);
   private @Nullable RuntimeStatus loggedStatus;
   private @Nullable LimitingFactor loggedLimitingFactor;
+  private @Nullable Rotation2d loggedHeadingOverride;
   private String loggedDiagnostic = "";
 
   private boolean loggedInfeasible;
@@ -263,16 +264,6 @@ public final class Trailblazer {
   /** The result of the last {@link #update}. */
   public TickResult lastResult() {
     return follower.lastResult();
-  }
-
-  /**
-   * The first command of {@code blue}'s plan if the robot were at rest at {@code pose}, so swerve
-   * can point its wheels before autonomous starts. Zero if the plan can't start there.
-   */
-  public ChassisSpeeds launchCommand(AutoSegment blue, Alliance alliance, Pose2d pose) {
-    return finished(blue, alliance) instanceof Ready ready && ready.path().acceptsStart(pose)
-        ? ready.launch()
-        : new ChassisSpeeds();
   }
 
   /** Logs what Trailblazer is doing; {@code command} is what was actually sent to swerve. */
@@ -411,13 +402,20 @@ public final class Trailblazer {
   }
 
   /**
-   * Runs one loop with the measured robot-relative wheel directions, so a segment that starts from
-   * rest waits for the wheels to point along the path before its references start.
+   * Runs one loop while the robot code aims the robot itself. While {@code headingOverride} is set,
+   * Trailblazer drives toward that heading instead of the segment's planned headings, so its speed
+   * limits leave room for the turn and its stop waits for that heading. When it is null again, the
+   * planned headings resume from where the robot faces.
    */
   public TickResult update(
-      Pose2d pose, ChassisSpeeds measuredFieldSpeeds, double @Nullable [] moduleAnglesRadians) {
-    var result =
-        follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds, moduleAnglesRadians);
+      Pose2d pose, ChassisSpeeds measuredFieldSpeeds, @Nullable Rotation2d headingOverride) {
+    if (!Objects.equals(headingOverride, loggedHeadingOverride)) {
+      DogLog.log(
+          "Trailblazer3/HeadingOverride",
+          headingOverride == null ? Double.NaN : headingOverride.getDegrees());
+      loggedHeadingOverride = headingOverride;
+    }
+    var result = follower.update(clock.getAsDouble(), pose, measuredFieldSpeeds, headingOverride);
     // Logged only: the follower never sees obstacles.
     keepoutViolation =
         result.status() == RuntimeStatus.RUNNING && fields.get(drivingAlliance).clearance(pose) < 0;
@@ -439,15 +437,7 @@ public final class Trailblazer {
     var segment = field(key.blue(), key.alliance());
     try {
       var path = follower.plan(segment, start);
-      var first = follower.previewLaunch(path);
-      boolean usable =
-          first.status() == RuntimeStatus.RUNNING
-              && first.diagnostic().isEmpty()
-              && !first.infeasible();
-      return new Ready(
-          path,
-          usable ? first.commandedFieldSpeeds() : new ChassisSpeeds(),
-          path.clips(fields.get(key.alliance())));
+      return new Ready(path, path.clips(fields.get(key.alliance())));
     } catch (RuntimeException exception) {
       var reason = segment.id() + ": " + exception;
       DriverStation.reportWarning("Trailblazer3 " + reason, false);
@@ -476,6 +466,7 @@ public final class Trailblazer {
     DogLog.log("Trailblazer3/Infeasible", false);
     DogLog.log("Trailblazer3/KeepoutViolation", false);
     DogLog.log("Trailblazer3/Clips", new String[0]);
+    DogLog.log("Trailblazer3/HeadingOverride", Double.NaN);
   }
 
   private void practice(Pose2d start) {
@@ -495,7 +486,6 @@ public final class Trailblazer {
     for (int pass = 0; pass < 10; pass++) {
       var path = practice.plan(pass % 2 == 0 ? straight : curved, start);
       path.clips(field);
-      practice.previewLaunch(path);
       practice.activate(path);
       practice.sampledPathPoses(Follower.PATH_LOG_SPACING);
       Pose2d pose = start;

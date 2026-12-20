@@ -46,7 +46,6 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
 
   private TrailblazerAuto<?> auto;
   private AutoSelection autoSelection = AutoSelection.DO_NOTHING;
-  private ChassisSpeeds stagedLaunch = new ChassisSpeeds();
   private boolean hasEnabledAuto;
   private boolean wasAutonomousEnabled;
 
@@ -66,7 +65,6 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     DogLog.log("Autos/Step", "IDLE");
     DogLog.log("Autos/AtExpectedStartPose", false);
     DogLog.log("Trailblazer3/AutoEnableObserved", false);
-    DogLog.log("Trailblazer3/StagedLaunchFieldSpeeds", stagedLaunch);
     DogLog.log("Trailblazer3/WaitingForPath", "");
     DogLog.log("Trailblazer3/PathPreparationFailure", "");
   }
@@ -76,7 +74,7 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     var pose = robot.localization.getPose();
     var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
     long followerStart = LoopTiming.start();
-    var result = trailblazer.update(pose, measuredSpeeds, robot.swerve.getModuleAnglesRadians());
+    var result = trailblazer.update(pose, measuredSpeeds, robot.swerve.trajectoryHeadingOverride());
     LoopTiming.end("Scheduler/Autos/FollowerUpdate", followerStart);
 
     var crossing = robot.localization.imu.bumpCrossingTracker.getState();
@@ -124,14 +122,13 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
       robot.localization.resetPose(pose);
     }
 
-    boolean stageLaunch =
-        disabled && autonomous && isStationary(robot.swerve.getFieldRelativeSpeeds());
     if (disabled) {
-      auto.prepareWhileDisabled(pose, autonomous, stageLaunch);
+      boolean planFromPose = autonomous && isStationary(robot.swerve.getFieldRelativeSpeeds());
+      auto.prepareWhileDisabled(pose, autonomous, planFromPose);
     }
     // Enabled teleop leaves swerve to teleop features like auto align.
     if (disabled || leftAuto) {
-      setStagedLaunch(stageLaunch ? auto.stagedLaunch(pose) : new ChassisSpeeds());
+      robot.swerve.clearTrajectoryCommand();
     }
     logStep("IDLE");
     boolean nearStart = auto.isNearStartPose(pose);
@@ -147,21 +144,6 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     auto = selection.create(robot, trailblazer);
     autoSelection = selection;
     DogLog.log("Autos/SelectedAutoName", selection.toString());
-  }
-
-  /** Points the wheels for the first command while disabled; zero lets swerve go idle. */
-  private void setStagedLaunch(ChassisSpeeds launch) {
-    if (launch.vxMetersPerSecond == 0
-        && launch.vyMetersPerSecond == 0
-        && launch.omegaRadiansPerSecond == 0) {
-      robot.swerve.clearTrajectoryCommand();
-    } else {
-      robot.swerve.setDirectTrajectoryCommand(launch, TrajectoryOwner.STAGED);
-    }
-    if (!launch.equals(stagedLaunch)) {
-      DogLog.log("Trailblazer3/StagedLaunchFieldSpeeds", launch);
-      stagedLaunch = launch;
-    }
   }
 
   private void updateFaults() {

@@ -6,7 +6,6 @@ import com.team581.trailblazer3.Trailblazer;
 import dev.doglog.DogLog;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import frc.robot.robot_manager.RobotManager;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -155,11 +154,14 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
     return trailblazer.isPlanning(segments);
   }
 
-  /** Plans every segment while disabled; in autonomous, also sets up the first state. */
-  final void prepareWhileDisabled(Pose2d pose, boolean autonomous, boolean stageLaunch) {
+  /**
+   * Plans every segment while disabled; in autonomous, also sets up the first state. With {@code
+   * planFromPose}, a robot sitting near the start pose plans from where it actually is.
+   */
+  final void prepareWhileDisabled(Pose2d pose, boolean autonomous, boolean planFromPose) {
     if (!plannedAhead) {
       trailblazer.planInOrder(
-          segments, alliance, stageLaunch && isNearStartPose(pose) ? pose : startPose);
+          segments, alliance, planFromPose && isNearStartPose(pose) ? pose : startPose);
       plannedAhead = true;
     }
     if (!autonomous) {
@@ -169,20 +171,13 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
     if (waitingFor == null) {
       return;
     }
-    if (stageLaunch && isNearStartPose(pose)) {
+    if (planFromPose && isNearStartPose(pose)) {
       trailblazer.plan(waitingFor, alliance, pose);
     }
     if (trailblazer.hasPlan(waitingFor, alliance)) {
       // Shows the first path in telemetry before autonomous starts.
       trailblazer.drive(waitingFor, alliance);
     }
-  }
-
-  /** The first command of the first segment, so swerve can point its wheels while disabled. */
-  final ChassisSpeeds stagedLaunch(Pose2d pose) {
-    return waitingFor != null && isNearStartPose(pose)
-        ? trailblazer.launchCommand(waitingFor, alliance, pose)
-        : new ChassisSpeeds();
   }
 
   /** Where the auto expects the robot to start, on this auto's alliance. */

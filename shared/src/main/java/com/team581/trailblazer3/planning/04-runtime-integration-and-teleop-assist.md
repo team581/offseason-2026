@@ -52,4 +52,5 @@
 - In `TRAJECTORY`, swerve applies commands exactly as autonomous does: `InterpolatedTrajectoryRequest` with wheel force feedforwards when a velocity step is present, the direct field-centric request otherwise. Autonomous branch conditions are unchanged.
 - Segments are planned on demand with `Trailblazer.plan(segment, alliance, pose, fieldSpeeds)` (no disabled precompute). A moving robot is planned from where it will be when the plan is ready: its pose carried forward at its measured speed for as many loops as the last plan took (at least one). A plan that no longer `acceptsStart` the pose (within 2.5 cm and 3°) is not activated; a new one is planned.
 - Dynamic goals are cancel + prepare + `activateFromMeasured`; callers log each retarget so in-place goal updates can be measured later.
-- Example: `frc.robot.auto_align.AutoAlign` (operator A, hold-to-align).
+- Example: `frc.robot.auto_align.AutoAlign` (operator A, hold-to-align). Each target (`HubFrontAlign`, `RightTrenchAlign`) is a robot-side routine of segments written with `AutoSegment.Builder.relativeTo`, run by a state machine like an auto; Trailblazer has nothing specific to align.
+- Callers pass `Swerve.trajectoryHeadingOverride()` to `Trailblazer.update`, so Trailblazer follows swerve's aim while scoring or feeding (see 03).

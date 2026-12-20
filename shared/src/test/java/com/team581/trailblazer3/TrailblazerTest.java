@@ -19,15 +19,16 @@ import com.team581.trailblazer3.math.HeadingSchedule;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.ModuleAudit;
 import com.team581.trailblazer3.preview.PreviewRunner;
-import com.team581.util.FieldUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 final class TrailblazerTest {
@@ -44,6 +45,8 @@ final class TrailblazerTest {
     final double maxAccel;
     final Follower planner;
     final DrivetrainLimits limits;
+    @Nullable Rotation2d headingOverride;
+    final List<String> diagnostics = new ArrayList<>();
 
     Simulation(double dt) {
       this(dt, new Carpet(5, 3, 0.040, 8, 0.4));
@@ -80,7 +83,10 @@ final class TrailblazerTest {
 
     void step() {
       var previousSpeed = speed;
-      var result = planner.update(time, pose, speed);
+      var result = planner.update(time, pose, speed, headingOverride);
+      if (!result.diagnostic().isEmpty()) {
+        diagnostics.add(result.diagnostic());
+      }
       // Every step fits each module's speed, traction, motor, and steering limits.
       assertThat(ModuleAudit.check(limits, result, pose.getRotation().getRadians())).isNull();
       speed = result.commandedFieldSpeeds();
@@ -146,6 +152,20 @@ final class TrailblazerTest {
       assertEquals(0, end.tangent().getDistance(start.tangent()), 1e-8);
       assertEquals(end.curvature(), start.curvature(), 1e-9);
     }
+  }
+
+  @Test
+  void clearedHeadingOverrideReturnsToPlannedHeadings() {
+    var sim = new Simulation(0.020);
+    sim.headingOverride = Rotation2d.fromDegrees(-120);
+    sim.activate(Trailblazer.segment("override-cleared").stopAt(pose(3, 0, 30)).build());
+    for (int i = 0; i < 25; i++) {
+      sim.step();
+    }
+    assertThat(Math.abs(sim.pose.getRotation().getDegrees() - 30)).isGreaterThan(5);
+    sim.headingOverride = null;
+    sim.untilGoal();
+    assertEquals(30.0, sim.pose.getRotation().getDegrees(), 2.5);
   }
 
   @Test
@@ -253,32 +273,6 @@ final class TrailblazerTest {
     assertThat(maxCrossTrack).isLessThan(0.35);
     assertEquals(2.5, pose.getX(), 0.05);
     assertEquals(-2.8, pose.getY(), 0.05);
-  }
-
-  @Test
-  void faceHubAimsRearShooterOnBothAlliancesAndSettlesAtStop() {
-    var field =
-        new FieldGeometry(
-            FieldUtil.FIELD_LENGTH_X, FieldUtil.FIELD_WIDTH_Y, Symmetry.ROTATIONAL_180);
-    var blueSegment =
-        Trailblazer.segment("face-hub-stop")
-            .stopAt(new Translation2d(3.35, 2.58))
-            .faceHub()
-            .build();
-    for (var alliance : Alliance.values()) {
-      var sim = new Simulation(0.020);
-      Pose2d start = pose(4.65, 2.58, 180.0);
-      sim.pose = alliance == Alliance.Blue ? start : field.flipPose(start);
-      sim.activate(blueSegment.forAlliance(alliance, field));
-      sim.untilGoal();
-      Translation2d hub =
-          alliance == Alliance.Blue
-              ? FieldUtil.BLUE_HUB_TRANSLATION
-              : FieldUtil.HUB_POSE.redPose().getTranslation();
-      Rotation2d expectedHeading =
-          hub.minus(sim.pose.getTranslation()).getAngle().plus(Rotation2d.k180deg);
-      assertEquals(0.0, sim.pose.getRotation().minus(expectedHeading).getDegrees(), 2.5);
-    }
   }
 
   @Test
@@ -433,6 +427,24 @@ final class TrailblazerTest {
   }
 
   @Test
+  void headingOverrideReplacesPlannedHeadingsAndStopsFacingIt() {
+    var segment =
+        Trailblazer.segment("override")
+            .through(1.5, 0)
+            .within(0.30)
+            .face(90)
+            .stopAt(pose(3, 0.5, 0))
+            .build();
+    var sim = new Simulation(0.020);
+    sim.headingOverride = Rotation2d.fromDegrees(150);
+    sim.activate(segment);
+    sim.untilGoal();
+    assertEquals(0.0, sim.pose.getRotation().minus(sim.headingOverride).getDegrees(), 2.5);
+    // The through point's planned 90° is skipped, so it is never reported as missed.
+    assertThat(sim.diagnostics).doesNotContain("HEADING_TOLERANCE_MISS");
+  }
+
+  @Test
   void headingToleranceSlowsOnlyTheApproachWhenTheTurnNeedsMoreTime() {
     var rotating = new Simulation(0.02);
     var straight = new Simulation(0.02);
@@ -581,44 +593,6 @@ final class TrailblazerTest {
       assertEquals(0.0, idle.commandedFieldSpeeds().vyMetersPerSecond);
       assertEquals(0.0, idle.commandedFieldSpeeds().omegaRadiansPerSecond);
     }
-  }
-
-  /**
-   * A segment that starts with the wheels across the path holds its references while they turn,
-   * then drives as if launched aligned: it arrives one alignment time later, with no catch-up.
-   */
-  @Test
-  void launchWaitsForWheelsTurnedAcrossThePath() {
-    double dt = 0.02;
-    var config = TrailblazerConfig.COMP_BOT;
-    double steerRate =
-        DrivetrainLimits.derive(config, dt, AutoSegment.Limits.ROBOT_MAXIMUM).steerRate();
-    double[] finish = new double[2];
-    int[] creeping = new int[2];
-    double[][] angles = {{0, Math.PI, 0.01, -0.01}, {Math.PI / 2, -Math.PI / 2, 1.5, 1.6}};
-    for (int run = 0; run < 2; run++) {
-      var follower = new Follower(config, dt);
-      follower.activate(Trailblazer.segment("launch").stopAt(pose(2, 0, 0)).build());
-      var pose = Pose2d.kZero;
-      var speed = new ChassisSpeeds();
-      double time = 0;
-      for (; time < 6 && !follower.atGoal(); time += dt) {
-        var command = follower.update(time, pose, speed, angles[run]).commandedFieldSpeeds();
-        if (Math.abs(command.vxMetersPerSecond - DrivetrainLimits.STEER_DEADBAND) < 1e-12
-            && command.vyMetersPerSecond == 0
-            && command.omegaRadiansPerSecond == 0) {
-          creeping[run]++;
-        }
-        speed = command;
-        pose = pose.plus(new Transform2d(speed.vxMetersPerSecond * dt, 0, Rotation2d.kZero));
-      }
-      assertThat(follower.atGoal()).isTrue();
-      finish[run] = time;
-    }
-    double wait = (Math.PI / 2) / steerRate;
-    assertThat(creeping[0]).isEqualTo(0);
-    assertEquals(Math.ceil(wait / dt), creeping[1], 1);
-    assertEquals(finish[0] + wait, finish[1], 2 * dt + 0.02);
   }
 
   @Test

@@ -115,6 +115,15 @@ The paths and timing must not change.
 - Nothing in Trailblazer or Swerve reads or aims the wheel directions.
 - No segment aims at a point. In aiming states, swerve sets the heading and Trailblazer follows it.
 
+## As implemented
+
+- **Step 0:** the baselines were exact traces of the old code (align state, plans and commands every loop, and the preview output) instead of new `compare_tb3.py` cases. Steps 1 and 2 matched them exactly, apart from preview source line numbers.
+- **Step 1:** `relativeTo` only places the points; `AutoSegment` stores no frame. The preview takes the approach frame from a sequence's first point to its final pose, as before.
+- **Step 2:** the preview is `LiveStartPreview`. It runs the static `List<AutoSegment>` (or `Map` of them) under the cursor; the extension shows one chip per list. Each target class declares `READY` and `NOT_READY`.
+- **Steps 3 and 4** are one commit, since both change the follower's update.
+- **Step 3, measured in the preview against the old code:** LeftTrenchAuto 0.17 s faster, RightTrenchAuto 0.13 s, TrailblazerTrenchRotationAuto 0.05 s (undisturbed means). The kinematic test traces don't change, because they never passed wheel angles.
+- **Step 4, measured against step 3:** a static stop heading joins the fixed headings before it in one heading-over-distance schedule, so the turn to the shooting heading now starts at the bump landing's heading anchor instead of after it. RightTrenchAuto is 0.38 s faster but misses the landing's 12° tolerance by about 1.4° on each cycle; LeftTrenchAuto is 0.54 s slower under its 210°/s turn cap. On the robot, the shot itself uses the separate score segment and swerve's aim.
+
 ## Open question
 
 Starting wheel direction belongs in the model only. After step 3, compare expected and actual speeds at launch in the preview. Only if the gap matters, model the wheel turn in the planned velocity profile. Don't add it to the follower.

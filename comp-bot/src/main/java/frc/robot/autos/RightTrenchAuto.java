@@ -36,6 +36,7 @@ public final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State
   private static final double RED_SHOOT_X = 13.576;
   private static final Translation2d SHOOT_POINT =
       fromRed(RED_SHOOT_X, RED_BUMP_Y, 0).getTranslation();
+  private static final double SHOOT_HEADING = CompAutoField.rearToHubDegrees(SHOOT_POINT);
 
   private static final Pose2d BUMP_LANDING = fromRed(13.16, RED_BUMP_Y, 0);
 
@@ -70,7 +71,7 @@ public final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   // The three 179° anchors give the heading controller a hold through the trench.
@@ -114,7 +115,7 @@ public final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   static final AutoSegment CYCLE_3_SEGMENT =
@@ -154,7 +155,7 @@ public final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State
           .reachHeadingBefore(0.25)
           .headingTolerance(12)
           .stopAt(SHOOT_POINT)
-          .faceHub()
+          .face(SHOOT_HEADING)
           .build();
 
   /** Returns the stop pose with the rear shooter aimed at the hub on the selected alliance. */

@@ -760,8 +760,7 @@ final class PreviewSim {
     applyVisionJumps();
 
     var current = active;
-    TickResult tick =
-        current != null ? current.follower.update(simTime, pose, speeds, plant.angles()) : IDLE;
+    TickResult tick = current != null ? current.follower.update(simTime, pose, speeds) : IDLE;
     String segId = current != null ? current.segment.id() : idleSegmentId;
     int segIdx = current != null ? current.index : idleSegmentIndex;
     long gen = tick.geometryGeneration();
