@@ -1067,12 +1067,7 @@ function bootWebview() {
 		return row;
 	}
 
-	function alignRange(
-		label: string,
-		key: 'mechanismReadyMs' | 'extraComputeMs',
-		max: number,
-		step: number,
-	): HTMLDivElement {
+	function alignRange(label: string, key: 'releaseMs' | 'extraComputeMs', max: number, step: number): HTMLDivElement {
 		const input = document.createElement('input');
 		input.type = 'range';
 		input.min = '0';
@@ -1164,7 +1159,7 @@ function bootWebview() {
 		alignPressCard.replaceChildren(presets, grid, hint);
 
 		alignTimingCard.replaceChildren(
-			...(waits ? [alignRange('Hood ready', 'mechanismReadyMs', 2500, 10)] : []),
+			...(waits ? [alignRange('Stops release', 'releaseMs', 2500, 10)] : []),
 			alignRange('Extra plan', 'extraComputeMs', 200, 1),
 			alignCheck('Cold JVM', 'coldJvm', '+38 ms on the first plan'),
 			alignSeg('Loop (ms)', 'loopMs', [
@@ -1271,7 +1266,7 @@ function bootWebview() {
 				lane.style.width = `${Math.max(0, right - left).toFixed(3)}%`;
 				lane.style.setProperty?.('--state', ALIGN_STATE_COLORS[span.state] ?? 'var(--muted)');
 			}
-			lane.textContent = span.state.charAt(0) + span.state.slice(1).toLowerCase();
+			lane.textContent = span.state.charAt(0) + span.state.slice(1).toLowerCase().replace(/_/g, ' ');
 			lane.title = `${lane.textContent} ${span.startSeconds.toFixed(2)}–${span.endSeconds.toFixed(2)} s`;
 			timelineStates.append(lane);
 		}

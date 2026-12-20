@@ -54,7 +54,7 @@ public final class SourceSpanAnalyzer {
       Pattern.compile("^\\s*([A-Z][A-Z0-9_]*)\\s*\\(");
   private static final Pattern SEGMENT_FIELD_START =
       Pattern.compile(
-          "^\\s*(?:(?:private|protected|public|static|final)\\s+)*AutoSegment\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=");
+          "^\\s*(?:(?:private|protected|public|static|final)\\s+)*(?:AutoSegment|(?:List|Map)<[^=]*AutoSegment[^=]*>)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=");
   private static final Pattern HELPER_METHOD_START =
       Pattern.compile(
           "^\\s*(?:(?:private|protected|public|static|final)\\s+)*AutoSegment(\\.Builder)?\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(");
@@ -66,7 +66,7 @@ public final class SourceSpanAnalyzer {
       Pattern.compile("(?:Trailblazer\\.segment|segment)\\s*\\(\\s*\"([^\"]+)\"");
 
   private static final Pattern WAYPOINT_CALL =
-      Pattern.compile("\\.(?:through|stopAt|finishThrough|waitAt)\\s*\\(");
+      Pattern.compile("\\.(?:through|stopAt|finishThrough)\\s*\\(");
 
   /**
    * Builds {@link SegmentDescriptor} entries with declaration, helper, and state-branch line spans.

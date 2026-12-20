@@ -46,7 +46,7 @@ export function isTrailblazerAutoFile(filePath: string, sourceText?: string): bo
 
 	const text = sourceText ?? (fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '');
 	if (text) {
-		if (isAutoAlignTargetFile(filePath, text)) return true;
+		if (isSequenceFile(filePath, text)) return true;
 		if (/abstract\s+class\s+/.test(text)) return false;
 		if (
 			/\bextends\s+TrailblazerAuto\b/.test(text) ||
@@ -60,35 +60,34 @@ export function isTrailblazerAutoFile(filePath: string, sourceText?: string): bo
 	return base.endsWith('Auto.java');
 }
 
-/** Detects an auto align target file: an enum or class that declares Trailblazer `AlignPath`s. */
-export function isAutoAlignTargetFile(filePath: string, sourceText?: string): boolean {
+/** A static `List<AutoSegment>` or `Map<..., List<AutoSegment>>` field: a sequence the preview starts anywhere. */
+const SEQUENCE_FIELD_RE =
+	/^\s*(?:(?:private|protected|public|static|final)\s+)*(?:List|Map)<[^=]*\bAutoSegment\b[^=]*>\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+
+/** Detects a file that declares segment sequences, such as an auto align target. */
+export function isSequenceFile(filePath: string, sourceText?: string): boolean {
 	if (!filePath.endsWith('.java')) return false;
 	const text = sourceText ?? (fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '');
-	return /\b(?:enum|class)\s+[A-Za-z0-9_]+/.test(text) && /\bAlignPath\b/.test(text);
+	return text.split(/\r?\n/).some((line) => SEQUENCE_FIELD_RE.test(stripLineComment(line)));
 }
 
-/** 1-based line spans of the constants of the first enum in `source`, in declaration order. */
-export function enumConstantSpans(source: string): Array<{ name: string; startLine: number; endLine: number }> {
-	const lines = source.split(/\r?\n/);
-	const start = lines.findIndex((l) => /\benum\s+[A-Za-z0-9_]+[^{]*\{/.test(stripLineComment(l)));
-	if (start < 0) return [];
-	const spans: Array<{ name: string; startLine: number; endLine: number }> = [];
-	let depth = 0;
-	for (let i = start + 1; i < lines.length; i++) {
-		const text = stripLineComment(lines[i]);
-		if (depth === 0) {
-			if (/^\s*[;}]/.test(text)) break;
-			const match = /^\s*([A-Z][A-Z0-9_]*)\s*(?:\(|,|;|$)/.exec(text);
-			if (match) spans.push({ name: match[1], startLine: i + 1, endLine: i + 1 });
+/** 1-based line spans of the sequence fields in `source`, in declaration order. */
+function sequenceSpans(
+	lines: readonly string[],
+): Array<{ name: string; startLine: number; endLine: number; body: string }> {
+	const spans: Array<{ name: string; startLine: number; endLine: number; body: string }> = [];
+	for (let i = 0; i < lines.length; i++) {
+		const match = SEQUENCE_FIELD_RE.exec(stripLineComment(lines[i]));
+		if (!match) continue;
+		const body: string[] = [];
+		let end = i;
+		for (; end < lines.length; end++) {
+			const clean = stripLineComment(lines[end]);
+			body.push(clean);
+			if (clean.includes(';')) break;
 		}
-		for (const ch of text) {
-			if (ch === '(') depth++;
-			else if (ch === ')') depth--;
-		}
-		const current = spans[spans.length - 1];
-		if (current && depth >= 0) current.endLine = Math.max(current.endLine, i + 1);
-		if (depth <= 0 && /;\s*$/.test(text)) break;
-		depth = Math.max(0, depth);
+		spans.push({ name: match[1], startLine: i + 1, endLine: end + 1, body: body.join('\n') });
+		i = end;
 	}
 	return spans;
 }
@@ -251,14 +250,26 @@ export function analyzeJavaSourceSpans(source: string): SegmentDescriptor[] {
 		}
 	}
 
-	if (rawSegments.length === 0 && /\bAlignPath\b/.test(source)) {
-		return enumConstantSpans(source).map((span, index) => ({
+	const sequences = sequenceSpans(lines);
+	if (sequences.length > 0) {
+		// A cursor inside a segment previews the first sequence that drives it.
+		return sequences.map((span, index) => ({
 			id: span.name,
 			fieldName: span.name,
 			index,
 			declarationStartLine: span.startLine,
 			declarationEndLine: span.endLine,
-			relatedSpans: [{ kind: 'DECLARATION', name: span.name, startLine: span.startLine, endLine: span.endLine }],
+			relatedSpans: [
+				{ kind: 'DECLARATION', name: span.name, startLine: span.startLine, endLine: span.endLine },
+				...rawSegments
+					.filter((seg) => new RegExp(`\\b${seg.fieldName}\\b`).test(span.body))
+					.map((seg) => ({
+						kind: 'HELPER_METHOD' as const,
+						name: seg.fieldName,
+						startLine: seg.startLine,
+						endLine: seg.endLine,
+					})),
+			],
 		}));
 	}
 

@@ -197,15 +197,15 @@ export interface AlignOverlay {
 	pressDrag: { x: number; y: number } | null;
 }
 
-/** Color of each auto align state, on the timeline lane and the sidebar */
+/** Color of each live-start preview state, on the timeline lane and the sidebar */
 export const ALIGN_STATE_COLORS: Record<string, string> = {
 	PLANNING: '#a78bfa',
-	WAITING: '#f59e0b',
-	ALIGNING: '#38bdf8',
-	ALIGNED: '#22c55e',
+	TO_STOP: '#f59e0b',
+	FINAL: '#38bdf8',
+	DONE: '#22c55e',
 };
 
-/** Sweep cell size in meters, matching AlignPreview's grid */
+/** Sweep cell size in meters, matching LiveStartPreview's grid */
 const SWEEP_STEP_METERS = 0.3;
 const PRESS_COLOR = '#f59e0b';
 
@@ -379,7 +379,7 @@ export function alignVelocityTip(
 
 /**
  * The press speed and aim that put the arrow's tip at field point (x, y). Aim is measured from the
- * line toward the target, the way AlignPreview applies it.
+ * line toward the target, the way LiveStartPreview applies it.
  */
 export function alignVelocityFromPoint(
 	frame: PoseLike,

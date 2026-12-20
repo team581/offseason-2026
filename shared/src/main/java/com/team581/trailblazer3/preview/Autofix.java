@@ -85,7 +85,7 @@ public final class Autofix {
   private static final int MAX_CANDIDATES = 3;
 
   private static final Pattern WAYPOINT_CALL =
-      Pattern.compile("\\.(?:through|stopAt|finishThrough|waitAt)\\s*\\(");
+      Pattern.compile("\\.(?:through|stopAt|finishThrough)\\s*\\(");
 
   private static final Pattern CHAIN_END = Pattern.compile("\\.build\\s*\\(|;");
 

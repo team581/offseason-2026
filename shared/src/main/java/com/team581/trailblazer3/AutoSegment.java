@@ -16,11 +16,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
-import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -146,7 +144,7 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
     private final String id;
     private Limits limits = Limits.ROBOT_MAXIMUM;
     private final List<Goal> goals = new ArrayList<>();
-    private int waitIndex = -1;
+    private @Nullable Pose2d frame;
     private final @Nullable List<Integer> goalLines =
         SOURCE_CAPTURE.get() == null ? null : new ArrayList<>();
 
@@ -156,28 +154,16 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
 
     // ----- Points -----
 
-    /** The same auto align path placed at each named target, in order. */
-    public List<AlignPath> alignAt(Map<String, Pose2d> targets) {
-      return targets.entrySet().stream()
-          .map(target ->
-              alignAt(
-                  target.getKey(),
-                  id + "-" + target.getKey().toLowerCase(Locale.ROOT),
-                  target.getValue()))
-          .toList();
-    }
-
-    /**
-     * An auto align path to {@code target} (Blue side). The points are written from the target: it
-     * is the origin, and +x is the way the robot faces when it gets there.
-     */
-    public AlignPath alignAt(Pose2d target) {
-      return alignAt(id, id, target);
-    }
-
     public AutoSegment build() {
-      checkState(waitIndex < 0, "%s: waitAt is only for auto align (use alignAt)", id);
-      return build(id, IntStream.range(0, goals.size()).boxed().toList(), UnaryOperator.identity());
+      var target = frame;
+      UnaryOperator<Goal> place =
+          target == null ? UnaryOperator.identity() : goal -> goal.placedAt(target);
+      var segment = new AutoSegment(id, limits, goals.stream().map(place).toList());
+      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
+      if (goalLines != null && capture != null && goalLines.size() == goals.size()) {
+        capture.consumer().accept(segment, List.copyOf(goalLines));
+      }
+      return segment;
     }
 
     /** Turn clockwise to this point's heading. */
@@ -216,8 +202,6 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return add(Goal.finishThrough(point, speed));
     }
 
-    // ----- Changes to the last point -----
-
     /** How far off the heading may be when the robot passes this point, in degrees. */
     public Builder headingTolerance(double degrees) {
       return change(goal -> {
@@ -230,6 +214,8 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
         return goal.withHeading(goal.heading().withTolerance(Rotation2d.fromDegrees(degrees)));
       });
     }
+
+    // ----- Changes to the last point -----
 
     /** Record {@code marker} when the robot passes this point; check it with passedMarker. */
     public Builder mark(Enum<?> marker) {
@@ -296,6 +282,16 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return change(goal -> goal.withHeading(goal.headingToChange().withOffset(-meters)));
     }
 
+    /**
+     * Write this segment's points from {@code target} (Blue side) instead of the field: the target
+     * is (0, 0), +x is its heading, and headings are relative to it. Call before adding points.
+     */
+    public Builder relativeTo(Pose2d target) {
+      checkState(goals.isEmpty(), "%s: call relativeTo before adding points", id);
+      frame = requireNonNull(target);
+      return this;
+    }
+
     /** Stop at ({@code x}, {@code y}) facing {@code headingDegrees}. */
     public Builder stopAt(double xMeters, double yMeters, double headingDegrees) {
       return stopAt(new Pose2d(xMeters, yMeters, Rotation2d.fromDegrees(headingDegrees)));
@@ -330,17 +326,6 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
 
     // ----- Finish -----
 
-    /**
-     * Auto align only: stop here and wait until the mechanism is ready. Skipped when it is already
-     * ready.
-     */
-    public Builder waitAt(double xMeters, double yMeters, double headingDegrees) {
-      checkState(waitIndex < 0, "%s: an align path can only wait once", id);
-      stopAt(xMeters, yMeters, headingDegrees);
-      waitIndex = goals.size() - 1;
-      return this;
-    }
-
     /** Hold position at this point until the robot faces its heading. */
     public Builder waitForHeading() {
       return change(goal -> goal.withHeading(goal.headingToChange().withGate(GatePolicy.HARD)));
@@ -366,31 +351,6 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
                         .orElse(-1)));
       }
       return this;
-    }
-
-    private AlignPath alignAt(String name, String pathId, Pose2d target) {
-      UnaryOperator<Goal> place = goal -> goal.placedAt(target);
-      var all = IntStream.range(0, goals.size()).boxed().toList();
-      if (waitIndex < 0) {
-        var direct = build(pathId, all, place);
-        return new AlignPath(name, target, direct, direct, direct);
-      }
-      return new AlignPath(
-          name,
-          target,
-          build(pathId, all.stream().filter(i -> i != waitIndex).toList(), place),
-          build(pathId + "-to-wait", all.subList(0, waitIndex + 1), place),
-          build(pathId + "-from-wait", all.subList(waitIndex + 1, all.size()), place));
-    }
-
-    private AutoSegment build(String segmentId, List<Integer> indexes, UnaryOperator<Goal> place) {
-      var segment =
-          new AutoSegment(segmentId, limits, indexes.stream().map(goals::get).map(place).toList());
-      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
-      if (goalLines != null && capture != null && goalLines.size() == goals.size()) {
-        capture.consumer().accept(segment, indexes.stream().map(goalLines::get).toList());
-      }
-      return segment;
     }
 
     private Builder change(UnaryOperator<Goal> change) {

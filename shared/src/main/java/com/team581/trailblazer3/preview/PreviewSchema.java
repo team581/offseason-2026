@@ -23,9 +23,9 @@ public final class PreviewSchema {
   public record AlignInstance(String name, PoseEntry pose) {}
 
   /**
-   * Auto align preview settings: where the driver presses align (in the target's approach frame,
-   * whose +x points from the first point toward the final pose), and how the robot behaves while it
-   * plans and waits.
+   * Settings for previewing a sequence from anywhere, such as an auto align press: where the robot
+   * starts (in the sequence's approach frame, whose +x points from its first point toward its final
+   * pose), when its stops release, and how the robot behaves while it plans.
    */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignOptions(
@@ -34,7 +34,7 @@ public final class PreviewSchema {
       double startHeadingDegrees,
       double speedMetersPerSec,
       double speedAngleDegrees,
-      double mechanismReadyMs,
+      double releaseMs,
       double extraComputeMs,
       boolean coldJvm,
       String hold,
@@ -52,7 +52,7 @@ public final class PreviewSchema {
     }
   }
 
-  /** Where the robot went when aligning to another placement from the same press. */
+  /** Where the robot went driving another placement of the sequence from the same start. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignRun(String instance, List<PointEntry> path, @Nullable Double alignedSeconds) {
     public AlignRun {
@@ -60,7 +60,7 @@ public final class PreviewSchema {
     }
   }
 
-  /** What the auto align preview found for one target. */
+  /** What the start-anywhere preview found for one sequence. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignSummary(
       String target,
@@ -70,7 +70,7 @@ public final class PreviewSchema {
       PoseEntry placement,
       PoseEntry approachFrame,
       PoseEntry start,
-      double mechanismReadySeconds,
+      double releaseSeconds,
       int preparations,
       int droppedPlans,
       double planComputeMs,

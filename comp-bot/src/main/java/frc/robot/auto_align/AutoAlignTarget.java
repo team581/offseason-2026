@@ -1,33 +1,23 @@
 package frc.robot.auto_align;
 
-import static frc.robot.config.CompAutoField.HUB_FRONT_SHOT;
-import static frc.robot.config.CompAutoField.RIGHT_TRENCH_ALIGNTARGET;
-
-import com.team581.trailblazer3.AlignPath;
+import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import frc.robot.config.CompAutoField;
+import frc.robot.robot_manager.RobotManager;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 
-/**
- * Where auto align can drive to. Each path is written from its target: the target is (0, 0) and +x
- * is the way the robot faces when it arrives, so {@code through(-1.0, 0.0)} is a meter in front.
- */
+/** Where auto align can drive to. Add a target here to make it selectable. */
 public enum AutoAlignTarget {
-  HUB_FRONT(
-      Trailblazer.segment("auto-align-hub_front")
-          .through(-1.0, 0.0)
-          .within(0.25)
-          .waitAt(-0.127, 0.0, 180.0)
-          .stopAt(0.0, 0.0, 180.0)
-          .alignAt(HUB_FRONT_SHOT)),
-  RIGHT_TRENCH(
-      Trailblazer.segment("auto-align-right_trench")
-          .through(1.25, 0.0)
-          .within(0.25)
-          .waitAt(0.127, 0.0, 0.0)
-          .stopAt(0.0, 0.0, 0.0)
-          .alignAt(RIGHT_TRENCH_ALIGNTARGET));
+  HUB_FRONT(HubFrontAlign::new, HubFrontAlign.READY, HubFrontAlign.NOT_READY),
+  RIGHT_TRENCH(RightTrenchAlign::new, RightTrenchAlign.READY, RightTrenchAlign.NOT_READY);
+
+  private interface Factory {
+    WaitingAlign create(
+        RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady);
+  }
 
   /** The target whose final pose is closest to {@code robotPose}. */
   public static AutoAlignTarget closest(Pose2d robotPose, Alliance alliance) {
@@ -44,18 +34,26 @@ public enum AutoAlignTarget {
     return robotPose.getTranslation().getDistance(target.finalPose(alliance).getTranslation());
   }
 
-  final AlignPath path;
+  private final Factory factory;
+  private final List<AutoSegment> ready;
+  private final List<AutoSegment> notReady;
 
-  AutoAlignTarget(AlignPath path) {
-    this.path = path;
+  AutoAlignTarget(Factory factory, List<AutoSegment> ready, List<AutoSegment> notReady) {
+    this.factory = factory;
+    this.ready = ready;
+    this.notReady = notReady;
   }
 
   public Pose2d finalPose(Alliance alliance) {
-    return CompAutoField.pose(path.finalPose(), alliance);
+    return CompAutoField.pose(ready.get(ready.size() - 1).endPose(), alliance);
   }
 
   /** Where the robot waits for the mechanism. */
   public Pose2d waitPose(Alliance alliance) {
-    return CompAutoField.pose(path.waitPose(), alliance);
+    return CompAutoField.pose(notReady.get(0).endPose(), alliance);
+  }
+
+  WaitingAlign create(RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady) {
+    return factory.create(robot, trailblazer, mechanismReady);
   }
 }

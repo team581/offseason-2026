@@ -320,8 +320,8 @@ export interface AlignOptions {
 	/** Speed at the press, aimed at the target and turned by `speedAngleDegrees`. */
 	speedMetersPerSec: number;
 	speedAngleDegrees: number;
-	/** When the mechanism (hood) becomes ready, after the press. */
-	mechanismReadyMs: number;
+	/** When the sequence may leave each intermediate stop, after the press (such as a mechanism becoming ready). */
+	releaseMs: number;
 	/** Extra planning time on top of the planner itself. */
 	extraComputeMs: number;
 	/** Adds the first-press JVM warmup to the first plan. */
@@ -343,7 +343,7 @@ export const DEFAULT_ALIGN_OPTIONS: AlignOptions = {
 	startHeadingDegrees: 0,
 	speedMetersPerSec: 0,
 	speedAngleDegrees: 0,
-	mechanismReadyMs: 450,
+	releaseMs: 450,
 	extraComputeMs: 0,
 	coldJvm: false,
 	hold: 'ZERO',
@@ -384,7 +384,7 @@ export interface AlignSummary {
 	/** Origin at the final pose; heading is the approach direction. */
 	approachFrame: PoseEntry;
 	start: PoseEntry;
-	mechanismReadySeconds: number;
+	releaseSeconds: number;
 	preparations: number;
 	droppedPlans: number;
 	planComputeMs: number;

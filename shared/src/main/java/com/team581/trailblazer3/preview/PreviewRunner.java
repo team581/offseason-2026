@@ -328,12 +328,14 @@ public final class PreviewRunner {
     FieldClearance clearance = buildClearance(profile, alliance);
 
     var capturedLines = new IdentityHashMap<AutoSegment, List<Integer>>();
-    var alignTargets =
+    var sequences =
         AutoSegment.Builder.captureGoalSources(
-            autoClass.getName(), capturedLines::put, () -> AlignPreview.extractTargets(autoClass));
-    if (!alignTargets.isEmpty()) {
-      return AlignPreview.run(
-          autoClass, request, checkCancelled, alignTargets, capturedLines, startNs);
+            autoClass.getName(),
+            capturedLines::put,
+            () -> LiveStartPreview.extractSequences(autoClass));
+    if (!sequences.isEmpty()) {
+      return LiveStartPreview.run(
+          autoClass, request, checkCancelled, sequences, capturedLines, startNs);
     }
     ExtractedAuto extracted =
         AutoSegment.Builder.captureGoalSources(
