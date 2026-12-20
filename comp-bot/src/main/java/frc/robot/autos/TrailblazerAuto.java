@@ -101,7 +101,7 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
     trailblazer.stop();
   }
 
-  // ----- For Autos -----
+  // ----- Used by Autos -----
 
   @Override
   void afterStep() {

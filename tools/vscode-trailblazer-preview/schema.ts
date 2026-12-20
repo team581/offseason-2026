@@ -430,11 +430,11 @@ export interface PreviewResult {
 	relatchCount?: number;
 	minClearanceMeters?: number;
 	maxCrossTrackErrorMeters?: number;
-	/** Timeline state lane, such as the auto align states. */
+	/** Timeline state lane, such as the live-start preview states. */
 	stateSpans?: StateSpanEntry[];
 	/** Which season's field the preview ran on (2026 when absent). */
 	field?: '2025' | '2026';
-	/** Present when the previewed file is an auto align target. */
+	/** Present when the previewed file declares segment sequences, such as an auto align target. */
 	align?: AlignSummary | null;
 	/** Planned and simulated clips, in auto order. */
 	clips: ClipEntry[];

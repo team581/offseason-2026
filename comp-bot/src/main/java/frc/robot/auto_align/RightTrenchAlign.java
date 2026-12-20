@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /**
- * Lines up 1.25 m out from the right trench target and drives in. Points are written from the
- * target: it is (0, 0) and +x is its heading.
+ * Lines up 1.25 m out from the right trench target and drives in. Points are relative to the
+ * target.
  */
 final class RightTrenchAlign extends WaitingAlign {
   static final AutoSegment DIRECT =

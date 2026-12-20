@@ -427,7 +427,7 @@ export interface RenderFieldOptions {
 	pickPreview?: PickPreviewState | null;
 	/** Outline the start pose, which is what a start offset is dragged from */
 	showStartGrab?: boolean;
-	/** Auto align press and sweep, when the file is an align target */
+	/** Live-start press and sweep, when the file declares segment sequences */
 	align?: AlignOverlay | null;
 	/** Fade the field image back so the heatmap and path stand out */
 	fieldFade?: boolean;

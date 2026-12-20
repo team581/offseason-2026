@@ -545,7 +545,7 @@ public final class Follower {
         : sampleSegmentPoses(rebuildStartPose, path, activeGoals, stepMeters, headingSampleScratch);
   }
 
-  /** Runs one loop. */
+  /** Runs one loop with the planned headings. */
   public TickResult update(
       double nowSeconds, Pose2d measuredPose, ChassisSpeeds measuredFieldSpeeds) {
     return update(nowSeconds, measuredPose, measuredFieldSpeeds, null);
@@ -1228,8 +1228,8 @@ public final class Follower {
   }
 
   /**
-   * Checks the planned through-point headings passed since last loop; {@code record} false skips
-   * them.
+   * Checks the planned through-point headings passed since last loop. With {@code record} false
+   * (heading overridden), passes them without checking.
    */
   private boolean recordHeadingArrivals(
       double progress, Rotation2d measured, Barrier barrier, boolean record) {

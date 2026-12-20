@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /**
- * Lines up a meter in front of the hub front shot and drives in, backward. Points are written from
- * the shot: it is (0, 0) and +x is its heading.
+ * Lines up a meter in front of the hub front shot and drives in, backward. Points are relative to
+ * the shot.
  */
 final class HubFrontAlign extends WaitingAlign {
   static final AutoSegment DIRECT =

@@ -18,7 +18,7 @@ import org.jspecify.annotations.Nullable;
  * preview runner ({@code ./gradlew previewAuto}).
  */
 public final class PreviewSchema {
-  /** One placement of an align target, such as one reef branch. */
+  /** One named placement of a previewed sequence. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignInstance(String name, PoseEntry pose) {}
 
