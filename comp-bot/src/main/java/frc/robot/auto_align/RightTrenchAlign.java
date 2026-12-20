@@ -2,6 +2,7 @@ package frc.robot.auto_align;
 
 import static frc.robot.config.CompAutoField.RIGHT_TRENCH_ALIGNTARGET;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import frc.robot.robot_manager.RobotManager;
@@ -36,10 +37,10 @@ final class RightTrenchAlign extends WaitingAlign {
           .build();
 
   /** The mechanism is ready when align starts: drive straight in. */
-  static final List<AutoSegment> READY = List.of(DIRECT);
+  static final List<AutoSegment> READY = ImmutableList.of(DIRECT);
 
   /** The mechanism isn't ready: wait short of the target until it is. */
-  static final List<AutoSegment> NOT_READY = List.of(TO_WAIT, FROM_WAIT);
+  static final List<AutoSegment> NOT_READY = ImmutableList.of(TO_WAIT, FROM_WAIT);
 
   RightTrenchAlign(RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady) {
     super(robot, trailblazer, mechanismReady, READY, NOT_READY);
