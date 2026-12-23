@@ -16,7 +16,7 @@ import edu.wpi.first.math.kinematics.ChassisSpeeds;
  *
  * <p>Module order is {@link TrailblazerConfig.Robot#modulePositionsMeters()}: front left, front
  * right, back left, back right. Angles are robot-relative radians, speeds are signed along the
- * angle.
+ * angle. Every angle starts at 0 (straight ahead) until {@link #seed} or {@link #match}.
  */
 final class SwervePlant {
   /** Below this commanded wheel speed a module keeps its direction, as WPILib kinematics does. */
@@ -162,6 +162,18 @@ final class SwervePlant {
 
   int moduleCount() {
     return count;
+  }
+
+  /**
+   * Points the wheels the way {@code start} says, with the robot moving as those wheels carry it.
+   */
+  void seed(ModuleStart start) {
+    var positions = limits.robot().modulePositionsMeters();
+    for (int i = 0; i < count; i++) {
+      angle[i] = MathUtil.angleModulus(start.angle(i, positions.get(i)));
+      speed[i] = start.speed(i);
+    }
+    refit();
   }
 
   /** Writes each module's {@code [angle, speed]} into {@code out}. */

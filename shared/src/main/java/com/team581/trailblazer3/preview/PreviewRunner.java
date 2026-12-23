@@ -79,7 +79,8 @@ public final class PreviewRunner {
       List<DisturbanceEvent> disturbances,
       PreviewSchema.AlignOptions align,
       DriveProfile expectedProfile,
-      @Nullable DriveProfile simProfile) {
+      @Nullable DriveProfile simProfile,
+      ModuleStart startModules) {
     public PreviewRequest(
         String autoClassName,
         String scope,
@@ -109,7 +110,8 @@ public final class PreviewRunner {
           disturbances,
           align,
           DriveProfile.NONE,
-          null);
+          null,
+          ModuleStart.FORWARD);
     }
 
     public PreviewRequest(
@@ -178,6 +180,7 @@ public final class PreviewRunner {
       disturbances = disturbances == null ? ImmutableList.of() : List.copyOf(disturbances);
       align = align == null ? PreviewSchema.AlignOptions.DEFAULT : align;
       expectedProfile = expectedProfile == null ? DriveProfile.NONE : expectedProfile;
+      startModules = startModules == null ? ModuleStart.FORWARD : startModules;
     }
   }
 
@@ -438,7 +441,8 @@ public final class PreviewRunner {
             diagnostics,
             request.sourceText(),
             true,
-            checkCancelled);
+            checkCancelled,
+            request.startModules());
     sim.applyStartOffsets();
     Pose2d nominalSegStart = entryPose;
 

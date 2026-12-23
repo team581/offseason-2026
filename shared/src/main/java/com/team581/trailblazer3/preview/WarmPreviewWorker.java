@@ -572,6 +572,18 @@ public final class WarmPreviewWorker {
     return ImmutableList.copyOf(list);
   }
 
+  /** Throws on a bad wheel start, so a typo never silently runs the default. */
+  private static ModuleStart parseModuleStart(JsonNode params) {
+    if (!params.hasNonNull("startModules")) {
+      return ModuleStart.FORWARD;
+    }
+    try {
+      return MAPPER.treeToValue(params.get("startModules"), ModuleStart.class);
+    } catch (IOException e) {
+      throw new IllegalArgumentException("Bad startModules: " + e.getMessage(), e);
+    }
+  }
+
   private static Map<String, byte[]> readCompiledClasses(Path overlayDir) throws IOException {
     Map<String, byte[]> classes = new LinkedHashMap<>();
     if (!Files.isDirectory(overlayDir)) {
@@ -852,7 +864,8 @@ public final class WarmPreviewWorker {
                 DriveProfile.parse(params.get("expectedProfile")),
                 params.hasNonNull("simProfile")
                     ? DriveProfile.parse(params.get("simProfile"))
-                    : null);
+                    : null,
+                parseModuleStart(params));
         PreviewResult previewResult = PreviewRunner.run(autoClass, req, checkCancelled);
         checkCancelled.run();
         return new WorkerResponse(

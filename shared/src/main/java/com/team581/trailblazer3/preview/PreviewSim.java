@@ -213,7 +213,8 @@ final class PreviewSim {
       List<DiagnosticEntry> diagnostics,
       String sourceText,
       boolean recording,
-      Runnable checkCancelled) {
+      Runnable checkCancelled,
+      ModuleStart moduleStart) {
     this.profile = profile;
     this.clearance = clearance;
     this.dt = dt;
@@ -226,6 +227,8 @@ final class PreviewSim {
         recording ? SourceSpanAnalyzer.waypointSpans(sourceText) : ImmutableList.of();
     // Trailblazer plans and follows with profile.config(); the robot moves like simConfig.
     plant = new SwervePlant(profile.simConfig(), dt);
+    plant.seed(moduleStart);
+    speeds = plant.fieldSpeeds(start.getRotation());
     int n = this.disturbances.size();
     eventStarted = new boolean[n];
     eventFinished = new boolean[n];
@@ -748,6 +751,12 @@ final class PreviewSim {
     closeState();
     state = newState;
     stateStart = simTime;
+  }
+
+  /** Starts the run already moving, with the wheels turned and rolling to match. */
+  void startMoving(ChassisSpeeds fieldSpeeds) {
+    speeds = fieldSpeeds;
+    plant.match(fieldSpeeds, pose.getRotation());
   }
 
   /**

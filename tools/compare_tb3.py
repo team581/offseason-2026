@@ -7,6 +7,10 @@ Profiles come from tools/tb3_profiles.json: `default` is the robot's own Trailbl
 is a variant that Trailblazer also expects, and `<name>-mismatch` moves like the variant while
 Trailblazer keeps the robot's own profile.
 
+The last part can also be a start: `wheels-sideways`, `wheels-tangent`, `wheels-x` and `wheels-mixed`
+set where the wheels point first, and `start-turned` and `start-moving` set how an align is pressed.
+Aligns are named `<Class>.<Sequence>`, ex. `HubFrontAlign.READY`.
+
 Each case is compared with its baseline in tools/tb3_baselines.json. Exits 1 when a case regresses
 or its preview fails.
 
@@ -26,10 +30,18 @@ import subprocess
 import sys
 import tarfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = "com.team581.trailblazer3.preview.WarmPreviewWorker"
+# Sequences started from anywhere, like a teleop auto align press.
+SEQUENCES = {
+    "HubFrontAlign.READY": "frc.robot.auto_align.HubFrontAlign",
+    "HubFrontAlign.NOT_READY": "frc.robot.auto_align.HubFrontAlign",
+    "RightTrenchAlign.READY": "frc.robot.auto_align.RightTrenchAlign",
+    "RightTrenchAlign.NOT_READY": "frc.robot.auto_align.RightTrenchAlign",
+}
 ROBOTS = ["581", "9991", "9981"]
 ALLIANCES = ["Blue", "Red"]
 PROFILES_FILE = ROOT / "tools/tb3_profiles.json"
@@ -42,10 +54,24 @@ METRICS = {
     "maxCrossTrackMeters": ("Peak path error (m)", "higher", 0.005),
     "minClearanceMeters": ("Clearance (m)", "lower", 0.005),
     "headingOvershootDeg": ("Heading overshoot (deg)", "higher", 0.5),
+    "yawFinishLagSeconds": ("Turn finishes after drive (s)", "higher", 0.02),
     "headingToleranceMisses": ("Heading misses", "higher", 0),
     "errorCount": ("Errors", "higher", 0),
     "plannedClips": ("Planned clips", "higher", 0),
     "moduleAuditFailures": ("Audit failures", "higher", 0),
+}
+# Where the wheels point before the robot first moves (they point forward in every other case).
+WHEEL_STARTS = ["wheels-sideways", "wheels-tangent", "wheels-x", "wheels-mixed"]
+# How the robot is facing or moving when a sequence starts.
+SEQUENCE_STARTS = {
+    "start-turned": {"startHeadingDegrees": 170.0},
+    "start-moving": {
+        "startXMeters": -1.65,
+        "startYMeters": -2.5,
+        "speedMetersPerSec": 1.5,
+        "speedAngleDegrees": -40.0,
+        "hold": "COAST",
+    },
 }
 # Disturbed runs are judged on recovery only.
 DISTURBED_METRICS = [
@@ -65,6 +91,7 @@ DISTURBANCES = [
 # Columns in the printed report.
 REPORT = [
     "driveSeconds",
+    "yawFinishLagSeconds",
     "maxCrossTrackMeters",
     "headingToleranceMisses",
     "minClearanceMeters",
@@ -146,6 +173,63 @@ def heading_overshoot(result):
     return worst
 
 
+def settled_since(samples, inside):
+    """Time the last unbroken run of samples passing ``inside`` began, or None."""
+    since = None
+    for sample in samples:
+        if not inside(sample):
+            since = None
+        elif since is None:
+            since = sample["timestampSeconds"]
+    return since
+
+
+def yaw_finish_lag(result):
+    """Worst time a stop's turn settles after its translation does, in seconds.
+
+    Only stops whose last leg turns over 20 degrees count. Negative means the turn finished first.
+    """
+    stops = {}
+    heading = None
+    for waypoint in result["waypoints"]:
+        target = waypoint.get("targetHeadingRadians")
+        if target is None:
+            continue
+        if waypoint["passType"] == "STOP" and waypoint["anchorOffsetMeters"] == 0:
+            stops[waypoint["segmentId"]] = (waypoint, heading)
+        heading = target
+    worst = None
+    for segment, (stop, before) in stops.items():
+        samples = [s for s in result["trajectory"] if s["segmentId"] == segment]
+        if len(samples) < 2:
+            continue
+        only_point = sum(w["segmentId"] == segment for w in result["waypoints"]) == 1
+        if before is None or only_point:
+            before = samples[0]["headingRadians"]
+        target = stop["targetHeadingRadians"]
+        if abs(wrap(target - before)) < math.radians(20):
+            continue
+        moved = settled_since(
+            samples,
+            lambda s: (
+                math.hypot(s["x"] - stop["x"], s["y"] - stop["y"])
+                <= stop["withinMeters"]
+                and s["achievedSpeedMetersPerSec"] <= 0.10
+            ),
+        )
+        turned = settled_since(
+            samples,
+            lambda s: (
+                abs(wrap(s["headingRadians"] - target)) <= math.radians(2)
+                and abs(s["omegaRadiansPerSec"]) <= 0.10
+            ),
+        )
+        if moved is not None and turned is not None:
+            lag = turned - moved
+            worst = lag if worst is None else max(worst, lag)
+    return worst
+
+
 def metrics(result):
     trajectory = result["trajectory"]
     driving = [s for s in trajectory if s["status"] != "IDLE"]
@@ -157,8 +241,14 @@ def metrics(result):
     errors = sorted(
         {d["code"] for d in result["diagnostics"] if d["severity"] == "ERROR"}
     )
-    return {
-        "driveSeconds": round(result["totalDurationSeconds"], 3),
+    align = result.get("align")
+    # An align press is timed until it is aligned; one that never aligns counts its whole run.
+    seconds = result["totalDurationSeconds"]
+    if align and align.get("alignedSeconds") is not None:
+        seconds = align["alignedSeconds"]
+    lag = yaw_finish_lag(result)
+    row = {
+        "driveSeconds": round(seconds, 3),
         "peakSpeed": round(
             max((s["achievedSpeedMetersPerSec"] for s in trajectory), default=0), 6
         ),
@@ -182,6 +272,9 @@ def metrics(result):
             k: round(v / total, 3) for k, v in sorted(counts.items()) if total
         },
     }
+    if lag is not None:
+        row["yawFinishLagSeconds"] = round(lag, 3)
+    return row
 
 
 def disturbance_events(name, reference):
@@ -271,7 +364,7 @@ def disturbance_events(name, reference):
 
 
 class Worker:
-    def __init__(self, root, manifest):
+    def __init__(self, root, manifest, number=0):
         java_home = os.environ.get("JAVA_HOME")
         java = str(Path(java_home) / "bin/java") if java_home else shutil.which("java")
         wpilib_java = Path.home() / "wpilib/2026/jdk/bin/java"
@@ -286,7 +379,9 @@ class Worker:
             DYLD_LIBRARY_PATH=native,
             DYLD_FALLBACK_LIBRARY_PATH=native,
         )
-        self.log_path = root / ".gradle/trailblazer-preview/compare-worker.log"
+        self.log_path = (
+            root / f".gradle/trailblazer-preview/compare-worker-{number}.log"
+        )
         self.log = self.log_path.open("w")
         self.process = subprocess.Popen(
             [
@@ -324,9 +419,9 @@ class Worker:
             except json.JSONDecodeError:
                 self.log.write(line)
 
-    def preview(self, auto, alliance, robot, disturbances, profiles=None):
+    def preview(self, auto, alliance, robot, disturbances, profiles=None, start="none"):
         params = {
-            "autoClass": auto,
+            "autoClass": SEQUENCES.get(auto, auto),
             "scope": "WHOLE_AUTO",
             "alliance": alliance,
             "robotConfigId": robot,
@@ -334,6 +429,30 @@ class Worker:
             "disturbances": disturbances,
         }
         params.update(profiles or {})
+        if auto in SEQUENCES:
+            params["scope"] = "SEGMENT"
+            params["segmentId"] = auto.split(".")[1]
+            params["align"] = {
+                "startXMeters": -1.8,
+                "startYMeters": 0.7,
+                "startHeadingDegrees": 0.0,
+                "speedMetersPerSec": 0.0,
+                "releaseMs": 1500.0,
+                "hold": "ZERO",
+                "loopMs": 20.0,
+                "sweep": False,
+                "others": False,
+                **SEQUENCE_STARTS.get(start, {}),
+            }
+            # The hub is approached from the side that is clear, and so is the trench.
+            if start == "start-moving" and auto.startswith("RightTrench"):
+                for key in ("startYMeters", "speedAngleDegrees"):
+                    params["align"][key] *= -1
+        if start == "wheels-mixed":
+            angles = [math.radians(a) for a in (20, 160, -70, 95)]
+            params["startModules"] = {"preset": "CUSTOM", "angles": angles}
+        elif start in WHEEL_STARTS:
+            params["startModules"] = {"preset": start.removeprefix("wheels-")}
         request = {"id": "compare", "method": "preview", "params": params}
         self.stdin.write(json.dumps(request) + "\n")
         self.stdin.flush()
@@ -381,35 +500,58 @@ def parse_case(text, profiles):
         raise SystemExit(f"Bad alliance or robot in {text!r}")
     if profile not in profiles:
         raise SystemExit(f"Unknown profile {profile!r}; see {PROFILES_FILE.name}")
-    if disturbance != "none" and disturbance not in DISTURBANCES:
+    if disturbance not in ["none", *DISTURBANCES, *WHEEL_STARTS, *SEQUENCE_STARTS]:
         raise SystemExit(f"Unknown disturbance {disturbance!r}")
     return (auto, alliance, robot, profile, disturbance)
 
 
-def run_cases(cases, profiles, raw_dir=None):
-    """Runs cases in the working tree's preview."""
-    worker = Worker(ROOT, build(ROOT))
+def run_cases(cases, profiles, raw_dir=None, jobs=1):
+    """Runs cases in the working tree's preview, split over ``jobs`` preview workers."""
+    manifest = build(ROOT)
+    # Cases of one (auto, alliance, robot) stay together: they share an undisturbed run.
+    groups = {}
+    for case in cases:
+        groups.setdefault(case[:3], []).append(case)
+    shares = [[] for _ in range(max(1, min(jobs, len(groups))))]
+    for group in sorted(groups.values(), key=len, reverse=True):
+        min(shares, key=len).extend(group)
+    with ThreadPoolExecutor(len(shares)) as pool:
+        futures = [
+            pool.submit(run_share, share, profiles, raw_dir, manifest, number)
+            for number, share in enumerate(shares)
+        ]
+        rows = {}
+        for future in futures:
+            rows.update(future.result())
+    return rows
+
+
+def run_share(cases, profiles, raw_dir, manifest, number):
+    """Runs cases one after another in one preview worker."""
+    worker = Worker(ROOT, manifest, number)
     # Each (auto, alliance, robot)'s undisturbed default run, which places its disturbances.
     references = {}
     rows = {}
     # Undisturbed default runs first: they place the disturbances.
     ordered = sorted(cases, key=lambda c: (c[4] != "none", c[3] != "default"))
     needed = {
-        (a, side, r, "default", "none") for a, side, r, _, d in cases if d != "none"
+        (a, side, r, "default", "none")
+        for a, side, r, _, d in cases
+        if d in DISTURBANCES
     }
     ordered = sorted(needed - set(cases)) + ordered
     try:
         for case in ordered:
             auto, alliance, robot, profile, disturbance = case
             events = []
-            if disturbance != "none":
+            if disturbance in DISTURBANCES:
                 reference = references.get((auto, alliance, robot))
                 if reference is None:
                     rows[case] = {"failure": "no undisturbed run to place it"}
                     continue
                 events = disturbance_events(disturbance, reference)
             result, failure = worker.preview(
-                auto, alliance, robot, events, profiles[profile][0]
+                auto, alliance, robot, events, profiles[profile][0], disturbance
             )
             if result is None:
                 rows[case] = {
@@ -502,6 +644,12 @@ def main():
         default=BASELINE_FILE,
         help=f"Baseline file (default: tools/{BASELINE_FILE.name})",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=max(1, min(4, os.cpu_count() or 1)),
+        help="Preview workers to run at once (default: %(default)s)",
+    )
     parser.add_argument("--output", type=Path, help="Save every number as JSON")
     parser.add_argument("--raw-dir", type=Path, help="Save raw preview results here")
     args = parser.parse_args()
@@ -514,7 +662,7 @@ def main():
             p.stem
             for p in (ROOT / "comp-bot/src/main/java/frc/robot/autos").glob("*.java")
             if re.search(r"\bextends\s+TrailblazerAuto<", p.read_text())
-        )
+        ) + list(SEQUENCES)
         robots = args.robot or ROBOTS
         names = args.profile or list(profiles)
         for name in names:
@@ -531,6 +679,10 @@ def main():
                     # Disturbances run on the robot's own profile only.
                     if "default" in names:
                         wanted += [(a, side, r, "default", d) for d in disturbances]
+                        starts = [] if args.no_disturbances else list(WHEEL_STARTS)
+                        if a in SEQUENCES and starts:
+                            starts += SEQUENCE_STARTS
+                        wanted += [(a, side, r, "default", d) for d in starts]
 
     started = time.monotonic()
     if args.raw_dir:
@@ -538,7 +690,7 @@ def main():
     baseline_name = str(args.baseline)
     stored = load_baseline(args.baseline)
     before = {c: stored[case_id(c)] for c in wanted if case_id(c) in stored}
-    after = run_cases(wanted, profiles, args.raw_dir)
+    after = run_cases(wanted, profiles, args.raw_dir, args.jobs)
 
     print(f"\nBaseline: {baseline_name}\n")
     print(
@@ -549,7 +701,7 @@ def main():
     report = []
     for case in wanted:
         old, new = before.get(case), after.get(case)
-        names = list(METRICS) if case[4] == "none" else DISTURBED_METRICS
+        names = DISTURBED_METRICS if case[4] in DISTURBANCES else list(METRICS)
         if new is None or "failure" in new:
             status = f"FAILED: {(new or {}).get('failure', 'not run')}"
             bad = []

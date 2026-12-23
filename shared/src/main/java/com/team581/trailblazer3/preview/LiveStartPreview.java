@@ -95,7 +95,8 @@ final class LiveStartPreview {
         boolean recording,
         Map<AutoSegment, List<Integer>> capturedLines,
         @Nullable Integer declarationLine,
-        Runnable checkCancelled) {
+        Runnable checkCancelled,
+        ModuleStart moduleStart) {
       segments =
           placement.segments().stream()
               .map(segment -> segment.forAlliance(alliance, field))
@@ -121,14 +122,15 @@ final class LiveStartPreview {
               new ArrayList<>(),
               sourceText,
               recording,
-              checkCancelled);
+              checkCancelled,
+              moduleStart);
       var toTarget = frame.getTranslation().minus(start.getTranslation());
       if (toTarget.getNorm() > 1e-6 && options.speedMetersPerSec() > 0) {
         var velocity =
             new Translation2d(options.speedMetersPerSec(), 0)
                 .rotateBy(
                     toTarget.getAngle().plus(Rotation2d.fromDegrees(options.speedAngleDegrees())));
-        sim.speeds = new ChassisSpeeds(velocity.getX(), velocity.getY(), 0);
+        sim.startMoving(new ChassisSpeeds(velocity.getX(), velocity.getY(), 0));
       }
       follower = new Follower(profile.config(), dt);
       for (int i = 0; i < segments.size(); i++) {
@@ -436,7 +438,8 @@ final class LiveStartPreview {
       RobotProfile profile,
       FieldClearance clearance,
       AlignOptions options,
-      Runnable checkCancelled) {
+      Runnable checkCancelled,
+      ModuleStart moduleStart) {
     Pose2d frame =
         approachFrame(
             placement.segments().stream()
@@ -465,7 +468,8 @@ final class LiveStartPreview {
                   false,
                   ImmutableMap.of(),
                   null,
-                  checkCancelled);
+                  checkCancelled,
+                  moduleStart);
           flow.maxSeconds = SWEEP_MAX_SECONDS;
           flow.simulate();
           aligned = flow.aligned;
@@ -563,7 +567,8 @@ final class LiveStartPreview {
             true,
             capturedLines,
             declarationLine,
-            checkCancelled);
+            checkCancelled,
+            request.startModules());
     flow.simulate();
 
     List<AlignRun> others = new ArrayList<>();
@@ -587,7 +592,8 @@ final class LiveStartPreview {
                 false,
                 ImmutableMap.of(),
                 null,
-                checkCancelled);
+                checkCancelled,
+                request.startModules());
         run.track = new ArrayList<>();
         run.simulate();
         others.add(new AlignRun(other.name(), run.track, round(run.aligned)));
@@ -597,7 +603,14 @@ final class LiveStartPreview {
     List<SweepCell> sweep =
         options.sweep()
             ? sweep(
-                placement, alliance, field.geometry(), profile, clearance, options, checkCancelled)
+                placement,
+                alliance,
+                field.geometry(),
+                profile,
+                clearance,
+                options,
+                checkCancelled,
+                request.startModules())
             : ImmutableList.of();
     var summary =
         new AlignSummary(

@@ -39,7 +39,8 @@ final class DriveProfileTest {
             ImmutableList.of(),
             PreviewSchema.AlignOptions.DEFAULT,
             expected,
-            simulated);
+            simulated,
+            ModuleStart.FORWARD);
     return PreviewRunner.run(SwervePlantTest.StrafeAuto.class, request, () -> {});
   }
 
