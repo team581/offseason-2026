@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 final class ExpectedMotionTest {
-  public static final class ThreeStepAuto {
+  public static final class FourStepAuto {
     public static final Pose2d START = new Pose2d(2.0, 2.0, Rotation2d.kZero);
 
     public static final AutoSegment OUT_SEGMENT =
@@ -30,6 +30,9 @@ final class ExpectedMotionTest {
 
     public static final AutoSegment SPIN_SEGMENT =
         Trailblazer.segment("spin").point(6.0, 2.3, 210).build();
+
+    public static final AutoSegment LOOP_SEGMENT =
+        Trailblazer.segment("loop").point(4.0, 2.3).within(0.3).point(6.0, 2.3, 210).build();
   }
 
   private static final DisturbanceEvent PUSH =
@@ -46,9 +49,9 @@ final class ExpectedMotionTest {
 
   private static PreviewResult run(ModuleStart wheels, DisturbanceEvent... disturbances) {
     return PreviewRunner.run(
-        ThreeStepAuto.class,
+        FourStepAuto.class,
         new PreviewRequest(
-            ThreeStepAuto.class.getName(),
+            FourStepAuto.class.getName(),
             "WHOLE_AUTO",
             null,
             0,
@@ -82,6 +85,12 @@ final class ExpectedMotionTest {
   }
 
   @Test
+  void aSegmentThatEndsWhereItStartsHasNotReachedItsFinishYet() {
+    var loop = run(ModuleStart.FORWARD).motion().timings().get(3);
+    assertThat(loop.finishReachedSeconds()).isGreaterThan(1.0);
+  }
+
+  @Test
   void aTurnInPlaceHasReferenceSamplesOverTime() {
     var spin = of("spin", run(ModuleStart.FORWARD).motion().reference());
     var first = spin.get(0);
@@ -109,7 +118,7 @@ final class ExpectedMotionTest {
       assertThat(motion).isNotNull();
       assertThat(motion.wheelStart()).isEqualTo(wheels);
       assertThat(motion.wheelsAssumed()).isTrue();
-      assertThat(motion.timings()).hasSize(3);
+      assertThat(motion.timings()).hasSize(4);
       int i = 0;
       for (var sample : result.trajectory()) {
         while (motion.expected().get(i).timestampSeconds() < sample.timestampSeconds() - 1e-6

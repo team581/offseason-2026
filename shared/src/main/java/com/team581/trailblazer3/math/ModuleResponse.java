@@ -9,12 +9,14 @@ import edu.wpi.first.math.kinematics.ChassisSpeeds;
 
 /**
  * Predicts how the robot will really move for the next few loops, given where its wheels point now.
- * Each wheel steers toward its command no faster than its steer motor allows, or takes the shorter
- * way and rolls backward, and only pushes along the direction it points. The robot moves by the
- * least-squares fit of the four wheels, no faster than the carpet's grip allows.
+ * The robot eases toward the command with the carpet's response lag. Each wheel steers toward that
+ * motion no faster than its steer motor allows, or takes the shorter way and rolls backward, and
+ * only pushes along the direction it points. The robot moves by the least-squares fit of the four
+ * wheels, no faster than the carpet's grip allows.
  *
  * <p>It is only a prediction: nothing that commands the robot reads it. The preview's simulated
- * drivetrain is separate code, so agreeing with it means something.
+ * drivetrain is separate code but assumes the same kind of lag, so agreeing with it does not show
+ * that the real robot moves this way. Only logs from the robot can.
  */
 public final class ModuleResponse {
   /** Below this commanded wheel speed a wheel keeps its direction. */
@@ -145,13 +147,17 @@ public final class ModuleResponse {
     double sin = Math.sin(heading);
     double commandX = fieldCommand.vxMetersPerSecond * cos + fieldCommand.vyMetersPerSecond * sin;
     double commandY = -fieldCommand.vxMetersPerSecond * sin + fieldCommand.vyMetersPerSecond * cos;
-    double commandOmega = fieldCommand.omegaRadiansPerSecond;
+    // The response lag is fitted to the whole robot's velocity, direction included, so the robot
+    // eases toward the command and the wheels are left to keep up with that.
     double response = -Math.expm1(-dt / lag);
+    double nextX = vx + response * (commandX - vx);
+    double nextY = vy + response * (commandY - vy);
+    double nextOmega = omega + response * (fieldCommand.omegaRadiansPerSecond - omega);
     double steer = limits.steerRate() * dt;
     misalignment = 0;
     for (int i = 0; i < count; i++) {
-      double wx = commandX - commandOmega * ry[i];
-      double wy = commandY + commandOmega * rx[i];
+      double wx = nextX - nextOmega * ry[i];
+      double wy = nextY + nextOmega * rx[i];
       double wanted = Math.hypot(wx, wy);
       if (wanted > HOLD_SPEED) {
         double direction = Math.atan2(wy, wx);
@@ -172,7 +178,7 @@ public final class ModuleResponse {
       } else {
         wanted = 0;
       }
-      double change = response * (wanted - speed[i]);
+      double change = wanted - speed[i];
       boolean speedingUp = change * speed[i] >= 0;
       double most = limits.moduleMotor(speedingUp ? Math.abs(speed[i]) : 0) * dt;
       speed[i] += MathUtil.clamp(change, -most, most);

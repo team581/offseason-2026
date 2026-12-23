@@ -9,6 +9,7 @@ import {
 	type ClipEntry,
 	type DisturbanceEvent,
 	type DisturbanceKind,
+	type MotionSample,
 	type PreviewResult,
 	type RobotFootprint,
 	type TrajectorySample,
@@ -18,6 +19,7 @@ import {
 	heatmapColor,
 	sampleTrajectoryAtTime,
 } from '../schema.ts';
+import { motionAtTime } from '../motion.ts';
 
 export const CAMERA_TRANSITION_MS = 280;
 export const PATH_REVEAL_MS = 650;
@@ -419,6 +421,8 @@ export function hitTestAlignPress(summary: AlignSummary, transform: ScreenTransf
 }
 
 export interface RenderFieldOptions {
+	/** Predictions to draw; none when missing. */
+	motionLayers?: MotionLayers | null;
 	result: PreviewResult | null;
 	baselineResult?: PreviewResult | null;
 	diffMode?: boolean;
@@ -802,6 +806,13 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 		drawReplannedPaths(ctx, transform, result.replannedPaths, maxRevealTime);
 	}
 
+	// 7c. What each segment was expected to do, over what the simulated robot did
+	const motionTime =
+		options.revealProgress < 1 ? maxRevealTime : (options.activeTimeSeconds ?? result.totalDurationSeconds);
+	if (result.motion && options.motionLayers) {
+		drawMotionLayers(ctx, transform, result, options.motionLayers, motionTime);
+	}
+
 	// 8. Waypoint Glyphs (animated active highlight)
 	for (const wp of result.waypoints) {
 		const isHighlighted = options.activeWaypointIndex === wp.index;
@@ -1084,6 +1095,57 @@ export function drawHeatmapTrajectory(
 		ctx.moveTo(transform.toScreenX(lastIncluded.x), transform.toScreenY(lastIncluded.y));
 		ctx.lineTo(transform.toScreenX(tipOverride.x), transform.toScreenY(tipOverride.y));
 		ctx.stroke();
+	}
+	ctx.restore();
+}
+
+/** Which predictions to draw over the simulated robot. */
+export interface MotionLayers {
+	/** Predicted when each segment started. */
+	expected: boolean;
+	/** Predicted a few loops before each moment. */
+	live: boolean;
+}
+
+export const EXPECTED_MOTION_COLOR = '#fafaf9';
+export const LIVE_PREDICTION_COLOR = '#c084fc';
+
+/** Draws the predicted paths, and the robot where it was expected to be at `timeSeconds`. */
+export function drawMotionLayers(
+	ctx: CanvasRenderingContext2D,
+	transform: ScreenTransform,
+	result: PreviewResult,
+	layers: MotionLayers,
+	timeSeconds: number,
+): void {
+	const motion = result.motion;
+	if (!motion) return;
+	const shown: [readonly MotionSample[], string, number[]][] = [];
+	if (layers.live) shown.push([motion.live, LIVE_PREDICTION_COLOR, [2, 3]]);
+	if (layers.expected) shown.push([motion.expected, EXPECTED_MOTION_COLOR, [4, 3]]);
+	if (shown.length === 0) return;
+	const actual = sampleTrajectoryAtTime(result.trajectory, timeSeconds);
+	ctx.save();
+	for (const [samples, color, dash] of shown) {
+		ctx.strokeStyle = color;
+		ctx.lineWidth = 1.4;
+		ctx.setLineDash(dash);
+		ctx.beginPath();
+		let segmentId: string | null = null;
+		for (const s of samples) {
+			const x = transform.toScreenX(s.x);
+			const y = transform.toScreenY(s.y);
+			// Each segment is predicted from where the robot really was, so they don't join up.
+			if (s.segmentId === segmentId) ctx.lineTo(x, y);
+			else ctx.moveTo(x, y);
+			segmentId = s.segmentId;
+		}
+		ctx.stroke();
+		const at = actual ? motionAtTime(samples, actual.segmentId, timeSeconds) : null;
+		if (at) {
+			ctx.fillStyle = 'transparent';
+			drawRobotFootprintWithIntake(ctx, transform, at.x, at.y, at.headingRadians, result.robotFootprint, false);
+		}
 	}
 	ctx.restore();
 }

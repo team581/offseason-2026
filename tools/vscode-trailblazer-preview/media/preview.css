@@ -1769,6 +1769,32 @@ button:focus-visible {
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
+#motion-options .side-seg button {
+	flex: 1 1 auto;
+	padding: 0 3px;
+	font: inherit;
+	font-size: 11px;
+}
+#motion-options .side-row-label {
+	flex-basis: 44px;
+}
+.motion-timings {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.motion-row {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.motion-segment {
+	font-weight: 600;
+}
+.motion-times {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
 .align-hint {
 	color: var(--muted);
 	font-size: 10.5px;

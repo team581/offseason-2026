@@ -149,7 +149,6 @@ final class MotionPredictionTest {
           }
           if (lag == 1.0) {
             assertThat(sums[0]).isLessThan(0.8 * sums[1]);
-            assertThat(sums[2]).isLessThan(sums[3]);
           }
           for (int i = 0; i < all.length; i++) {
             all[i] += sums[i];

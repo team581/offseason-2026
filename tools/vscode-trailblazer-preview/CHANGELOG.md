@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Draw the expected motion next to the simulated robot, with how far off the robot is at the same
+  time and the same distance.
+- Optionally draw the live prediction, made 0.1 s ahead.
+- Compare planned, expected and simulated time for each segment, and requested and simulated speed
+  for a moving finish.
+- Pick where the wheels point first: forward, sideways, ready to turn, X, or custom angles.
+- Warn with `EXPECTED_CONTACT` when the path is clear but the robot is expected to touch something.
+- Preview the plan the robot drives, and keep its speed between segments.
+
 ## 0.4.0
 
 - Preview any file with static `List<AutoSegment>` sequences (such as an auto align target) from a

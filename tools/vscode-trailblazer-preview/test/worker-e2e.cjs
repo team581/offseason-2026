@@ -202,7 +202,7 @@ function verifyWebview(firstCycle, secondCycle, wholeAuto) {
 			body: { dataset: {} },
 			querySelector: element,
 			querySelectorAll: () => [],
-			createElement: () => ({ ...element('button'), dataset: {} }),
+			createElement: () => ({ ...element('button'), dataset: {}, querySelector: element }),
 		},
 		window: {
 			addEventListener: (type, callback) => listeners.set(type, callback),

@@ -396,6 +396,64 @@ export interface AlignSummary {
 	others: AlignRun[];
 }
 
+export type WheelStart = 'FORWARD' | 'SIDEWAYS' | 'TANGENT' | 'X' | 'CUSTOM';
+
+/** Where the simulated wheels point when the preview starts. Mirrors ModuleStart. */
+export interface ModuleStartOptions {
+	preset: WheelStart;
+	/** Robot-relative, radians: front left, front right, back left, back right. Only for CUSTOM. */
+	angles: number[];
+	/** m/s along each angle; empty for stopped. Only for CUSTOM. */
+	speeds: number[];
+}
+
+/** One moment of a plan or prediction. Mirrors PreviewSchema.MotionSample. */
+export interface MotionSample {
+	segmentId: string;
+	timestampSeconds: number;
+	x: number;
+	y: number;
+	headingRadians: number;
+	speedMetersPerSec: number;
+	omegaRadiansPerSec: number;
+	/** Distance along the auto's path; null for live predictions. */
+	progressMeters: number | null;
+}
+
+/** When each step of a segment happened, in seconds after it was asked for; null if it didn't. */
+export interface SegmentTimingEntry {
+	segmentId: string;
+	requestedAtSeconds: number;
+	planReadySeconds: number | null;
+	firstCommandSeconds: number | null;
+	firstMovementSeconds: number | null;
+	/** Close enough to the last point, or past it; a stop still has to settle. */
+	finishReachedSeconds: number | null;
+	positionSettledSeconds: number | null;
+	headingSettledSeconds: number | null;
+	completedSeconds: number | null;
+	plannedSeconds: number;
+	/** From the first command, unlike the times above. */
+	expectedSeconds: number | null;
+	requestedEndSpeed: number;
+	expectedEndSpeed: number | null;
+	endSpeed: number | null;
+}
+
+/** What was meant to happen, next to the trajectory that did. Mirrors PreviewSchema.MotionEntry. */
+export interface MotionEntry {
+	wheelStart: WheelStart;
+	/** Whether the starting wheel angles are a guess. */
+	wheelsAssumed: boolean;
+	/** The plan's own timing, for a drive that responds at once. */
+	reference: MotionSample[];
+	/** Predicted when each segment started, and never updated. */
+	expected: MotionSample[];
+	/** Predicted a few loops before each moment, from what the robot was doing then. */
+	live: MotionSample[];
+	timings: SegmentTimingEntry[];
+}
+
 export interface StateSpanEntry {
 	state: string;
 	startSeconds: number;
@@ -438,6 +496,8 @@ export interface PreviewResult {
 	align?: AlignSummary | null;
 	/** Planned and simulated clips, in auto order. */
 	clips: ClipEntry[];
+	/** Missing from older workers. */
+	motion?: MotionEntry | null;
 }
 
 export interface WorkerResponse {
@@ -524,7 +584,9 @@ export function parsePreviewResult(input: unknown): PreviewResult {
 		throw new Error('Missing schemaVersion in preview payload');
 	}
 	if (record.schemaVersion !== SCHEMA_VERSION) {
-		throw new Error(`Unsupported schemaVersion ${String(record.schemaVersion)} (expected ${SCHEMA_VERSION})`);
+		throw new Error(
+			`Unsupported schemaVersion ${String(record.schemaVersion)} (expected ${SCHEMA_VERSION}). Update the Trailblazer extension and pull the robot code so both match.`,
+		);
 	}
 	if (typeof record.autoClass !== 'string' || typeof record.totalDurationSeconds !== 'number') {
 		throw new Error('Malformed preview payload: missing required envelope fields');

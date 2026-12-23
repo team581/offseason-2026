@@ -23,15 +23,18 @@ import {
 	type ClipEntry,
 	type DiagnosticEntry,
 	type DisturbanceEvent,
+	type ModuleStartOptions,
 	type PreviewResult,
 	type SegmentDescriptor,
 } from './schema';
+import { normalizeModuleStart } from './motion';
 import { DOGLOG_CONFIG_FILE, compareRobotModel, readRobotModel } from './robot-config';
 import { renderWebview } from './webview';
 import { WarmPreviewWorkerClient } from './worker';
 
 const DISTURBANCE_STORAGE_KEY = 'trailblazer.preview.disturbancesByFile';
 const ALIGN_OPTIONS_STORAGE_KEY = 'trailblazer.preview.alignOptions';
+const MODULE_START_STORAGE_KEY = 'trailblazer.preview.startModules';
 const VIDEO_EXPORT_DIR_KEY = 'trailblazer.preview.lastVideoExportDir';
 /** Whether the swerve overlay is shown; on unless the user hid it in this workspace. */
 const SWERVE_WIDGET_KEY = 'trailblazer.preview.swerveWidget';
@@ -122,6 +125,8 @@ interface PanelSession {
 	disturbances: DisturbanceEvent[];
 	/** Auto align press and timing settings; only used when the file declares align paths. */
 	align: AlignOptions;
+	/** Where the simulated wheels point first */
+	startModules: ModuleStartOptions;
 	segments: SegmentDescriptor[];
 	latestResult: PreviewResult | null;
 	latestResultRevision: number;
@@ -232,6 +237,7 @@ export function activate(context: vscode.ExtensionContext) {
 					robotConfigId: session.robotConfigId,
 					seed: 581,
 					align: session.align,
+					startModules: session.startModules,
 				},
 				clip,
 			);
@@ -490,7 +496,7 @@ export function activate(context: vscode.ExtensionContext) {
 			const baseSource = resolveGitBaselineSource(session.workspaceRoot, session.filePath, session.sourceText);
 			if (!baseSource) return { result: null, kind: null };
 
-			const cacheKey = `${session.filePath}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${baseSource.length}::${JSON.stringify(session.align)}`;
+			const cacheKey = `${session.filePath}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${baseSource.length}::${JSON.stringify([session.align, session.startModules])}`;
 			const cached = session.baselineCache.get(cacheKey);
 			if (cached) return { result: cached, kind: 'git' };
 
@@ -506,6 +512,7 @@ export function activate(context: vscode.ExtensionContext) {
 					robotConfigId: session.robotConfigId,
 					seed: 581,
 					align: session.align,
+					startModules: session.startModules,
 				});
 				if (baseResp.ok && baseResp.result) {
 					const parsed = parsePreviewResult(baseResp.result);
@@ -521,7 +528,7 @@ export function activate(context: vscode.ExtensionContext) {
 		const hasEnabledDisturbances = session.disturbances.some((d) => d.enabled);
 		if (!hasEnabledDisturbances) return { result: null, kind: null };
 
-		const nominalKey = `${session.filePath}::${sourceRevision}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${JSON.stringify(session.align)}`;
+		const nominalKey = `${session.filePath}::${sourceRevision}::${scope}::${segmentId ?? 'ALL'}::${session.alliance}::${session.robotConfigId}::${JSON.stringify([session.align, session.startModules])}`;
 		const cachedNominal = session.nominalCache.get(nominalKey);
 		if (cachedNominal) return { result: cachedNominal, kind: 'disturbance' };
 
@@ -538,6 +545,7 @@ export function activate(context: vscode.ExtensionContext) {
 				seed: 581,
 				disturbances: [],
 				align: session.align,
+				startModules: session.startModules,
 			});
 			if (nomResp.ok && nomResp.result) {
 				const parsed = parsePreviewResult(nomResp.result);
@@ -610,6 +618,7 @@ export function activate(context: vscode.ExtensionContext) {
 				seed: 581,
 				disturbances: session.disturbances,
 				align: session.align,
+				startModules: session.startModules,
 			});
 
 			if (!isCurrent()) return;
@@ -810,6 +819,7 @@ export function activate(context: vscode.ExtensionContext) {
 			robotConfigId: defaultRobot,
 			disturbances: getDisturbancesForFile(filePath),
 			align: loadAlignOptions(),
+			startModules: normalizeModuleStart(context.workspaceState?.get(MODULE_START_STORAGE_KEY)),
 			segments: analyzeJavaSourceSpans(docText),
 			latestResult: null,
 			latestResultRevision: -1,
@@ -831,6 +841,7 @@ export function activate(context: vscode.ExtensionContext) {
 				robotConfigId?: '581' | '9991' | '9981';
 				disturbances?: DisturbanceEvent[];
 				align?: Partial<AlignOptions>;
+				startModules?: ModuleStartOptions;
 				text?: string;
 				line?: number;
 				sourceRevision?: number;
@@ -855,6 +866,10 @@ export function activate(context: vscode.ExtensionContext) {
 							disturbances: session.disturbances,
 						});
 						void session.panel.webview.postMessage({ type: 'alignOptionsState', align: session.align });
+						void session.panel.webview.postMessage({
+							type: 'startModulesState',
+							startModules: session.startModules,
+						});
 						session.baselineCache.clear();
 						session.nominalCache.clear();
 						void runPreview(session, true);
@@ -903,6 +918,11 @@ export function activate(context: vscode.ExtensionContext) {
 							void context.workspaceState?.update(ALIGN_OPTIONS_STORAGE_KEY, session.align);
 							void runPreview(session, true);
 						}
+						break;
+					case 'setStartModules':
+						session.startModules = normalizeModuleStart(msg.startModules);
+						void context.workspaceState?.update(MODULE_START_STORAGE_KEY, session.startModules);
+						void runPreview(session, true);
 						break;
 					case 'requestAutofix':
 						if (msg.clip && typeof msg.key === 'string' && msg.sourceRevision === session.sourceRevision) {

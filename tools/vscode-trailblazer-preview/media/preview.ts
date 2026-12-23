@@ -8,9 +8,11 @@ import {
 	type DiagnosticEntry,
 	type DisturbanceEvent,
 	type DisturbanceKind,
+	type ModuleStartOptions,
 	type PreviewResult,
 	type RobotModel,
 	type SegmentDescriptor,
+	type TrajectorySample,
 	type WaypointEntry,
 	FULL_FIELD_VIEWPORT,
 	applyRobotModel,
@@ -28,6 +30,15 @@ import {
 	zoomViewportAtCursor,
 } from '../schema.ts';
 import {
+	WHEEL_STARTS,
+	type MotionError,
+	motionAtDistance,
+	motionAtTime,
+	motionError,
+	motionRows,
+	normalizeModuleStart,
+} from '../motion.ts';
+import {
 	SWERVE_WIDGET_MARGIN_PX,
 	SWERVE_WIDGET_SIZE_PX,
 	type SwerveWidgetSlot,
@@ -41,6 +52,7 @@ import {
 	CAMERA_TRANSITION_MS,
 	EDIT_ZOOM_HOLD_MS,
 	PATH_REVEAL_MS,
+	type MotionLayers,
 	type PickPreviewState,
 	type ScreenTransform,
 	fieldToApproach,
@@ -541,6 +553,7 @@ interface SavedWebviewState {
 	playbackSpeed?: number;
 	videoTelemetry?: boolean;
 	alignView?: 'target' | 'field';
+	motionLayers?: Partial<MotionLayers>;
 }
 
 declare function acquireVsCodeApi(): {
@@ -710,6 +723,10 @@ function bootWebview() {
 	const alignSummary = el<HTMLDivElement>('#align-summary');
 	const alignPressCard = el<HTMLDivElement>('#align-press');
 	const alignTimingCard = el<HTMLDivElement>('#align-timing');
+	const motionSection = el<HTMLElement>('#motion-section');
+	const motionOptions = el<HTMLDivElement>('#motion-options');
+	const motionErrorText = el<HTMLDivElement>('#motion-error');
+	const motionTimings = el<HTMLDivElement>('#motion-timings');
 	const startOffsetHint = el<HTMLDivElement>('#hint-start-offset');
 	const alignViewGroup = el<HTMLDivElement>('#align-view');
 	const viewTargetBtn = el<HTMLButtonElement>('#view-target');
@@ -718,6 +735,10 @@ function bootWebview() {
 	alignInstances.className = 'align-instances';
 	alignInstances.setAttribute('role', 'group');
 	alignInstances.setAttribute('aria-label', 'Placements');
+
+	let motionLayers: MotionLayers = { expected: true, live: false, ...saved?.motionLayers };
+	let moduleStart: ModuleStartOptions = normalizeModuleStart(null);
+	let motionControls: Array<() => void> = [];
 
 	let alignOptions: AlignOptions = { ...DEFAULT_ALIGN_OPTIONS };
 	let alignSendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1177,6 +1198,126 @@ function bootWebview() {
 		);
 	}
 
+	function commitModuleStart(next: ModuleStartOptions) {
+		moduleStart = normalizeModuleStart(next);
+		syncMotionPanel();
+		preserveTimelineOnNextResult = true;
+		vscode?.postMessage({ type: 'setStartModules', startModules: moduleStart });
+	}
+
+	/** Buttons in one row; `pressed` is asked again on every sync. */
+	function motionSeg(
+		label: string,
+		buttons: ReadonlyArray<{ text: string; title: string; pressed: () => boolean; onClick: () => void }>,
+	): HTMLDivElement {
+		const seg = document.createElement('div');
+		seg.className = 'side-seg';
+		seg.setAttribute('role', 'group');
+		seg.setAttribute('aria-label', label);
+		for (const { text, title, pressed, onClick } of buttons) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = text;
+			b.title = title;
+			b.onclick = onClick;
+			motionControls.push(() => b.setAttribute('aria-pressed', String(pressed())));
+			seg.append(b);
+		}
+		return alignRow(label, seg);
+	}
+
+	function buildMotionPanel() {
+		motionControls = [];
+		const layer = (key: keyof MotionLayers, text: string, title: string) => ({
+			text,
+			title,
+			pressed: () => motionLayers[key],
+			onClick: () => {
+				motionLayers = { ...motionLayers, [key]: !motionLayers[key] };
+				syncMotionPanel();
+				persistState();
+				scheduleFrame();
+			},
+		});
+		const angles = document.createElement('div');
+		angles.className = 'editor-grid';
+		for (const [i, name] of ['Front left (°)', 'Front right (°)', 'Back left (°)', 'Back right (°)'].entries()) {
+			const degrees = () => Math.round(((moduleStart.angles[i] ?? 0) * 180) / Math.PI);
+			const field = makeNumberField(name, degrees(), '15', (v) => {
+				const next = [0, 1, 2, 3].map((j) => moduleStart.angles[j] ?? 0);
+				next[i] = (v * Math.PI) / 180;
+				commitModuleStart({ preset: 'CUSTOM', angles: next, speeds: moduleStart.speeds });
+			});
+			const input = field.querySelector('input')!;
+			motionControls.push(() => {
+				if (document.activeElement !== input) input.value = String(degrees());
+			});
+			angles.append(field);
+		}
+		motionControls.push(() => (angles.hidden = moduleStart.preset !== 'CUSTOM'));
+		const assumed = document.createElement('div');
+		assumed.className = 'align-hint';
+		motionControls.push(() => {
+			assumed.hidden = !currentResult?.motion?.wheelsAssumed;
+		});
+		assumed.textContent = 'Assumed: the real wheels can point anywhere before the robot is enabled.';
+		motionOptions.replaceChildren(
+			motionSeg('Show', [
+				layer('expected', 'Expected', 'Predicted when each segment starts, and never updated'),
+				layer('live', 'Live', 'Predicted 0.1 s ahead from what the robot is doing'),
+			]),
+			motionSeg(
+				'Wheels',
+				WHEEL_STARTS.map(([preset, text, title]) => ({
+					text,
+					title,
+					pressed: () => moduleStart.preset === preset,
+					onClick: () => commitModuleStart({ ...moduleStart, preset }),
+				})),
+			),
+			angles,
+			assumed,
+		);
+	}
+
+	/** Shows the expected motion panel, with the plan, prediction and run compared per segment */
+	function syncMotionPanel() {
+		const motion = currentResult?.motion ?? null;
+		motionSection.hidden = !motion;
+		if (!currentResult || !motion) return;
+		if (motionControls.length === 0) buildMotionPanel();
+		for (const sync of motionControls) sync();
+		const seconds = (t: number | null) => (t === null ? 'never' : `${t.toFixed(2)} s`);
+		motionTimings.replaceChildren(
+			...motionRows(currentResult).map((row) => {
+				const line = document.createElement('div');
+				line.className = 'motion-row';
+				line.title = row.finish;
+				const name = document.createElement('span');
+				name.className = 'motion-segment';
+				name.textContent = row.segmentId;
+				const times = document.createElement('span');
+				times.className = 'motion-times';
+				times.textContent = `plan ${seconds(row.planned)} · expected ${seconds(row.expected)} · got ${seconds(row.actual)}`;
+				const finish = document.createElement('span');
+				finish.className = 'align-hint';
+				finish.textContent = row.finish;
+				line.append(name, times, finish);
+				return line;
+			}),
+		);
+	}
+
+	/** How far the robot at the cursor is from the expected motion, at the same time and the same distance */
+	function describeMotionError(sample: TrajectorySample): string {
+		const expected = currentResult?.motion?.expected ?? [];
+		const byTime = motionError(sample, motionAtTime(expected, sample.segmentId, sample.timestampSeconds));
+		const byDistance = motionError(sample, motionAtDistance(expected, sample.segmentId, sample.progressMeters));
+		const text = (e: MotionError | null) =>
+			e ? `${Math.round(e.distance * 100)} cm, ${Math.round(Math.abs(e.degrees))}°` : 'not expected';
+		return `Off by ${text(byTime)} at this time · ${text(byDistance)} at this distance`;
+	}
+
 	/** Shows the auto align panel for align targets, with the latest result's timings */
 	function syncAlignPanel() {
 		const align = currentResult?.align ?? null;
@@ -1426,6 +1567,7 @@ function bootWebview() {
 			playbackSpeed: timeline.getSpeed(),
 			videoTelemetry,
 			alignView,
+			motionLayers,
 		});
 	}
 
@@ -1473,6 +1615,7 @@ function bootWebview() {
 		renderDisturbanceSuite();
 		renderTimelineEvents();
 		syncAlignPanel();
+		syncMotionPanel();
 		renderStateLane();
 
 		segGroup.replaceChildren();
@@ -1772,11 +1915,13 @@ function bootWebview() {
 			speedReadout.textContent = `${sample.achievedSpeedMetersPerSec.toFixed(2)} m/s`;
 			const pct = Math.round(sample.slowdownRatio * 100);
 			slowdownBadge.textContent = `${sample.limitingFactor} · ${pct}%`;
+			motionErrorText.textContent = describeMotionError(sample);
 		} else {
 			const peakSpeed = currentResult.trajectory.reduce((acc, s) => Math.max(acc, s.achievedSpeedMetersPerSec), 0);
 			speedReadout.textContent = `${peakSpeed.toFixed(2)} m/s`;
 			const minPct = Math.round(currentResult.minSlowdownRatio * 100);
 			slowdownBadge.textContent = `${currentResult.dominantLimitingFactor} · ${minPct}%`;
+			motionErrorText.textContent = '';
 		}
 	}
 
@@ -1807,6 +1952,7 @@ function bootWebview() {
 			selectedDisturbanceId,
 			pickPreview,
 			showStartGrab: disturbanceDrawerOpen,
+			motionLayers,
 			align: currentResult?.align
 				? { summary: currentResult.align, options: alignOptions, pressDrag: pressDrag ?? pendingPress }
 				: null,
@@ -2957,6 +3103,7 @@ function bootWebview() {
 				segments?: SegmentDescriptor[];
 				lastResult?: unknown;
 				align?: Partial<AlignOptions>;
+				startModules?: ModuleStartOptions;
 				exportRequestId?: number;
 				targetFormat?: 'mp4' | 'webm';
 				clipId?: string | null;
@@ -3076,6 +3223,12 @@ function bootWebview() {
 				alignOptions = { ...DEFAULT_ALIGN_OPTIONS, ...msg.align };
 				syncAlignPanel();
 				scheduleFrame();
+				return;
+			}
+
+			if (msg.type === 'startModulesState') {
+				moduleStart = normalizeModuleStart(msg.startModules);
+				syncMotionPanel();
 				return;
 			}
 

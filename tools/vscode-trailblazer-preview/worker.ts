@@ -4,7 +4,14 @@ import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
-import type { AlignOptions, AutofixResponse, ClipEntry, DisturbanceEvent, WorkerResponse } from './schema';
+import type {
+	AlignOptions,
+	AutofixResponse,
+	ClipEntry,
+	DisturbanceEvent,
+	ModuleStartOptions,
+	WorkerResponse,
+} from './schema';
 
 export interface ClasspathManifestData {
 	buildFilesHash: string;
@@ -26,6 +33,7 @@ export interface PreviewWorkerRequestParams {
 	seed?: number;
 	disturbances?: DisturbanceEvent[];
 	align?: AlignOptions;
+	startModules?: ModuleStartOptions;
 }
 
 /** Resolves the Java 21 JDK binary (`java`) for launching the warm preview worker. */

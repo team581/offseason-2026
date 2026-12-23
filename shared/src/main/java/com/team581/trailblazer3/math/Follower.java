@@ -422,7 +422,8 @@ public final class Follower {
 
   /** Whether the robot is at the last point, within its position tolerance, or past it. */
   public boolean finishReached(Pose2d pose) {
-    if (goals.isEmpty() || path == null) {
+    // A segment can start where it ends, so being there only counts after every other point.
+    if (goals.isEmpty() || path == null || goalIndex < goals.size() - 1) {
       return false;
     }
     var terminal = goals.get(goals.size() - 1);
