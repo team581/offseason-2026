@@ -456,6 +456,11 @@ public final class Follower {
     return prepared != null && preparedSegment == prepared && result.velocityStep().sequence() == 0;
   }
 
+  /** The command the next one ramps on from, or empty when it starts from the measured speeds. */
+  public Optional<ChassisSpeeds> lastCommand() {
+    return Optional.ofNullable(previous);
+  }
+
   public TickResult lastResult() {
     return result;
   }

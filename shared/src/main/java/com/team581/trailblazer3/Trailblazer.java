@@ -74,11 +74,6 @@ public final class Trailblazer {
   private static final long NOT_DRAWN = -1;
   private static final Drawing NOTHING_DRAWN = new Drawing(ImmutableList.of(), ImmutableList.of());
 
-  /** Slower than this, the robot isn't moving yet. */
-  private static final double MOVING_METERS_PER_SECOND = 0.05;
-
-  private static final double MOVING_RADIANS_PER_SECOND = Math.toRadians(5);
-
   /**
    * Where a robot at {@code pose} moving at {@code fieldSpeeds} will be {@code seconds} from now,
    * assuming it keeps its speed.
@@ -173,7 +168,11 @@ public final class Trailblazer {
   private @Nullable Drawn drawn;
   private long loggedGeneration = NOT_DRAWN;
   private int loggedRevision;
-  private final MotionTiming timing = new MotionTiming();
+  private MotionTiming timing = new MotionTiming("", 0);
+
+  /** Times the segment being prepared, until it takes over from the one being driven. */
+  private @Nullable MotionTiming nextTiming;
+
   private final MotionPrediction prediction;
   private Pose2d lastPose = Pose2d.kZero;
   private double lastUpdate;
@@ -255,12 +254,23 @@ public final class Trailblazer {
       handOff();
       follower.activate(ready.path());
     }
+    var next = nextTiming;
+    nextTiming = null;
+    timing =
+        next != null && next.segment().equals(blue.id())
+            ? next
+            : new MotionTiming(blue.id(), clock.getAsDouble());
+    logTimings();
     driving = ready;
     drivingAlliance = alliance;
   }
 
   /** Throws away the plans for {@code blue}, on both alliances. */
   public void forget(List<AutoSegment> blue) {
+    var next = nextTiming;
+    if (next != null && blue.stream().anyMatch(segment -> segment.id().equals(next.segment()))) {
+      nextTiming = null;
+    }
     plans
         .entrySet()
         .removeIf(plan -> {
@@ -459,12 +469,14 @@ public final class Trailblazer {
   public Preparation prepare(
       AutoSegment blue, Alliance alliance, Pose2d pose, ChassisSpeeds fieldSpeeds) {
     double now = clock.getAsDouble();
-    if (timing.request(blue.id(), now)) {
-      logTimingRequest();
+    var next = nextTiming;
+    if (next == null || !next.segment().equals(blue.id())) {
+      next = new MotionTiming(blue.id(), now);
+      nextTiming = next;
     }
     plan(blue, alliance, pose, fieldSpeeds);
     if (isReady(blue, alliance, pose)) {
-      mark(MotionTiming.Event.PLAN_READY, now);
+      next.mark(MotionTiming.Event.PLAN_READY, now);
       return Preparation.READY;
     }
     return planFailure(blue, alliance) == null ? Preparation.PLANNING : Preparation.FAILED;
@@ -477,7 +489,7 @@ public final class Trailblazer {
     driving = null;
   }
 
-  /** When each step of the segment asked for last happened. */
+  /** When each step of the segment being driven, or driven last, happened. */
   public MotionTiming timing() {
     return timing;
   }
@@ -508,7 +520,7 @@ public final class Trailblazer {
     if (result.status() == RuntimeStatus.IDLE) {
       prediction.reset();
     } else {
-      time(result, now, pose, measuredFieldSpeeds);
+      timing.observe(follower, now, pose, measuredFieldSpeeds, this::logTiming);
     }
     // Logged only: the follower never sees obstacles.
     keepoutViolation =
@@ -585,7 +597,9 @@ public final class Trailblazer {
 
   private void handOff() {
     if (follower.lastResult().status() != RuntimeStatus.IDLE) {
-      mark(MotionTiming.Event.HANDOFF, clock.getAsDouble());
+      if (timing.mark(MotionTiming.Event.HANDOFF, clock.getAsDouble())) {
+        logTiming(MotionTiming.Event.HANDOFF);
+      }
     }
   }
 
@@ -603,7 +617,7 @@ public final class Trailblazer {
     DogLog.log("Trailblazer3/Clips", new String[0]);
     DogLog.log("Trailblazer3/HeadingOverride", Double.NaN);
     DogLog.log("Trailblazer3/RequestedFieldSpeeds", new ChassisSpeeds());
-    logTimingRequest();
+    logTimings();
     logPrediction(new ChassisSpeeds(), new ChassisSpeeds(), null);
     prediction.reset();
   }
@@ -633,15 +647,9 @@ public final class Trailblazer {
     DogLog.log("Trailblazer3/Timing/" + event, timing.seconds(event), "s");
   }
 
-  private void logTimingRequest() {
+  private void logTimings() {
     DogLog.log("Trailblazer3/Timing/Segment", timing.segment());
     for (var event : MotionTiming.Event.values()) {
-      logTiming(event);
-    }
-  }
-
-  private void mark(MotionTiming.Event event, double now) {
-    if (timing.mark(event, now)) {
       logTiming(event);
     }
   }
@@ -677,31 +685,6 @@ public final class Trailblazer {
                 pose.getRotation().plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * dt)));
       }
       practice.cancel();
-    }
-  }
-
-  private void settle(MotionTiming.Event event, boolean settled, double now) {
-    if (timing.settle(event, settled, now)) {
-      logTiming(event);
-    }
-  }
-
-  /** Records how far the segment being driven has got. */
-  private void time(TickResult result, double now, Pose2d pose, ChassisSpeeds measured) {
-    if (Double.isNaN(timing.seconds(MotionTiming.Event.COMPLETED))) {
-      mark(MotionTiming.Event.FIRST_COMMAND, now);
-      if (MathHelpers.getLinearVelocity(measured) > MOVING_METERS_PER_SECOND
-          || Math.abs(measured.omegaRadiansPerSecond) > MOVING_RADIANS_PER_SECOND) {
-        mark(MotionTiming.Event.FIRST_MOVEMENT, now);
-      }
-      if (follower.finishReached(pose)) {
-        mark(MotionTiming.Event.FINISH_REACHED, now);
-      }
-      settle(MotionTiming.Event.POSITION_SETTLED, follower.positionSettled(pose, measured), now);
-      settle(MotionTiming.Event.HEADING_SETTLED, follower.headingSettled(pose, measured), now);
-    }
-    if (result.status() == RuntimeStatus.AT_GOAL) {
-      mark(MotionTiming.Event.COMPLETED, now);
     }
   }
 

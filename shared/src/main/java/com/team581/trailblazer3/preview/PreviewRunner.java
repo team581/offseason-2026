@@ -432,13 +432,11 @@ public final class PreviewRunner {
             checkCancelled,
             request.startModules());
     sim.applyStartOffsets();
-    Pose2d nominalSegStart = entryPose;
+    // One follower for the whole auto, like the robot: a segment goes on from the last command.
+    var follower = new Follower(profile.config(), DT_SECONDS);
 
     for (int segIdx = firstSegIdx; segIdx <= lastSegIdx; segIdx++) {
       checkCancelled.run();
-      if (segIdx > firstSegIdx) {
-        nominalSegStart = sim.pose;
-      }
       NamedSegment namedSeg = extracted.segments().get(segIdx);
       AutoSegment segment = namedSeg.segment().forAlliance(alliance, FIELD_2026);
       var captured = capturedLines.get(namedSeg.authoredSegment());
@@ -455,16 +453,20 @@ public final class PreviewRunner {
               ? segmentDescriptors.get(segIdx).declarationStartLine()
               : null;
 
-      var follower = new Follower(profile.config(), DT_SECONDS);
-      follower.activate(segment);
-      if (!sim.beginSegment(
-          segment,
-          segIdx,
-          new PreviewSim.SegmentSource(wpLines, segDeclLine),
-          nominalSegStart,
-          follower)) {
+      var source = new PreviewSim.SegmentSource(wpLines, segDeclLine);
+      sim.requestSegment(segment);
+      var driven = sim.plan(segment, source, sim.pose, follower);
+      // With a start offset, also show the path from where the auto expects to start.
+      var drawn =
+          segIdx == firstSegIdx && !sim.pose.equals(entryPose)
+              ? sim.plan(segment, source, entryPose, follower)
+              : driven;
+      if (driven.isEmpty() || drawn.isEmpty()) {
         break;
       }
+      follower.activate(driven.orElseThrow());
+      sim.beginSegment(
+          segment, segIdx, source, driven.orElseThrow(), drawn.orElseThrow(), follower);
       while (sim.segmentElapsed() <= MAX_SEGMENT_SIM_SECONDS) {
         TickResult tick = sim.tick(segment.id(), segIdx);
         if (follower.atGoal()) {
@@ -699,14 +701,16 @@ public final class PreviewRunner {
         sim.diagnostics,
         sim.appliedDisturbances,
         sim.replannedPaths,
-        sim.relatchCount,
+        // Paths are never rebuilt partway.
+        0,
         PreviewSchema.round6(resolvedMinClearance),
         PreviewSchema.round6(sim.maxCrossTrackErrorMeters),
         sim.stateSpans,
         fieldName,
         align,
         sim.moduleAuditFailures,
-        sim.clips);
+        sim.clips,
+        sim.motion());
   }
 
   static WaypointEntry buildWaypointEntry(

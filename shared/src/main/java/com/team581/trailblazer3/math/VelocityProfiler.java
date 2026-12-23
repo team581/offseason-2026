@@ -20,6 +20,7 @@ final class VelocityProfiler {
     private PathBuilder.Path fixedPath;
     private DrivetrainLimits fixedLimits;
     private @Nullable HeadingSchedule fixedSchedule;
+    private double fixedSpacing;
     private double[] fixedNodes = new double[0];
     private double[] headingBudgets = new double[0];
     private double[] rawNodes = new double[256];
@@ -45,7 +46,7 @@ final class VelocityProfiler {
     // Pre-computes the fixed path grid and heading budget buffers off the active enable tick.
     public void prepare(
         PathBuilder.Path path, @Nullable HeadingSchedule schedule, DrivetrainLimits limits) {
-      prepareFixedNodes(path, schedule, limits);
+      prepareFixedNodes(path, schedule, limits, NODE_SPACING);
     }
 
     private void applyHeadingBudgets(
@@ -91,13 +92,17 @@ final class VelocityProfiler {
     }
 
     private void prepareFixedNodes(
-        PathBuilder.Path path, @Nullable HeadingSchedule schedule, DrivetrainLimits limits) {
+        PathBuilder.Path path,
+        @Nullable HeadingSchedule schedule,
+        DrivetrainLimits limits,
+        double spacing) {
       if (Objects.equals(path, fixedPath)
           && Objects.equals(limits, fixedLimits)
-          && Objects.equals(schedule, fixedSchedule)) {
+          && Objects.equals(schedule, fixedSchedule)
+          && spacing == fixedSpacing) {
         return;
       }
-      int intervals = (int) Math.ceil(path.length() / 0.05);
+      int intervals = (int) Math.ceil(path.length() / spacing);
       int count = intervals + 1 + path.pieces().size() + path.anchors().size();
       if (schedule != null) {
         count += schedule.nodeCount();
@@ -123,6 +128,7 @@ final class VelocityProfiler {
       fixedPath = path;
       fixedLimits = limits;
       fixedSchedule = schedule;
+      fixedSpacing = spacing;
       fixedNodes = nodes;
       headingBudgets = new double[schedule == null ? 0 : count * HEADING_BUDGET_WIDTH];
       Arrays.fill(headingBudgets, Double.NaN);
@@ -159,6 +165,12 @@ final class VelocityProfiler {
       return u[i];
     }
   }
+
+  /** Farthest apart that two nodes can be, in meters. */
+  private static final double NODE_SPACING = 0.05;
+
+  /** Fewest intervals when timing a whole path, so one of a few millimeters still gets timed. */
+  private static final int WHOLE_PATH_INTERVALS = 16;
 
   /** The highest speed² at node {@code i + 1} reachable from node {@code i}. */
   private static double accelerate(Workspace w, DrivetrainLimits limits, int i, double ds) {
@@ -456,7 +468,7 @@ final class VelocityProfiler {
           0, overspeed, overspeed ? LimitingFactor.INFEASIBLE : LimitingFactor.GOAL_DECELERATION);
     }
     checkArgument(path.length() <= 100, "Path exceeds profile capacity");
-    workspace.prepareFixedNodes(path, headingSchedule, limits);
+    workspace.prepareFixedNodes(path, headingSchedule, limits, NODE_SPACING);
     int n = workspace.selectNodes(measured, barrier);
     double[] s = workspace.rawNodes;
     if (n < 2) {
@@ -531,7 +543,8 @@ final class VelocityProfiler {
     if (path.length() <= 1e-9) {
       return 0;
     }
-    workspace.prepareFixedNodes(path, schedule, limits);
+    workspace.prepareFixedNodes(
+        path, schedule, limits, Math.min(NODE_SPACING, path.length() / WHOLE_PATH_INTERVALS));
     int n = workspace.selectNodes(0, path.length());
     if (n < 2) {
       return 0;

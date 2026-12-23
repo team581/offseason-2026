@@ -1,14 +1,20 @@
 package com.team581.trailblazer3.preview;
 
+import static java.util.Objects.requireNonNull;
+
 import com.google.common.collect.ImmutableList;
+import com.team581.math.MathHelpers;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Goal;
+import com.team581.trailblazer3.MotionPrediction;
+import com.team581.trailblazer3.MotionTiming;
 import com.team581.trailblazer3.TickResult;
 import com.team581.trailblazer3.TickResult.LimitingFactor;
 import com.team581.trailblazer3.field.FieldClearance;
 import com.team581.trailblazer3.field.PathClipCheck;
 import com.team581.trailblazer3.math.DrivetrainLimits;
 import com.team581.trailblazer3.math.Follower;
+import com.team581.trailblazer3.math.Follower.PlannedPath;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.PreviewRunner.RobotProfile;
 import com.team581.trailblazer3.preview.PreviewSchema.AppliedDisturbanceEntry;
@@ -17,10 +23,12 @@ import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DisturbanceEvent;
 import com.team581.trailblazer3.preview.PreviewSchema.HeadingArrivalEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.MathPieceEntry;
+import com.team581.trailblazer3.preview.PreviewSchema.MotionEntry;
+import com.team581.trailblazer3.preview.PreviewSchema.MotionSample;
 import com.team581.trailblazer3.preview.PreviewSchema.PassedMarkerEntry;
-import com.team581.trailblazer3.preview.PreviewSchema.PoseEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.ReplannedPathEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.SampledMathPose;
+import com.team581.trailblazer3.preview.PreviewSchema.SegmentTimingEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.StateSpanEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.TrajectorySample;
 import com.team581.trailblazer3.preview.PreviewSchema.WaypointEntry;
@@ -31,11 +39,13 @@ import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -57,7 +67,11 @@ final class PreviewSim {
     final double[] closestPass;
     final Set<Enum<?>> recordedMarkers = new LinkedHashSet<>();
     final Set<String> seenDiagnostics = new LinkedHashSet<>();
-    long lastRecordedGeneration;
+    final MotionTiming timing;
+    double plannedSeconds = Double.NaN;
+    double expectedSeconds = Double.NaN;
+    double expectedEndSpeed = Double.NaN;
+    double endSpeed = Double.NaN;
     double elapsed;
     final long simStartNs = System.nanoTime();
 
@@ -66,7 +80,9 @@ final class PreviewSim {
         int index,
         SegmentSource source,
         PathBuilder.Path path,
-        Follower follower) {
+        Follower follower,
+        MotionTiming timing) {
+      this.timing = timing;
       this.segment = segment;
       this.index = index;
       this.source = source;
@@ -79,7 +95,6 @@ final class PreviewSim {
         closestPass[g] =
             pose.getTranslation().getDistance(segment.goals().get(g).pose().getTranslation());
       }
-      lastRecordedGeneration = follower.pathGeneration();
     }
 
     @Nullable Integer goalLine(int goalIndex) {
@@ -141,18 +156,39 @@ final class PreviewSim {
           0.0,
           "");
 
+  private static @Nullable Double optional(double seconds) {
+    return Double.isNaN(seconds) ? null : PreviewSchema.round6(seconds);
+  }
+
   private static Translation2d resolveVector(double x, double y, String frame, Rotation2d heading) {
     var vec = new Translation2d(x, y);
     return "ROBOT".equalsIgnoreCase(frame) ? vec.rotateBy(heading) : vec;
+  }
+
+  private static MotionSample sample(
+      String segmentId,
+      double seconds,
+      Pose2d pose,
+      ChassisSpeeds speeds,
+      @Nullable Double progress) {
+    return new MotionSample(
+        segmentId,
+        PreviewSchema.round6(seconds),
+        PreviewSchema.round6(pose.getX()),
+        PreviewSchema.round6(pose.getY()),
+        PreviewSchema.round6(pose.getRotation().getRadians()),
+        PreviewSchema.round6(Math.hypot(speeds.vxMetersPerSecond, speeds.vyMetersPerSecond)),
+        PreviewSchema.round6(speeds.omegaRadiansPerSecond),
+        progress == null ? null : PreviewSchema.round6(progress));
   }
 
   final RobotProfile profile;
   final FieldClearance clearance;
   final double dt;
   private final boolean recording;
+
   private final Runnable checkCancelled;
   private final SwervePlant plant;
-
   private final List<WaypointSpan> waypointSpans;
   final List<DiagnosticEntry> diagnostics;
   private final List<DisturbanceEvent> disturbances;
@@ -162,9 +198,9 @@ final class PreviewSim {
   private final double[] pushFieldDx;
   private final double[] pushFieldDy;
   private final double[] pushFieldDThetaDeg;
+
   private final double[] pushFieldDvx;
   private final double[] pushFieldDvy;
-
   private final double[] pushFieldDOmegaDeg;
   final List<AppliedDisturbanceEntry> appliedDisturbances = new ArrayList<>();
   final List<ReplannedPathEntry> replannedPaths = new ArrayList<>();
@@ -177,26 +213,33 @@ final class PreviewSim {
   final List<HeadingArrivalEntry> headingArrivals = new ArrayList<>();
   final List<StateSpanEntry> stateSpans = new ArrayList<>();
   final List<ClipEntry> clips = new ArrayList<>();
+  private final List<MotionSample> referenceMotion = new ArrayList<>();
+  private final List<MotionSample> expectedMotion = new ArrayList<>();
+  private final List<MotionSample> liveMotion = new ArrayList<>();
+  private final List<SegmentTimingEntry> timings = new ArrayList<>();
+  private @Nullable MotionTiming nextTiming;
+  private final MotionPrediction prediction;
+  private final ModuleStart moduleStart;
   private final List<PlannedClip> plannedClips = new ArrayList<>();
   private final List<Contact> contacts = new ArrayList<>();
   private final Map<Integer, Contact> openContacts = new HashMap<>();
   final EnumMap<LimitingFactor, Integer> limiterCounts = new EnumMap<>(LimitingFactor.class);
-  int relatchCount;
   int moduleAuditFailures;
   double minClearanceMeters = Double.POSITIVE_INFINITY;
   double maxCrossTrackErrorMeters;
   double minSlowdownRatio = 1.0;
+
   double cumulativeLength;
   double planMs;
-
   double simMs;
   double simTime;
   Pose2d pose;
   ChassisSpeeds speeds = new ChassisSpeeds();
-  private boolean hadStartOffset;
   private int globalWaypointIndex;
   private @Nullable ActiveSegment active;
+
   private int segmentsBegun;
+
   private String state = "";
 
   private double stateStart;
@@ -227,6 +270,8 @@ final class PreviewSim {
         recording ? SourceSpanAnalyzer.waypointSpans(sourceText) : ImmutableList.of();
     // Trailblazer plans and follows with profile.config(); the robot moves like simConfig.
     plant = new SwervePlant(profile.simConfig(), dt);
+    prediction = new MotionPrediction(profile.config(), dt);
+    this.moduleStart = moduleStart;
     plant.seed(moduleStart);
     speeds = plant.fieldSpeeds(start.getRotation());
     int n = this.disturbances.size();
@@ -432,19 +477,22 @@ final class PreviewSim {
     }
   }
 
+  private double obstacleClearance(int obstacle, Pose2d at) {
+    double cos = at.getRotation().getCos();
+    double sin = at.getRotation().getSin();
+    return obstacle == PathClipCheck.FIELD_WALL
+        ? clearance.wallClearance(at.getX(), at.getY(), cos, sin)
+        : clearance.keepoutClearance(obstacle, at.getX(), at.getY(), cos, sin);
+  }
+
   private String obstacleId(int obstacle) {
     return obstacle == PathClipCheck.FIELD_WALL ? "field-wall" : clearance.name(obstacle);
   }
 
   /** Tracks simulated contact with each obstacle, one stretch at a time. */
   private void recordContacts(String segmentId, double progress, @Nullable Integer line) {
-    double cos = pose.getRotation().getCos();
-    double sin = pose.getRotation().getSin();
     for (int k = PathClipCheck.FIELD_WALL; k < clearance.keepouts().size(); k++) {
-      double c =
-          k == PathClipCheck.FIELD_WALL
-              ? clearance.wallClearance(pose.getX(), pose.getY(), cos, sin)
-              : clearance.keepoutClearance(k, pose.getX(), pose.getY(), cos, sin);
+      double c = obstacleClearance(k, pose);
       var open = openContacts.get(k);
       if (c < 0) {
         if (open == null) {
@@ -460,6 +508,42 @@ final class PreviewSim {
         contacts.add(openContacts.remove(k));
       }
     }
+  }
+
+  /** The plan's timing and what the robot is expected to do with it, from right now. */
+  private void recordExpectations(ActiveSegment current, PlannedPath driven) {
+    String id = current.segment.id();
+    for (var moment : driven.reference().samples()) {
+      referenceMotion.add(
+          sample(
+              id,
+              simTime + moment.seconds(),
+              moment.pose(),
+              new ChassisSpeeds(moment.speed(), 0, moment.omega()),
+              cumulativeLength + moment.progress()));
+    }
+    var forecast =
+        MotionForecast.run(
+            profile.config(),
+            dt,
+            driven,
+            pose,
+            plant.snapshot(simTime),
+            current.follower.lastCommand().orElse(speeds));
+    for (var moment : forecast.moments()) {
+      expectedMotion.add(
+          sample(
+              id,
+              simTime + moment.seconds(),
+              moment.pose(),
+              moment.speeds(),
+              cumulativeLength + moment.progress()));
+    }
+    warnOfExpectedContacts(current, driven, forecast);
+    current.plannedSeconds = driven.reference().seconds();
+    current.expectedSeconds = forecast.finished() ? forecast.last().seconds() : Double.NaN;
+    current.expectedEndSpeed =
+        forecast.finished() ? MathHelpers.getLinearVelocity(forecast.last().speeds()) : Double.NaN;
   }
 
   private void recordPush(String id, double start, double end, int d) {
@@ -482,8 +566,48 @@ final class PreviewSim {
             PreviewSchema.round6(pushFieldDOmegaDeg[d])));
   }
 
+  private @Nullable Double seconds(ActiveSegment segment, MotionTiming.Event event) {
+    return optional(segment.timing.seconds(event));
+  }
+
+  /** Warns when the expected motion leaves a clear path far enough to touch something. */
+  private void warnOfExpectedContacts(
+      ActiveSegment current, PlannedPath driven, MotionForecast.Forecast forecast) {
+    var known = new LinkedHashSet<Integer>();
+    driven.clips(clearance).forEach(clip -> known.add(clip.obstacle()));
+    for (var moment : forecast.moments()) {
+      var at = moment.pose();
+      double cos = at.getRotation().getCos();
+      double sin = at.getRotation().getSin();
+      if (clearance.clearance(at.getX(), at.getY(), cos, sin) >= 0) {
+        continue;
+      }
+      for (int k = PathClipCheck.FIELD_WALL; k < clearance.keepouts().size(); k++) {
+        if (obstacleClearance(k, at) >= 0 || !known.add(k)) {
+          continue;
+        }
+        double time = simTime + moment.seconds();
+        diagnostics.add(
+            new DiagnosticEntry(
+                "WARNING",
+                "EXPECTED_CONTACT",
+                "Expected to touch %s @ %.2fs".formatted(obstacleId(k).replace('-', ' '), time),
+                current.segment.id(),
+                null,
+                PreviewSchema.round6(time),
+                current.source.declarationLine()));
+      }
+    }
+  }
+
   /** Moves the plant one loop toward {@code command}, then applies pushes and advances time. */
   void advance(ChassisSpeeds command) {
+    if (recording && active != null) {
+      prediction.observe(simTime, pose, speeds, plant.snapshot(simTime), command);
+      double ahead = MotionPrediction.HORIZON_LOOPS * dt;
+      liveMotion.add(
+          sample(active.segment.id(), simTime + ahead, prediction.predictedPose(), command, null));
+    }
     plant.step(command, pose.getRotation());
     speeds = plant.fieldSpeeds(pose.getRotation());
     pose =
@@ -509,7 +633,6 @@ final class PreviewSim {
       }
       eventStarted[d] = true;
       eventFinished[d] = true;
-      hadStartOffset = true;
       Pose2d before = pose;
       Translation2d deltaPos =
           resolveVector(ev.dxMeters(), ev.dyMeters(), ev.frame(), before.getRotation());
@@ -547,33 +670,39 @@ final class PreviewSim {
   }
 
   /**
-   * Records the planned path of a segment {@code follower} just installed from {@code pathStart}.
+   * Starts driving a segment.
    *
-   * @return false if the path could not be built (a PATH_BUILD_ERROR diagnostic is recorded)
+   * @param driven the path the robot follows
+   * @param drawn the path to show: {@code driven}, or the one from where the robot was meant to
+   *     start when it starts somewhere else
    */
-  boolean beginSegment(
-      AutoSegment segment, int index, SegmentSource source, Pose2d pathStart, Follower follower) {
-    long planStart = System.nanoTime();
-    Follower.PlannedPath planned;
-    try {
-      planned = follower.plan(segment, pathStart);
-    } catch (RuntimeException ex) {
-      diagnostics.add(
-          new DiagnosticEntry(
-              "ERROR",
-              "PATH_BUILD_ERROR",
-              ex.getMessage() != null ? ex.getMessage() : "PathBuilder failed",
+  void beginSegment(
+      AutoSegment segment,
+      int index,
+      SegmentSource source,
+      PlannedPath driven,
+      PlannedPath drawn,
+      Follower follower) {
+    long drawStart = System.nanoTime();
+    var planned = drawn;
+    if (!driven.equals(drawn) && recording) {
+      replannedPaths.add(
+          new ReplannedPathEntry(
               segment.id(),
-              null,
-              null,
-              source.declarationLine()));
-      return false;
+              follower.pathGeneration(),
+              PreviewSchema.round6(simTime),
+              Arrays.stream(driven.sampledPoses()).map(PreviewRunner::toPoseEntry).toList()));
     }
     var builtPath = planned.path();
-    active = new ActiveSegment(segment, index, source, builtPath, follower);
+    requestSegment(segment);
+    active =
+        new ActiveSegment(segment, index, source, builtPath, follower, requireNonNull(nextTiming));
+    nextTiming = null;
+    active.timing.mark(MotionTiming.Event.PLAN_READY, simTime);
     if (!recording) {
-      return true;
+      return;
     }
+    recordExpectations(active, driven);
     for (var clip : planned.clips(clearance)) {
       plannedClips.add(
           new PlannedClip(segment.id(), cumulativeLength, clip, active.goalLine(clip.goalIndex())));
@@ -638,8 +767,7 @@ final class PreviewSim {
               PreviewSchema.round6(builtPath.curvatureAt(localS))));
     }
     segmentsBegun++;
-    planMs += (System.nanoTime() - planStart) / 1_000_000.0;
-    return true;
+    planMs += (System.nanoTime() - drawStart) / 1_000_000.0;
   }
 
   /** Finishes the active segment: timeout warning, open pushes, heading arrivals, and waypoints. */
@@ -651,6 +779,7 @@ final class PreviewSim {
     active = null;
     String segId = current.segment.id();
     closeContacts();
+    prediction.reset();
     if (!disturbances.isEmpty() && !current.follower.atGoal()) {
       diagnostics.add(
           new DiagnosticEntry(
@@ -672,6 +801,23 @@ final class PreviewSim {
     if (!recording) {
       return;
     }
+    timings.add(
+        new SegmentTimingEntry(
+            segId,
+            PreviewSchema.round6(current.timing.requestedAt()),
+            seconds(current, MotionTiming.Event.PLAN_READY),
+            seconds(current, MotionTiming.Event.FIRST_COMMAND),
+            seconds(current, MotionTiming.Event.FIRST_MOVEMENT),
+            seconds(current, MotionTiming.Event.FINISH_REACHED),
+            seconds(current, MotionTiming.Event.POSITION_SETTLED),
+            seconds(current, MotionTiming.Event.HEADING_SETTLED),
+            seconds(current, MotionTiming.Event.COMPLETED),
+            PreviewSchema.round6(current.plannedSeconds),
+            optional(current.expectedSeconds),
+            PreviewSchema.round6(
+                current.segment.goals().get(current.segment.goals().size() - 1).passSpeed()),
+            optional(current.expectedEndSpeed),
+            optional(current.endSpeed)));
 
     for (Follower.HeadingArrival arrival : current.follower.headingArrivals()) {
       headingArrivals.add(
@@ -729,6 +875,46 @@ final class PreviewSim {
     return !disturbances.isEmpty();
   }
 
+  /** Everything predicted, next to what happened. */
+  MotionEntry motion() {
+    return new MotionEntry(
+        moduleStart.preset(),
+        !moduleStart.preset().equals("CUSTOM"),
+        referenceMotion,
+        expectedMotion,
+        liveMotion,
+        timings);
+  }
+
+  /** Plans {@code segment}, or records why it can't be planned. */
+  Optional<PlannedPath> plan(
+      AutoSegment segment, SegmentSource source, Pose2d pathStart, Follower follower) {
+    long planStart = System.nanoTime();
+    try {
+      return Optional.of(follower.plan(segment, pathStart));
+    } catch (RuntimeException ex) {
+      diagnostics.add(
+          new DiagnosticEntry(
+              "ERROR",
+              "PATH_BUILD_ERROR",
+              ex.getMessage() != null ? ex.getMessage() : "PathBuilder failed",
+              segment.id(),
+              null,
+              null,
+              source.declarationLine()));
+      return Optional.empty();
+    } finally {
+      planMs += (System.nanoTime() - planStart) / 1_000_000.0;
+    }
+  }
+
+  /** Starts timing {@code segment}, when something first asks for it. */
+  void requestSegment(AutoSegment segment) {
+    if (nextTiming == null || !nextTiming.segment().equals(segment.id())) {
+      nextTiming = new MotionTiming(segment.id(), simTime);
+    }
+  }
+
   /** Seconds since the active segment began, or 0 if there is none. */
   double segmentElapsed() {
     return active != null ? active.elapsed : 0.0;
@@ -764,23 +950,11 @@ final class PreviewSim {
     String segId = current != null ? current.segment.id() : idleSegmentId;
     int segIdx = current != null ? current.index : idleSegmentIndex;
     long gen = tick.geometryGeneration();
-    if (current != null && gen > current.lastRecordedGeneration) {
-      if (current.lastRecordedGeneration >= 1
-          || (current.lastRecordedGeneration <= 0 && segmentsBegun <= 1 && hadStartOffset)) {
-        if (current.lastRecordedGeneration >= 1) {
-          relatchCount++;
-        }
-        if (recording) {
-          Pose2d[] replanSamples = current.follower.sampledPathPoses(0.10);
-          List<PoseEntry> replanPoseEntries = new ArrayList<>(replanSamples.length);
-          for (Pose2d rp : replanSamples) {
-            replanPoseEntries.add(PreviewRunner.toPoseEntry(rp));
-          }
-          replannedPaths.add(
-              new ReplannedPathEntry(segId, gen, PreviewSchema.round6(simTime), replanPoseEntries));
-        }
+    if (current != null) {
+      current.timing.observe(current.follower, simTime, pose, speeds, event -> {});
+      if (Double.isNaN(current.endSpeed) && current.follower.atGoal()) {
+        current.endSpeed = MathHelpers.getLinearVelocity(speeds);
       }
-      current.lastRecordedGeneration = gen;
     }
     if (!recording) {
       return tick;

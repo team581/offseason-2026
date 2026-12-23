@@ -96,6 +96,7 @@ final class TrailblazerRuntimeTest {
     assertThat(background).hasSize(1);
     runBackground();
     assertThat(prepare(DRIVE)).isEqualTo(Preparation.READY);
+    trailblazer.drive(DRIVE, Alliance.Blue);
     assertThat(trailblazer.timing().seconds(Event.PLAN_READY)).isCloseTo(1.0, within(1e-6));
   }
 
@@ -123,12 +124,12 @@ final class TrailblazerRuntimeTest {
 
   @Test
   void timesASegmentFromWhenItWasAskedFor() {
-    var timing = trailblazer.timing();
     prepare(DRIVE);
     time += 0.1;
     runBackground();
     assertThat(prepare(DRIVE)).isEqualTo(Preparation.READY);
     trailblazer.drive(DRIVE, Alliance.Blue);
+    var timing = trailblazer.timing();
     for (int i = 0; i < 200 && !trailblazer.atGoal(); i++) {
       step(null);
     }
@@ -143,9 +144,19 @@ final class TrailblazerRuntimeTest {
     assertThat(timing.seconds(Event.COMPLETED)).isBetween(settled, settled + 0.2);
     assertThat(timing.seconds(Event.HANDOFF)).isNaN();
     double completed = timing.seconds(Event.COMPLETED);
+    // Asking for the next segment doesn't disturb this one's times.
     time += 0.5;
+    var back = Trailblazer.segment("back").point(START).build();
+    prepare(back);
+    assertThat(trailblazer.timing()).isSameAs(timing);
     trailblazer.stop();
     assertThat(timing.seconds(Event.HANDOFF)).isGreaterThan(completed + 0.4);
+    time += 0.1;
+    runBackground();
+    assertThat(prepare(back)).isEqualTo(Preparation.READY);
+    trailblazer.drive(back, Alliance.Blue);
+    assertThat(trailblazer.timing().segment()).isEqualTo("back");
+    assertThat(trailblazer.timing().seconds(Event.PLAN_READY)).isCloseTo(0.1, within(1e-6));
   }
 
   @Test

@@ -272,6 +272,56 @@ public final class PreviewSchema {
     }
   }
 
+  /**
+   * What was meant to happen over time, next to what {@link PreviewResult#trajectory} says did.
+   *
+   * @param wheelStart where the wheels pointed when the preview started, as a {@link ModuleStart}
+   *     preset
+   * @param wheelsAssumed whether that is a guess: true unless the angles were given
+   * @param reference the plan's own timing for a drive that responds at once, including turns in
+   *     place
+   * @param expected where the robot was expected to be, predicted when each segment started and
+   *     never updated
+   * @param live where the robot was expected to be at each time, predicted a few loops before
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record MotionEntry(
+      String wheelStart,
+      boolean wheelsAssumed,
+      List<MotionSample> reference,
+      List<MotionSample> expected,
+      List<MotionSample> live,
+      List<SegmentTimingEntry> timings) {
+    public MotionEntry {
+      requireNonNull(wheelStart);
+      reference = List.copyOf(reference);
+      expected = List.copyOf(expected);
+      live = List.copyOf(live);
+      timings = List.copyOf(timings);
+    }
+  }
+
+  /**
+   * One moment of a plan or prediction.
+   *
+   * @param progressMeters distance along the auto's path, like {@link
+   *     TrajectorySample#progressMeters}, or null for live predictions
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record MotionSample(
+      String segmentId,
+      double timestampSeconds,
+      double x,
+      double y,
+      double headingRadians,
+      double speedMetersPerSec,
+      double omegaRadiansPerSec,
+      @Nullable Double progressMeters) {
+    public MotionSample {
+      requireNonNull(segmentId);
+    }
+  }
+
   /** Recorded passage of an authored goal marker during closed-loop simulation. */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record PassedMarkerEntry(
@@ -333,7 +383,8 @@ public final class PreviewSchema {
       String field,
       @Nullable AlignSummary align,
       int moduleAuditFailures,
-      List<ClipEntry> clips) {
+      List<ClipEntry> clips,
+      @Nullable MotionEntry motion) {
     public PreviewResult {
       checkArgument(
           schemaVersion == SCHEMA_VERSION,
@@ -453,6 +504,40 @@ public final class PreviewSchema {
           declarationEndLine,
           relatedSpans,
           segmentLimits);
+    }
+  }
+
+  /**
+   * When each step of a segment happened, in seconds after it was requested, or null if it did not.
+   * Mirrors {@link com.team581.trailblazer3.MotionTiming}.
+   *
+   * @param requestedAtSeconds when it was requested, on the preview's clock
+   * @param plannedSeconds how long the plan itself takes, without settling
+   * @param expectedSeconds how long the segment was expected to take once it started driving, or
+   *     null if it was not expected to finish
+   * @param requestedEndSpeed the speed asked for at the last point, in m/s; 0 to stop there
+   * @param expectedEndSpeed how fast the robot was expected to finish, or null if it was not
+   *     expected to
+   * @param endSpeed how fast it did finish, or null if it did not
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record SegmentTimingEntry(
+      String segmentId,
+      double requestedAtSeconds,
+      @Nullable Double planReadySeconds,
+      @Nullable Double firstCommandSeconds,
+      @Nullable Double firstMovementSeconds,
+      @Nullable Double finishReachedSeconds,
+      @Nullable Double positionSettledSeconds,
+      @Nullable Double headingSettledSeconds,
+      @Nullable Double completedSeconds,
+      double plannedSeconds,
+      @Nullable Double expectedSeconds,
+      double requestedEndSpeed,
+      @Nullable Double expectedEndSpeed,
+      @Nullable Double endSpeed) {
+    public SegmentTimingEntry {
+      requireNonNull(segmentId);
     }
   }
 
@@ -581,6 +666,7 @@ public final class PreviewSchema {
     }
   }
 
+  /** Rounds a finite double to 6 decimal places for deterministic cross-runner output. */
   public static double round6(double value) {
     if (!Double.isFinite(value)) {
       return 0.0;
@@ -588,7 +674,6 @@ public final class PreviewSchema {
     return Math.round(value * 1_000_000.0) / 1_000_000.0;
   }
 
-  /** Rounds a finite double to 6 decimal places for deterministic cross-runner output. */
   /** {@link #round6} of each value, as a list for the JSON result. */
   public static List<Double> round6List(double[] values) {
     var out = new ArrayList<Double>(values.length);

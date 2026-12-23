@@ -148,6 +148,7 @@ final class LiveStartPreview {
       if (isActive(segment)) {
         return;
       }
+      sim.requestSegment(segment);
       var pose = sim.pose;
       var existing = prepared.get(segment);
       boolean stale =
@@ -189,7 +190,13 @@ final class LiveStartPreview {
           new PreviewSim.SegmentSource(
               capturedLines.getOrDefault(authored.get(segment), ImmutableList.of()),
               declarationLine);
-      sim.beginSegment(segment, segments.indexOf(segment), source, pose, follower);
+      sim.beginSegment(
+          segment,
+          segments.indexOf(segment),
+          source,
+          plan.orElseThrow(),
+          plan.orElseThrow(),
+          follower);
     }
 
     private boolean isActive(AutoSegment segment) {

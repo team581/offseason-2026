@@ -1,5 +1,7 @@
 package com.team581.trailblazer3.preview;
 
+import com.google.common.primitives.ImmutableDoubleArray;
+import com.team581.trailblazer3.ModuleSnapshot;
 import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.trailblazer3.math.DrivetrainLimits;
 import edu.wpi.first.math.MathUtil;
@@ -174,6 +176,17 @@ final class SwervePlant {
       speed[i] = start.speed(i);
     }
     refit();
+  }
+
+  /** The wheels as the robot would measure them. */
+  ModuleSnapshot snapshot(double timeSeconds) {
+    return new ModuleSnapshot(
+        timeSeconds,
+        ImmutableDoubleArray.copyOf(angle),
+        ImmutableDoubleArray.copyOf(speed),
+        vx,
+        vy,
+        omega);
   }
 
   /** Writes each module's {@code [angle, speed]} into {@code out}. */
