@@ -7,61 +7,65 @@ import edu.wpi.first.math.MathUtil;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Continuous heading reference indexed by arc length along the unchanged translation curve. */
+/**
+ * The heading at every distance along a path: a smooth curve through each goal's heading. Two
+ * headings at the same distance make a jump, which the robot turns through in place.
+ */
 public final class HeadingSchedule {
+  /** Where along the path goal {@code goal}'s heading is reached. */
+  public record Anchor(int goal, double progress, double angle, HeadingPlan plan) {}
+
   public record Sample(double angle, double slope, double curvature) {}
 
-  private record Anchor(double progress, double angle, double tolerance, TurnDirection direction) {}
+  /** A directed turn that starts this close to its heading is already done. */
+  private static final double ALREADY_THERE_RADIANS = Math.toRadians(2);
 
-  public static boolean applies(Goal goal) {
-    return goal.heading() != null && goal.heading().target() instanceof HeadingPlan.Target.Fixed;
+  /** Anchors closer together than this share one distance: the robot turns there in place. */
+  private static final double SAME_PLACE_METERS = 1e-6;
+
+  /**
+   * Builds the schedule for a robot facing {@code initialAngle} at the start of {@code path}. Field
+   * obstacles never change it; {@link com.team581.trailblazer3.field.PathClipCheck} reports where
+   * it touches one.
+   */
+  public static HeadingSchedule build(
+      PathBuilder.Path path, List<Goal> goals, double initialAngle) {
+    return build(path, goals, 0, initialAngle);
   }
 
   /**
-   * Builds one schedule for each consecutive run of fixed headings. Field obstacles never change
-   * it; {@link com.team581.trailblazer3.field.PathClipCheck} reports where it touches one.
+   * Builds the schedule for the rest of {@code path} from {@code from}, facing {@code initialAngle}
+   * there. Headings whose anchors are already behind are finished and don't turn the robot back.
    */
-  public static List<HeadingSchedule> build(
-      PathBuilder.Path path, List<Goal> goals, double initialAngle) {
-    var sections = new ArrayList<HeadingSchedule>();
+  public static HeadingSchedule build(
+      PathBuilder.Path path, List<Goal> goals, double from, double initialAngle) {
     var anchors = new ArrayList<Anchor>();
-    double from = 0;
-    double initial = initialAngle;
-    double angle = initial;
+    double terminal = path.anchors().get(goals.size() - 1);
     double previous = 0;
+    double angle = initialAngle;
     for (int i = 0; i < goals.size(); i++) {
       var goal = goals.get(i);
-      var frame = goal.heading();
-      if (frame == null) {
+      var plan = goal.heading();
+      if (plan == null) {
         continue;
       }
-      double anchor =
-          MathUtil.clamp(path.anchors().get(i) + frame.offsetMeters(), previous, path.length());
-      if (applies(goal) && anchor > Math.max(from, previous) + 1e-6) {
-        var fixed = (HeadingPlan.Target.Fixed) frame.target();
-        angle += turnDelta(angle, fixed.angle().getRadians(), frame.direction());
-        anchors.add(new Anchor(anchor, angle, frame.toleranceRadians(), frame.direction()));
-      } else {
-        addSection(sections, from, initial, anchors);
-        anchors.clear();
-        from = anchor;
-        if (frame.target() instanceof HeadingPlan.Target.Fixed fixed) {
-          angle += turnDelta(angle, fixed.angle().getRadians(), frame.direction());
-        } else if (frame.target() instanceof HeadingPlan.Target.Travel) {
-          angle +=
-              turnDelta(
-                  angle, path.sample(anchor).tangent().getAngle().getRadians(), frame.direction());
-        }
-        initial = angle;
+      double progress =
+          MathUtil.clamp(path.anchors().get(i) + plan.offsetMeters(), previous, terminal);
+      previous = progress;
+      if (progress < from && i < goals.size() - 1) {
+        continue;
       }
-      previous = anchor;
+      angle += turnDelta(angle, goal.pose().getRotation().getRadians(), plan.direction());
+      anchors.add(new Anchor(i, Math.max(from, progress), angle, plan));
     }
-    addSection(sections, from, initial, anchors);
-    return List.copyOf(sections);
+    return new HeadingSchedule(from, initialAngle, anchors);
   }
 
   public static double turnDelta(double from, double target, TurnDirection direction) {
     double diff = MathUtil.angleModulus(target - from);
+    if (Math.abs(diff) <= ALREADY_THERE_RADIANS) {
+      return diff;
+    }
     if (direction == TurnDirection.CW && diff > 0) {
       return diff - 2 * Math.PI;
     }
@@ -71,20 +75,20 @@ public final class HeadingSchedule {
     return diff;
   }
 
-  private static void addSection(
-      List<HeadingSchedule> sections, double from, double initial, List<Anchor> anchors) {
-    if (!anchors.isEmpty()) {
-      sections.add(new HeadingSchedule(from, initial, anchors));
-    }
-  }
-
+  private final List<Anchor> anchors;
   private final double[] s;
-
   private final double[] angle;
   private final double[] slope;
   private final boolean[] holdAfter;
+  private final double startShare;
 
   private HeadingSchedule(double start, double initial, List<Anchor> anchors) {
+    this(start, initial, anchors, 0);
+  }
+
+  private HeadingSchedule(double start, double initial, List<Anchor> anchors, double startShare) {
+    this.startShare = startShare;
+    this.anchors = List.copyOf(anchors);
     s = new double[anchors.size() + 1];
     angle = new double[s.length];
     slope = new double[s.length];
@@ -93,7 +97,7 @@ public final class HeadingSchedule {
     angle[0] = initial;
     for (int i = 1; i < s.length; i++) {
       var anchor = anchors.get(i - 1);
-      s[i] = anchor.progress();
+      s[i] = anchor.progress() - s[i - 1] <= SAME_PLACE_METERS ? s[i - 1] : anchor.progress();
       angle[i] = anchor.angle();
       // Compare the authored angles before smoothing moves them within their tolerances.
       holdAfter[i] = i < anchors.size() && Math.abs(anchor.angle() - anchors.get(i).angle()) < 1e-9;
@@ -103,9 +107,10 @@ public final class HeadingSchedule {
       for (int i = s.length - 2; i > 0; i--) {
         var anchor = anchors.get(i - 1);
         var next = anchors.get(i);
-        if ((i == 1 && Math.abs(anchor.angle() - initial) < 1e-9)
-            || anchor.direction() != TurnDirection.SHORTEST
-            || next.direction() != TurnDirection.SHORTEST) {
+        if (isJump(i)
+            || (i == 1 && Math.abs(anchor.angle() - initial) < 1e-9)
+            || anchor.plan().direction() != TurnDirection.SHORTEST
+            || next.plan().direction() != TurnDirection.SHORTEST) {
           continue;
         }
         double left = s[i] - s[i - 1];
@@ -114,9 +119,8 @@ public final class HeadingSchedule {
         double idealFromRight = angle[i + 1] - (slope[i] + slope[i + 1]) * right / 2;
         double weight = 1 / (1 + Math.pow(right / left, 3));
 
-        double margin =
-            Math.min(
-                0.82 * anchor.tolerance(), Math.max(0, anchor.tolerance() - Math.toRadians(1.7)));
+        double tolerance = anchor.plan().toleranceRadians();
+        double margin = Math.min(0.82 * tolerance, Math.max(0, tolerance - Math.toRadians(1.7)));
         angle[i] =
             MathUtil.clamp(
                 MathUtil.interpolate(idealFromLeft, idealFromRight, weight),
@@ -127,19 +131,25 @@ public final class HeadingSchedule {
     updateSlopes();
   }
 
+  /** Every goal heading on this schedule, in order. */
+  public List<Anchor> anchors() {
+    return anchors;
+  }
+
   public double end() {
     return s[s.length - 1];
   }
 
+  /** The heading at {@code progress}; where the robot turns in place, the one it turns to. */
   public Sample sample(double progress) {
-    if (progress <= start()) {
-      return new Sample(angle[0], 0, 0);
-    }
     if (progress >= end()) {
       return new Sample(angle[angle.length - 1], 0, 0);
     }
+    if (progress < start()) {
+      return new Sample(angle[0], 0, 0);
+    }
     int i = 0;
-    while (progress > s[i + 1]) {
+    while (progress >= s[i + 1]) {
       i++;
     }
     double width = s[i + 1] - s[i];
@@ -157,40 +167,35 @@ public final class HeadingSchedule {
     return s[0];
   }
 
+  /** Whether node {@code i} touches a turn in place, so the curve starts or ends flat there. */
+  private boolean isJump(int i) {
+    return s[i] == s[i - 1] || s[i + 1] == s[i];
+  }
+
+  /** The next node after {@code progress} where the turn stops, reverses, or slows to hold. */
+  private int nextRest(double progress) {
+    int next = 1;
+    while (next < s.length - 1
+        && (s[next] <= progress || (Math.abs(slope[next]) > 1e-9 && !holdAfter[next]))) {
+      next++;
+    }
+    return Math.min(next, s.length - 1);
+  }
+
   private void updateSlopes() {
+    if (s.length > 1 && s[1] > s[0]) {
+      slope[0] = startShare * (angle[1] - angle[0]) / (s[1] - s[0]);
+    }
     for (int i = 1; i < s.length - 1; i++) {
+      if (isJump(i) || anchors.get(i - 1).plan().gate() == HeadingPlan.GatePolicy.HARD) {
+        // The robot may have to stop here, so the turn does too.
+        slope[i] = 0;
+        continue;
+      }
       double left = (angle[i] - angle[i - 1]) / (s[i] - s[i - 1]);
       double right = (angle[i + 1] - angle[i]) / (s[i + 1] - s[i]);
       slope[i] = left * right > 0 ? 2 * left * right / (left + right) : 0;
     }
-  }
-
-  /** Limits yaw rate when approaching an anchor followed by a repeated heading. */
-  double brakeForHeadingHold(
-      double progress,
-      double heading,
-      double linearSpeed,
-      double demand,
-      double maxAlpha,
-      double lag) {
-    int next = 1;
-    while (next < s.length && s[next] <= progress) {
-      next++;
-    }
-    if (next == s.length || !holdAfter[next]) {
-      return demand;
-    }
-    double direction = Math.signum(angle[next] - angle[next - 1]);
-    if (demand * direction <= 0) {
-      return demand;
-    }
-    double remaining = Math.max(0, direction * (angle[next] - heading));
-    double endRate = Math.abs(slope[next]) * linearSpeed;
-    // Budget both the lag distance and the angle swept braking from demand to endRate.
-    double brakingLead = maxAlpha * lag;
-    double base = endRate + brakingLead;
-    double cap = Math.sqrt(base * base + 2 * maxAlpha * remaining) - brakingLead;
-    return direction * Math.min(Math.abs(demand), cap);
   }
 
   void constrain(
@@ -236,7 +241,32 @@ public final class HeadingSchedule {
     return s[index];
   }
 
+  double nodeAngle(int index) {
+    return angle[index];
+  }
+
   int nodeCount() {
     return s.length;
+  }
+
+  /** The heading where the turn under way at {@code progress} next comes to rest. */
+  double restAngle(double progress) {
+    return angle[nextRest(progress)];
+  }
+
+  /** How much the heading still changes per meter at {@link #restAngle}. */
+  double restSlope(double progress) {
+    return Math.abs(slope[nextRest(progress)]);
+  }
+
+  /**
+   * The same headings, but turning already while the robot speeds up. The robot is slow there, so
+   * the rest of the turn is less sharp. The turn still ends flat, so it and the drive settle
+   * together.
+   *
+   * @param share how much of the first turn's average heading change per meter to start with
+   */
+  HeadingSchedule startingWith(double share) {
+    return new HeadingSchedule(s[0], angle[0], anchors, share);
   }
 }

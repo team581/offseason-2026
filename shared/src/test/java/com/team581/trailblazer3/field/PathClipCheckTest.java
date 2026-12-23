@@ -40,7 +40,7 @@ final class PathClipCheckTest {
   void cleanPathHasNoClips() {
     var field =
         new FieldClearance(FIELD, 0.4, 0.4, 0.04, ImmutableList.of(BOX), ImmutableList.of("box"));
-    var segment = Trailblazer.segment("clean").stopAt(8.0, 5.0, 0).build();
+    var segment = Trailblazer.segment("clean").point(8.0, 5.0, 0).build();
     assertThat(clips(segment, pose(2, 5, 0), field)).isEmpty();
   }
 
@@ -57,12 +57,7 @@ final class PathClipCheckTest {
         new FieldClearance(
             field, 0.30, 0.30, 0.05, ImmutableList.of(keepout), ImmutableList.of("block"));
     var segment =
-        Trailblazer.segment("corner")
-            .through(3.0, 1.8)
-            .within(1.5)
-            .face(0.0)
-            .stopAt(6.0, 0.0, 0.0)
-            .build();
+        Trailblazer.segment("corner").point(3.0, 1.8, 0.0).within(1.5).point(6.0, 0.0, 0.0).build();
     var built = PathBuilder.build(Translation2d.kZero, segment.goals(), 3.0);
     assertThat(built.warnings()).isEmpty();
 
@@ -73,7 +68,7 @@ final class PathClipCheckTest {
   @Test
   void finishThroughOverrunIntoAWallIsChecked() {
     var field = new FieldClearance(FIELD, 0.4, 0.4, 0.04, ImmutableList.of());
-    var segment = Trailblazer.segment("overrun").finishThrough(pose(15.4, 4, 0), 3.0).build();
+    var segment = Trailblazer.segment("overrun").point(pose(15.4, 4, 0)).endSpeed(3.0).build();
     var found = clips(segment, pose(10, 4, 0), field);
     assertThat(found).hasSize(1);
     assertEquals(PathClipCheck.FIELD_WALL, found.get(0).obstacle());
@@ -93,7 +88,7 @@ final class PathClipCheckTest {
   @Test
   void headingNeverJumpsMoreThanTheStepBetweenSamples() {
     var segment =
-        Trailblazer.segment("quick-turn").through(2.2, 1.0).face(90).stopAt(pose(4, 1, 90)).build();
+        Trailblazer.segment("quick-turn").point(2.2, 1.0, 90).point(pose(4, 1, 90)).build();
     var poses =
         new Follower(TrailblazerConfig.COMP_BOT, 0.02).plan(segment, pose(2, 1, 0)).plannedPoses();
     for (int i = 1; i < poses.size(); i++) {
@@ -110,7 +105,7 @@ final class PathClipCheckTest {
   void straightPathThroughAnObstacleIsOnePathClip() {
     var field =
         new FieldClearance(FIELD, 0.4, 0.4, 0.04, ImmutableList.of(BOX), ImmutableList.of("box"));
-    var segment = Trailblazer.segment("through-box").stopAt(8.0, 2.5, 0).build();
+    var segment = Trailblazer.segment("through-box").point(8.0, 2.5, 0).build();
     var found = clips(segment, pose(2, 2.5, 0), field);
 
     assertThat(found).hasSize(1);
@@ -132,7 +127,7 @@ final class PathClipCheckTest {
     // Half-size 0.4 m clears the wall 0.5 m away facing along it, but a corner reaches 0.57 m.
     var field = new FieldClearance(FIELD, 0.4, 0.4, 0.04, ImmutableList.of());
     var segment =
-        Trailblazer.segment("turn-by-wall").stopAt(pose(5, 0.5, 0)).counterClockwise().build();
+        Trailblazer.segment("turn-by-wall").point(pose(5, 0.5, 0)).counterClockwise().build();
     var found = clips(segment, pose(2, 0.5, 180), field);
 
     assertThat(found).isNotEmpty();
@@ -146,7 +141,7 @@ final class PathClipCheckTest {
   @Test
   void turnIsSpreadOverThePathWhateverIsNearby() {
     var segment =
-        Trailblazer.segment("turn-by-wall").stopAt(pose(5, 0.5, 0)).counterClockwise().build();
+        Trailblazer.segment("turn-by-wall").point(pose(5, 0.5, 0)).counterClockwise().build();
     var poses =
         new Follower(TrailblazerConfig.COMP_BOT, 0.02)
             .plan(segment, pose(2, 0.5, 180))

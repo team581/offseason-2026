@@ -39,11 +39,11 @@ final class PreviewTest {
 
     public static final AutoSegment SHARP_CORNER_SEGMENT =
         Trailblazer.segment("sharp-corner")
-            .through(new Translation2d(4.0, 2.0))
+            .point(new Translation2d(4.0, 2.0))
             .within(0.30)
-            .through(new Translation2d(2.2, 2.25))
+            .point(new Translation2d(2.2, 2.25))
             .within(0.30)
-            .stopAt(new Pose2d(3.0, 2.5, Rotation2d.kZero))
+            .point(new Pose2d(3.0, 2.5, Rotation2d.kZero))
             .build();
   }
 
@@ -57,21 +57,21 @@ final class PreviewTest {
 
     public static final AutoSegment CYCLE_1_SEGMENT =
         Trailblazer.segment("cycle-1")
-            .through(new Translation2d(3.2, 2.0))
+            .point(new Translation2d(3.2, 2.0))
             .within(0.35)
-            .through(new Pose2d(4.0, 2.6, Rotation2d.fromDegrees(-115.0)))
+            .point(new Pose2d(4.0, 2.6, Rotation2d.fromDegrees(-115.0)))
             .within(0.30)
             .headingTolerance(25.0)
             .mark(Marker.INTAKE_READY)
-            .stopAt(new Pose2d(4.8, 2.6, Rotation2d.fromDegrees(45.0)))
+            .point(new Pose2d(4.8, 2.6, Rotation2d.fromDegrees(45.0)))
             .mark(Marker.SCORE_READY)
             .build();
 
     public static final AutoSegment CYCLE_2_SEGMENT =
         Trailblazer.segment("cycle-2")
-            .through(new Translation2d(5.4, 2.2))
+            .point(new Translation2d(5.4, 2.2))
             .within(0.25)
-            .stopAt(new Pose2d(6.0, 2.0, Rotation2d.fromDegrees(90.0)))
+            .point(new Pose2d(6.0, 2.0, Rotation2d.fromDegrees(90.0)))
             .build();
   }
 
@@ -416,15 +416,15 @@ final class PreviewTest {
           enum State { CYCLE_1, CYCLE_2, DONE }
           static final AutoSegment CYCLE_1_SEGMENT =
               finishCycle(Trailblazer.segment("cycle-1")
-                  .through(1.0, 2.0).within(0.30));
+                  .point(1.0, 2.0).within(0.30));
           static final AutoSegment CYCLE_2_SEGMENT =
               finishCycle(onlyCycle2("cycle-2")
-                  .through(2.0, 3.0).within(0.30));
+                  .point(2.0, 3.0).within(0.30));
           private static AutoSegment finishCycle(AutoSegment.Builder b) {
-            return b.stopAt(4.0, 4.0, 0.0).build();
+            return b.point(4.0, 4.0, 0.0).build();
           }
           private static AutoSegment.Builder onlyCycle2(String id) {
-            return Trailblazer.segment(id).through(1.5, 2.5).within(0.25);
+            return Trailblazer.segment(id).point(1.5, 2.5).within(0.25);
           }
           protected void afterTransition(State s) {
             switch (s) {
@@ -482,7 +482,7 @@ final class PreviewTest {
         public final class WarmCacheDisturbanceTestAuto {
           public static final Pose2d START = new Pose2d(2.0, 2.0, Rotation2d.kZero);
           public static final AutoSegment SEG_A =
-              Trailblazer.segment("seg-a").stopAt(4.5, 2.0, 0.0).build();
+              Trailblazer.segment("seg-a").point(4.5, 2.0, 0.0).build();
         }
         """;
 
@@ -545,7 +545,7 @@ final class PreviewTest {
           public static final Pose2d START = new Pose2d(1.0, 1.0, Rotation2d.kZero);
           public static final AutoSegment SEG =
               Trailblazer.segment("seg-1")
-                  .stopAt(3.0, 1.0, 0.0)
+                  .point(3.0, 1.0, 0.0)
                   .build();
         }
         """;
@@ -561,7 +561,7 @@ final class PreviewTest {
     assertThat(resp1.result()).isNotNull();
     assertEquals(3.0, resp1.result().waypoints().get(0).x(), 1e-4);
 
-    String sourceV2 = sourceV1.replace(".stopAt(3.0, 1.0, 0.0)", ".stopAt(4.25, 1.0, 0.0)");
+    String sourceV2 = sourceV1.replace(".point(3.0, 1.0, 0.0)", ".point(4.25, 1.0, 0.0)");
     var paramsV2 = MAPPER.createObjectNode();
     paramsV2.put("sourceContent", sourceV2);
     paramsV2.put("scope", "WHOLE_AUTO");

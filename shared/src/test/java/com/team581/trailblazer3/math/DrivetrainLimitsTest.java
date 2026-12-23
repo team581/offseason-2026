@@ -69,11 +69,15 @@ final class DrivetrainLimitsTest {
     assertThat(ModuleAudit.check(LIMITS, spin, spin, 0, DT)).isNull();
     assertThat(ModuleAudit.check(LIMITS, tooFast, tooFast, 0, DT).limit()).isEqualTo("speed");
 
-    double[] worst = new double[2];
-    LIMITS.worstCase(fastest / 2, 10, worst);
-    assertEquals(LIMITS.maxWheelSpeed() / 2, worst[0], 1e-9);
-    assertEquals(
-        LIMITS.friction() - LIMITS.inertiaShare() * 10 * LIMITS.moduleRadius(), worst[1], 1e-9);
+    // A turn that speeds up leaves less traction to brake with, whichever way the robot moves.
+    double[] scratch = new double[2];
+    assertEquals(LIMITS.friction(), LIMITS.tractionAlong(1, 0, 0, 1, 0, scratch), 1e-9);
+    double along = LIMITS.tractionAlong(1, 0, 10, 1, 0, scratch);
+    assertThat(along)
+        .isBetween(
+            LIMITS.friction() - LIMITS.inertiaShare() * 10 * LIMITS.moduleRadius(),
+            LIMITS.friction());
+    assertEquals(along, LIMITS.tractionAlong(-1, 0, 10, 1, 0, scratch), 1e-9);
   }
 
   @Test

@@ -23,7 +23,7 @@ final class SwervePlantTest {
     public static final Pose2d START = new Pose2d(2.0, 2.0, Rotation2d.kZero);
 
     public static final AutoSegment STRAFE_SEGMENT =
-        Trailblazer.segment("strafe").stopAt(new Pose2d(2.0, 4.0, Rotation2d.kZero)).build();
+        Trailblazer.segment("strafe").point(new Pose2d(2.0, 4.0, Rotation2d.kZero)).build();
   }
 
   private static final double DT = 0.020;

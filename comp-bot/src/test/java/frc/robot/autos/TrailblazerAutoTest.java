@@ -161,7 +161,7 @@ final class TrailblazerAutoTest {
     var planner = TestRobot.trailblazer(() -> 0, work::add);
     var robot = TestRobot.robotManager();
     var start = new Pose2d(2, 2, Rotation2d.kZero);
-    var reversal = Trailblazer.segment("reversal").through(3, 2).within(0).stopAt(start).build();
+    var reversal = Trailblazer.segment("reversal").point(3, 2).within(0).point(start).build();
     var auto =
         new TrailblazerAuto<>(SingleDriveState.DRIVE, start, robot, planner, reversal) {
           @Override
@@ -185,7 +185,7 @@ final class TrailblazerAutoTest {
   void mixedRedAndBlueAuthoringKeepsTheSelectedAllianceCoordinates() {
     var blue = CompAutoField.pose(2.0, 3.0, 45);
     var red = CompAutoField.fromRed(12.0, 6.0, -90);
-    var segment = Trailblazer.segment("mixed-frames").through(blue).stopAt(red).build();
+    var segment = Trailblazer.segment("mixed-frames").point(blue).point(red).build();
 
     assertEquals(
         blue, segment.forAlliance(Alliance.Blue, CompAutoField.FIELD).goals().get(0).pose());
@@ -269,10 +269,10 @@ final class TrailblazerAutoTest {
     AutoSegment leg1 =
         Trailblazer.segment("leg1")
             .maxSpeed(3.0)
-            .through(2.5, 2.5)
+            .point(2.5, 2.5)
             .within(0.20)
             .mark(TestMarker.MIDPOINT)
-            .stopAt(3.0, 2.5, 0.0)
+            .point(3.0, 2.5, 0.0)
             .build();
 
     var auto =

@@ -45,9 +45,8 @@ public record DrivetrainLimits(
     double headingP,
     double headingD) {
   /** Controller response = this many drive lags; picked when the controller was designed. */
-  private static final double HEADING_RESPONSE_MULTIPLIER = 3;
-
   private static final double TRANSLATION_RESPONSE_MULTIPLIER = 4;
+
   private static final double MIN_TRANSLATION_RESPONSE_SECONDS = 0.12;
 
   /** Calculates the robot's limits, then applies a segment's caps. */
@@ -116,13 +115,6 @@ public record DrivetrainLimits(
    */
   public static double responseDelaySeconds(double lagSeconds, double periodSeconds) {
     return lagSeconds + periodSeconds / 2;
-  }
-
-  /** Heading P: the carpet gain, capped so the robot can respond within three drive lags. */
-  public static double headingGain(double headingP, double lagSeconds, double periodSeconds) {
-    return Math.min(
-        headingP,
-        1 / (HEADING_RESPONSE_MULTIPLIER * responseDelaySeconds(lagSeconds, periodSeconds)));
   }
 
   /** Translation response time in seconds; its inverse is the position error gain. */
@@ -214,13 +206,18 @@ public record DrivetrainLimits(
   }
 
   /**
-   * Speed and traction left for translation on the worst-aligned module while turning at {@code
-   * omega} and {@code alpha}, as {@code [speed, traction]}. For when the turn's direction relative
-   * to travel is not known ahead of time.
+   * The acceleration along the direction {@code (dx, dy)}, forward or backward, that every module
+   * has traction for while turning at {@code alpha}. Writes {@code scratch}.
    */
-  public void worstCase(double omega, double alpha, double[] out) {
-    out[0] = Math.max(0, maxWheelSpeed - Math.abs(omega) * moduleRadius);
-    out[1] = Math.max(0, friction - inertiaShare * Math.abs(alpha) * moduleRadius);
+  public double tractionAlong(
+      double dx, double dy, double alpha, double cos, double sin, double[] scratch) {
+    scratch[0] = -friction;
+    scratch[1] = friction;
+    double share = inertiaShare * alpha;
+    for (int i = 0; i < moduleCount(); i++) {
+      within(dx, dy, share * leverX(i, cos, sin), share * leverY(i, cos, sin), friction, scratch);
+    }
+    return Math.max(0, Math.min(-scratch[0], scratch[1]));
   }
 
   /** Below this wheel speed a module does not steer. */

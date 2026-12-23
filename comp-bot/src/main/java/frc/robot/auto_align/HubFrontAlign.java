@@ -17,23 +17,23 @@ final class HubFrontAlign extends WaitingAlign {
   static final AutoSegment DIRECT =
       Trailblazer.segment("auto-align-hub_front")
           .relativeTo(HUB_FRONT_SHOT)
-          .through(-1.0, 0.0)
+          .point(-1.0, 0.0)
           .within(0.25)
-          .stopAt(0.0, 0.0, 180.0)
+          .point(0.0, 0.0, 180.0)
           .build();
 
   static final AutoSegment TO_WAIT =
       Trailblazer.segment("auto-align-hub_front-to-wait")
           .relativeTo(HUB_FRONT_SHOT)
-          .through(-1.0, 0.0)
+          .point(-1.0, 0.0)
           .within(0.25)
-          .stopAt(-0.127, 0.0, 180.0)
+          .point(-0.127, 0.0, 180.0)
           .build();
 
   static final AutoSegment FROM_WAIT =
       Trailblazer.segment("auto-align-hub_front-from-wait")
           .relativeTo(HUB_FRONT_SHOT)
-          .stopAt(0.0, 0.0, 180.0)
+          .point(0.0, 0.0, 180.0)
           .build();
 
   /** The mechanism is ready when align starts: drive straight in. */

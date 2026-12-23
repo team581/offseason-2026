@@ -17,23 +17,23 @@ final class RightTrenchAlign extends WaitingAlign {
   static final AutoSegment DIRECT =
       Trailblazer.segment("auto-align-right_trench")
           .relativeTo(RIGHT_TRENCH_ALIGNTARGET)
-          .through(1.25, 0.0)
+          .point(1.25, 0.0)
           .within(0.25)
-          .stopAt(0.0, 0.0, 0.0)
+          .point(0.0, 0.0, 0.0)
           .build();
 
   static final AutoSegment TO_WAIT =
       Trailblazer.segment("auto-align-right_trench-to-wait")
           .relativeTo(RIGHT_TRENCH_ALIGNTARGET)
-          .through(1.25, 0.0)
+          .point(1.25, 0.0)
           .within(0.25)
-          .stopAt(0.127, 0.0, 0.0)
+          .point(0.127, 0.0, 0.0)
           .build();
 
   static final AutoSegment FROM_WAIT =
       Trailblazer.segment("auto-align-right_trench-from-wait")
           .relativeTo(RIGHT_TRENCH_ALIGNTARGET)
-          .stopAt(0.0, 0.0, 0.0)
+          .point(0.0, 0.0, 0.0)
           .build();
 
   /** The mechanism is ready when align starts: drive straight in. */

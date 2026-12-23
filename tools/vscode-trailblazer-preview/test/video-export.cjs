@@ -634,7 +634,7 @@ void test('webview export button and extension host export command wire up end-t
 				document: {
 					uri: { scheme: 'file', fsPath: rightTrenchPath },
 					getText: () =>
-						'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").stopAt(1,1,0).build();\n}',
+						'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").point(1,1,0).build();\n}',
 				},
 				selection: { active: { line: 2 } },
 			},

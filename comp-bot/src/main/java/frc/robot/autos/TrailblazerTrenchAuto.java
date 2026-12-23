@@ -17,7 +17,7 @@ final class TrailblazerTrenchAuto extends TrailblazerAuto<TrailblazerTrenchAuto.
   static final Pose2d END = CompAutoField.RIGHT_TRENCH_EXIT;
 
   static final AutoSegment LEAVE_TRENCH_SEGMENT =
-      Trailblazer.segment("leave-right-trench").stopAt(END).build();
+      Trailblazer.segment("leave-right-trench").point(END).build();
 
   TrailblazerTrenchAuto(RobotManager robot, Trailblazer trailblazer) {
     super(State.LEAVE_TRENCH, START, robot, trailblazer, LEAVE_TRENCH_SEGMENT);

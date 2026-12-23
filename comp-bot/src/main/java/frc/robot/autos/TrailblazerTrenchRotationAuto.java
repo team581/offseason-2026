@@ -24,7 +24,7 @@ final class TrailblazerTrenchRotationAuto
       new Pose2d(START.getX(), START.getY() + 3.0, START.getRotation().plus(Rotation2d.k180deg));
 
   static final AutoSegment SEGMENT =
-      Trailblazer.segment("trench-rotation").stopAt(END).counterClockwise().build();
+      Trailblazer.segment("trench-rotation").point(END).counterClockwise().build();
 
   TrailblazerTrenchRotationAuto(RobotManager robot, Trailblazer trailblazer) {
     super(State.DRIVE_AND_TURN, START, robot, trailblazer, SEGMENT);

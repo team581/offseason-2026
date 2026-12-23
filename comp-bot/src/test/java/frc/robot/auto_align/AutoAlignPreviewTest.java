@@ -106,9 +106,9 @@ final class AutoAlignPreviewTest {
     int waitLine = toWaitLine + 4;
     int stopLine = lineOf(source, "\"auto-align-right_trench-from-wait\"") + 2;
     assertThat(source.lines().skip(throughLine - 1).findFirst().orElseThrow())
-        .contains(".through(1.25, 0.0)");
-    assertThat(source.lines().skip(waitLine - 1).findFirst().orElseThrow()).contains(".stopAt(");
-    assertThat(source.lines().skip(stopLine - 1).findFirst().orElseThrow()).contains(".stopAt(");
+        .contains(".point(1.25, 0.0)");
+    assertThat(source.lines().skip(waitLine - 1).findFirst().orElseThrow()).contains(".point(");
+    assertThat(source.lines().skip(stopLine - 1).findFirst().orElseThrow()).contains(".point(");
 
     // A cursor inside a segment previews the first sequence that drives it.
     var waiting = run(worker, request(RIGHT_TRENCH, source, toWaitLine, 2000));
@@ -133,8 +133,8 @@ final class AutoAlignPreviewTest {
     int directLine = lineOf(source, "\"auto-align-right_trench\"");
     var edited =
         source.replace(
-            ".through(1.25, 0.0)\n          .within(0.25)\n          .stopAt(0.0",
-            ".through(1.25, 0.0)\n          .within(0.6)\n          .stopAt(0.0");
+            ".point(1.25, 0.0)\n          .within(0.25)\n          .point(0.0",
+            ".point(1.25, 0.0)\n          .within(0.6)\n          .point(0.0");
     assertThat(edited).isNotEqualTo(source);
     var live = run(worker, request(RIGHT_TRENCH, edited, directLine, 0));
     assertThat(live.activeSegmentId()).isEqualTo("READY");

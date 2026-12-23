@@ -554,13 +554,9 @@ final class PreviewSim {
   boolean beginSegment(
       AutoSegment segment, int index, SegmentSource source, Pose2d pathStart, Follower follower) {
     long planStart = System.nanoTime();
-    PathBuilder.Path builtPath;
+    Follower.PlannedPath planned;
     try {
-      builtPath =
-          PathBuilder.build(
-              pathStart.getTranslation(),
-              segment.goals(),
-              profile.config().carpet().maxBrakingDeceleration());
+      planned = follower.plan(segment, pathStart);
     } catch (RuntimeException ex) {
       diagnostics.add(
           new DiagnosticEntry(
@@ -573,18 +569,14 @@ final class PreviewSim {
               source.declarationLine()));
       return false;
     }
+    var builtPath = planned.path();
     active = new ActiveSegment(segment, index, source, builtPath, follower);
     if (!recording) {
       return true;
     }
-    try {
-      for (var clip : follower.plan(segment, pathStart).clips(clearance)) {
-        plannedClips.add(
-            new PlannedClip(
-                segment.id(), cumulativeLength, clip, active.goalLine(clip.goalIndex())));
-      }
-    } catch (RuntimeException ex) {
-      // The follower reports the same failure when it builds the path.
+    for (var clip : planned.clips(clearance)) {
+      plannedClips.add(
+          new PlannedClip(segment.id(), cumulativeLength, clip, active.goalLine(clip.goalIndex())));
     }
 
     String segId = segment.id();
@@ -627,7 +619,7 @@ final class PreviewSim {
       mathAnchors.add(PreviewSchema.round6(cumulativeLength + anchor));
     }
 
-    Pose2d[] sampled = Follower.sampleSegmentPoses(pathStart, builtPath, segment.goals(), 0.05);
+    Pose2d[] sampled = Follower.samplePoses(builtPath, planned.heading(), 0.05);
     int sampleCount = sampled.length;
     for (int i = 0; i < sampleCount; i++) {
       if (segmentsBegun > 0 && i == 0 && !sampledMathPoses.isEmpty()) {
@@ -714,7 +706,6 @@ final class PreviewSim {
               current.index,
               g,
               goals.get(g),
-              current.path,
               current.closestPass[g],
               SourceSpanAnalyzer.findWaypointSpan(waypointSpans, line)));
     }

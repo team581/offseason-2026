@@ -65,8 +65,7 @@ public final class SourceSpanAnalyzer {
   private static final Pattern LITERAL_ID =
       Pattern.compile("(?:Trailblazer\\.segment|segment)\\s*\\(\\s*\"([^\"]+)\"");
 
-  private static final Pattern WAYPOINT_CALL =
-      Pattern.compile("\\.(?:through|stopAt|finishThrough)\\s*\\(");
+  private static final Pattern WAYPOINT_CALL = Pattern.compile("\\.point\\s*\\(");
 
   /**
    * Builds {@link SegmentDescriptor} entries with declaration, helper, and state-branch line spans.
@@ -249,7 +248,7 @@ public final class SourceSpanAnalyzer {
     return Optional.empty();
   }
 
-  /** Finds enum constant declarations, such as {@code RIGHT_TRENCH(p -> p.through(...))}. */
+  /** Finds enum constant declarations, such as {@code RIGHT_TRENCH(p -> p.point(...))}. */
   private static Map<String, RawSegmentSpan> parseEnumConstants(String[] lines) {
     Map<String, RawSegmentSpan> result = new LinkedHashMap<>();
     int i = 0;

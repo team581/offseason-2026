@@ -4,16 +4,12 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
 import com.team581.trailblazer3.field.FieldGeometry;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
 
 /**
- * Which way the robot should face at a point. Set with the segment builder ({@code face}, {@code
- * headingTolerance}, ...). To aim at something, the robot code overrides the heading while driving
- * instead; see {@code Trailblazer.update}.
+ * How the robot turns to a point's heading. The heading itself is the rotation of {@link
+ * Goal#pose}. To aim at something, the robot code overrides the heading while driving instead; see
+ * {@code Trailblazer.update}.
  *
- * @param target what to face
  * @param offsetMeters where along the path the heading should be reached, relative to the point
  * @param direction which way to turn
  * @param gate {@code HARD} stops the robot at the point until it faces the heading
@@ -23,7 +19,6 @@ import edu.wpi.first.math.geometry.Translation2d;
  * @param explicitTolerance whether the tolerance was set by the auto instead of the default
  */
 public record HeadingPlan(
-    Target target,
     double offsetMeters,
     TurnDirection direction,
     GatePolicy gate,
@@ -42,20 +37,12 @@ public record HeadingPlan(
     HARD
   }
 
-  public sealed interface Target {
-    /** A field heading. */
-    record Fixed(Rotation2d angle) implements Target {
-      public Fixed {
-        checkArgument(Double.isFinite(angle.getRadians()), "Invalid fixed heading");
-      }
-    }
-
-    /** The direction the robot is driving. */
-    record Travel() implements Target {}
-  }
+  /** Shortest turn, reached at the point. */
+  public static final HeadingPlan AT_POINT =
+      new HeadingPlan(
+          0, TurnDirection.SHORTEST, GatePolicy.SOFT, Math.toRadians(2.5), 0.10, 0.10, false);
 
   public HeadingPlan {
-    requireNonNull(target);
     requireNonNull(direction);
     requireNonNull(gate);
     checkArgument(
@@ -69,102 +56,15 @@ public record HeadingPlan(
         "Invalid heading plan");
   }
 
-  /** Face a field heading, shortest turn, reached at the point. */
-  public static HeadingPlan to(Rotation2d angle) {
-    return of(new Target.Fixed(angle));
-  }
-
-  static HeadingPlan of(Target target) {
-    return new HeadingPlan(
-        target, 0, TurnDirection.SHORTEST, GatePolicy.SOFT, Math.toRadians(2.5), 0.10, 0.10, false);
-  }
-
-  HeadingPlan withOffset(double meters) {
-    return new HeadingPlan(
-        target,
-        meters,
-        direction,
-        gate,
-        toleranceRadians,
-        angularSpeedTolerance,
-        dwellSeconds,
-        explicitTolerance);
-  }
-
-  HeadingPlan withDirection(TurnDirection turn) {
-    return new HeadingPlan(
-        target,
-        offsetMeters,
-        turn,
-        gate,
-        toleranceRadians,
-        angularSpeedTolerance,
-        dwellSeconds,
-        explicitTolerance);
-  }
-
-  HeadingPlan withGate(GatePolicy policy) {
-    return new HeadingPlan(
-        target,
-        offsetMeters,
-        direction,
-        policy,
-        toleranceRadians,
-        angularSpeedTolerance,
-        dwellSeconds,
-        explicitTolerance);
-  }
-
-  HeadingPlan withTolerance(Rotation2d tolerance) {
-    return new HeadingPlan(
-        target,
-        offsetMeters,
-        direction,
-        gate,
-        tolerance.getRadians(),
-        angularSpeedTolerance,
-        dwellSeconds,
-        true);
-  }
-
-  /** Moves a plan written in a target's own frame onto {@code placement}. */
-  HeadingPlan placedAt(Pose2d placement) {
-    Target placed = target;
-    if (target instanceof Target.Fixed fixed) {
-      placed = new Target.Fixed(fixed.angle().plus(placement.getRotation()));
-    }
-    return new HeadingPlan(
-        placed,
-        offsetMeters,
-        direction,
-        gate,
-        toleranceRadians,
-        angularSpeedTolerance,
-        dwellSeconds,
-        explicitTolerance);
-  }
-
-  /** The same plan on the Red side. */
+  /** The same plan on the Red side: a mirrored field mirrors the turn direction. */
   HeadingPlan flip(FieldGeometry field) {
-    Target flipped = target;
-    if (target instanceof Target.Fixed fixed) {
-      flipped =
-          new Target.Fixed(
-              field.flipPose(new Pose2d(Translation2d.kZero, fixed.angle())).getRotation());
-    }
-    TurnDirection mirrored = direction;
-    if (field.symmetry() == FieldGeometry.Symmetry.MIRROR_X) {
-      mirrored =
-          switch (direction) {
-            case CW -> TurnDirection.CCW;
-            case CCW -> TurnDirection.CW;
-            case SHORTEST -> TurnDirection.SHORTEST;
-          };
+    if (field.symmetry() != FieldGeometry.Symmetry.MIRROR_X
+        || direction == TurnDirection.SHORTEST) {
+      return this;
     }
     return new HeadingPlan(
-        flipped,
         offsetMeters,
-        mirrored,
+        direction == TurnDirection.CW ? TurnDirection.CCW : TurnDirection.CW,
         gate,
         toleranceRadians,
         angularSpeedTolerance,

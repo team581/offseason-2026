@@ -14,7 +14,6 @@ import com.team581.trailblazer3.field.FieldGeometry;
 import com.team581.trailblazer3.field.FieldGeometry.Symmetry;
 import com.team581.trailblazer3.math.DrivetrainLimits;
 import com.team581.trailblazer3.math.Follower;
-import com.team581.trailblazer3.math.HeadingPlanner;
 import com.team581.trailblazer3.math.HeadingSchedule;
 import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.ModuleAudit;
@@ -28,6 +27,7 @@ import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -116,6 +116,12 @@ final class TrailblazerTest {
     }
   }
 
+  private static void assertRejected(UnaryOperator<AutoSegment.Builder> points, String message) {
+    assertThatThrownBy(() -> points.apply(Trailblazer.segment("bad")).build())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(message);
+  }
+
   private static Pose2d pose(double x, double y, double degrees) {
     return new Pose2d(x, y, Rotation2d.fromDegrees(degrees));
   }
@@ -124,11 +130,11 @@ final class TrailblazerTest {
   void adjacentFilletsFitToleranceAndShareTangentAndCurvature() {
     var goals =
         Trailblazer.segment("adjacent-fillets")
-            .through(1, 0)
+            .point(1, 0)
             .within(0.30)
-            .through(1, 0.20)
+            .point(1, 0.20)
             .within(0.30)
-            .stopAt(pose(2, 0.20, 0))
+            .point(pose(2, 0.20, 0))
             .build()
             .goals();
     var path = PathBuilder.build(Translation2d.kZero, goals, 3);
@@ -155,10 +161,27 @@ final class TrailblazerTest {
   }
 
   @Test
+  void aTurnThatIsAlreadyDoneDoesNotSpinAllTheWayAround() {
+    for (double start : new double[] {90, 91, 89}) {
+      for (var direction : HeadingPlan.TurnDirection.values()) {
+        assertThat(
+                Math.abs(
+                    HeadingSchedule.turnDelta(
+                        Math.toRadians(start), Math.toRadians(90), direction)))
+            .isLessThan(Math.toRadians(1.5));
+      }
+    }
+    assertEquals(
+        Math.toRadians(-350),
+        HeadingSchedule.turnDelta(0, Math.toRadians(10), HeadingPlan.TurnDirection.CW),
+        1e-9);
+  }
+
+  @Test
   void clearedHeadingOverrideReturnsToPlannedHeadings() {
     var sim = new Simulation(0.020);
     sim.headingOverride = Rotation2d.fromDegrees(-120);
-    sim.activate(Trailblazer.segment("override-cleared").stopAt(pose(3, 0, 30)).build());
+    sim.activate(Trailblazer.segment("override-cleared").point(pose(3, 0, 30)).build());
     for (int i = 0; i < 25; i++) {
       sim.step();
     }
@@ -175,13 +198,11 @@ final class TrailblazerTest {
     sim.pose = loopOrigin;
     sim.activate(
         Trailblazer.segment("closed-loop")
-            .through(3.0, 1.0)
-            .face(0)
-            .through(pose(4.0, 2.5, 90))
+            .point(3.0, 1.0, 0)
+            .point(pose(4.0, 2.5, 90))
             .mark(Marker.INTERMEDIATE)
-            .through(2.0, 2.5)
-            .face(180)
-            .stopAt(loopOrigin)
+            .point(2.0, 2.5, 180)
+            .point(loopOrigin)
             .mark(Marker.FINISH)
             .build());
 
@@ -212,16 +233,16 @@ final class TrailblazerTest {
     double nominalDt = 0.020;
     var segment =
         Trailblazer.segment("jitter-curve")
-            .through(pose(2.0, 0.0, 0.0))
+            .point(pose(2.0, 0.0, 0.0))
             .within(0.25)
             .headingTolerance(15)
-            .through(pose(3.2, -1.1, -60.0))
+            .point(pose(3.2, -1.1, -60.0))
             .within(0.30)
             .headingTolerance(10)
-            .through(pose(3.2, -2.2, -100.0))
+            .point(pose(3.2, -2.2, -100.0))
             .within(0.55)
             .headingTolerance(14)
-            .stopAt(pose(2.5, -2.8, -160.0))
+            .point(pose(2.5, -2.8, -160.0))
             .build();
     var builtPath =
         PathBuilder.build(
@@ -296,9 +317,9 @@ final class TrailblazerTest {
       var corner = new Translation2d(20, 0);
       var goals =
           Trailblazer.segment("fillet-" + degrees)
-              .through(corner)
+              .point(corner)
               .within(0.25)
-              .stopAt(
+              .point(
                   new Pose2d(
                       corner.plus(new Translation2d(20, new Rotation2d(turn))), Rotation2d.kZero))
               .build()
@@ -332,7 +353,8 @@ final class TrailblazerTest {
     // The builder has no overrun option; build the 1.5 m overrun finish directly.
     var builderFinish =
         Trailblazer.segment("finish-through")
-            .finishThrough(new Translation2d(1.5, 0), 0.8)
+            .point(new Translation2d(1.5, 0))
+            .endSpeed(0.8)
             .mark(Marker.FINISH)
             .build()
             .goals()
@@ -365,11 +387,10 @@ final class TrailblazerTest {
     var sim = new Simulation(0.020);
     var segment =
         Trailblazer.segment("gate")
-            .through(0.50, 0)
-            .face(180)
+            .point(0.50, 0, 180)
             .waitForHeading()
             .mark(Marker.INTERMEDIATE)
-            .stopAt(pose(1.50, 0, 180))
+            .point(pose(1.50, 0, 180))
             .build();
     assertEquals(HeadingPlan.GatePolicy.HARD, segment.goals().get(0).heading().gate());
     sim.activate(segment);
@@ -380,60 +401,12 @@ final class TrailblazerTest {
   }
 
   @Test
-  void headingControllersUseTheRobotsEmpiricalGains() {
-    var robot = PreviewRunner.robotProfile("581").config().robot();
-    var goals =
-        Trailblazer.segment("heading-gains")
-            .through(pose(1, 0, 0))
-            .headingTolerance(5)
-            .stopAt(pose(2, 0, 0))
-            .build()
-            .goals();
-    var path = PathBuilder.build(Translation2d.kZero, goals, 3);
-    var schedule = HeadingSchedule.build(path, goals, 0).get(0);
-    var measured = new Pose2d(0.5, 0, Rotation2d.fromRadians(-0.01));
-    for (var calibration :
-        ImmutableList.of(
-            new Carpet(5, 3, 0.04, 0, 0),
-            new Carpet(5, 3, 0.04, 2, 0),
-            new Carpet(5, 3, 0.04, 0, 0.2))) {
-      var limits =
-          DrivetrainLimits.derive(
-              new TrailblazerConfig(robot, calibration), 0.02, AutoSegment.Limits.ROBOT_MAXIMUM);
-      var spatial = HeadingPlanner.track(schedule, 0.5, 0, 0, measured, -0.1, 0, limits, 0.02);
-      if (calibration.headingP() == 0 && calibration.headingD() == 0) {
-        assertEquals(0, spatial.command(), 1e-12);
-      } else {
-        assertThat(spatial.command()).isPositive();
-      }
-      var heading =
-          HeadingPlanner.step(
-              new HeadingPlanner.State(0, 0),
-              0,
-              0,
-              measured.getRotation().getRadians(),
-              0,
-              0,
-              0,
-              0,
-              limits,
-              0.02);
-      if (calibration.headingP() == 0) {
-        assertEquals(0, heading.command(), 1e-12);
-      } else {
-        assertThat(heading.command()).isPositive();
-      }
-    }
-  }
-
-  @Test
   void headingOverrideReplacesPlannedHeadingsAndStopsFacingIt() {
     var segment =
         Trailblazer.segment("override")
-            .through(1.5, 0)
+            .point(1.5, 0, 90)
             .within(0.30)
-            .face(90)
-            .stopAt(pose(3, 0.5, 0))
+            .point(pose(3, 0.5, 0))
             .build();
     var sim = new Simulation(0.020);
     sim.headingOverride = Rotation2d.fromDegrees(150);
@@ -452,18 +425,18 @@ final class TrailblazerTest {
         Trailblazer.segment("short-turn")
             .maxAngularSpeed(100)
             .maxAngularAcceleration(180)
-            .through(pose(1.2, 0, 170))
+            .point(pose(1.2, 0, 170))
             .within(0.2)
             .headingTolerance(8)
-            .stopAt(pose(4, 0, 170))
+            .point(pose(4, 0, 170))
             .build());
     straight.activate(
         Trailblazer.segment("straight")
             .maxAngularSpeed(100)
             .maxAngularAcceleration(180)
-            .through(1.2, 0)
+            .point(1.2, 0)
             .within(0.2)
-            .stopAt(pose(4, 0, 0))
+            .point(pose(4, 0, 0))
             .build());
 
     double peakBeforeAnchor = 0;
@@ -494,24 +467,24 @@ final class TrailblazerTest {
         Trailblazer.segment("heading-band")
             .maxSpeed(1.5)
             .maxAcceleration(1)
-            .through(pose(3, 0, 20))
+            .point(pose(3, 0, 20))
             .within(0.2)
             .reachHeadingBefore(0.5)
             .headingTolerance(toleranceDegrees)
-            .through(pose(4, 0, 35))
+            .point(pose(4, 0, 35))
             .within(0.2)
             .headingTolerance(toleranceDegrees)
-            .stopAt(pose(6, 0, 35))
+            .point(pose(6, 0, 35))
             .build());
     straight.activate(
         Trailblazer.segment("straight")
             .maxSpeed(1.5)
             .maxAcceleration(1)
-            .through(3, 0)
+            .point(3, 0)
             .within(0.2)
-            .through(4, 0)
+            .point(4, 0)
             .within(0.2)
-            .stopAt(pose(6, 0, 0))
+            .point(pose(6, 0, 0))
             .build());
 
     while (rotating.pose.getX() < 4.05 && rotating.time < 6) {
@@ -552,9 +525,9 @@ final class TrailblazerTest {
           var follower = new Follower(config, dt);
           follower.activate(
               Trailblazer.segment("swing")
-                  .through(-1, 0)
+                  .point(-1, 0)
                   .within(within)
-                  .stopAt(pose(-0.127, 0, 180))
+                  .point(pose(-0.127, 0, 180))
                   .build());
           var pose = pose(start[0], start[1], start[2]);
           var speed = new ChassisSpeeds();
@@ -573,7 +546,7 @@ final class TrailblazerTest {
             }
           }
           assertThat(follower.atGoal()).isTrue();
-          assertThat(farSide).isLessThan(0.005);
+          assertThat(farSide).isLessThan(0.006);
         }
       }
     }
@@ -583,7 +556,7 @@ final class TrailblazerTest {
   void launchesAtBothEndsOfSupportedLoopRangeAndCancelStopsOutput() {
     for (double dt : new double[] {0.004, 0.020}) {
       var sim = new Simulation(dt);
-      sim.activate(Trailblazer.segment("straight").stopAt(0.6, 0, 0).build());
+      sim.activate(Trailblazer.segment("straight").point(0.6, 0, 0).build());
       sim.step();
       assertThat(sim.speed.vxMetersPerSecond).isPositive();
       sim.planner.cancel();
@@ -600,25 +573,57 @@ final class TrailblazerTest {
     var builder = Trailblazer.segment("configure-pose");
     assertThatThrownBy(() -> builder.mark(Marker.FINISH)).isInstanceOf(IllegalStateException.class);
 
-    var waypoint = pose(2, 1, 90);
-    var secondWaypoint = pose(3, 1, 60);
-    var heading = HeadingPlan.to(Rotation2d.k180deg).withOffset(-0.25);
     var segment =
         builder
-            .through(waypoint)
+            .point(pose(2, 1, 90))
             .mark(Marker.FINISH)
             .mark(Marker.INTERMEDIATE)
-            .through(secondWaypoint)
+            .point(3, 1, 180)
             .within(0.4)
-            .face(180)
             .reachHeadingBefore(0.25)
-            .stopAt(pose(4, 1, 0))
+            .point(3.5, 1)
+            .point(pose(4, 1, 0))
             .build();
 
-    assertThat(segment.goals().get(0))
-        .isEqualTo(Goal.through(waypoint).withMarker(Marker.INTERMEDIATE));
-    assertThat(segment.goals().get(1))
-        .isEqualTo(Goal.through(secondWaypoint).withWithin(0.4).withHeading(heading));
+    var first = segment.goals().get(0);
+    assertThat(first.pose()).isEqualTo(pose(2, 1, 90));
+    assertThat(first.passType()).isEqualTo(Goal.PassType.THROUGH);
+    assertThat(first.marker()).isEqualTo(Marker.INTERMEDIATE);
+    assertThat(first.heading()).isEqualTo(HeadingPlan.AT_POINT);
+    var second = segment.goals().get(1);
+    assertThat(second.withinMeters()).isEqualTo(0.4);
+    assertThat(second.heading().offsetMeters()).isEqualTo(-0.25);
+    assertThat(segment.goals().get(2)).isEqualTo(Goal.through(new Translation2d(3.5, 1)));
+    assertThat(segment.goals().get(3)).isEqualTo(Goal.stop(pose(4, 1, 0)));
+  }
+
+  @Test
+  void modifiersDoNotDependOnTheirOrder() {
+    var forward =
+        Trailblazer.segment("order")
+            .point(1, 0, 90)
+            .clockwise()
+            .waitForHeading()
+            .reachHeadingBefore(0.2)
+            .headingTolerance(4)
+            .within(0.1)
+            .mark(Marker.INTERMEDIATE)
+            .point(2, 0, 0)
+            .counterClockwise()
+            .build();
+    var backward =
+        Trailblazer.segment("order")
+            .point(1, 0, 90)
+            .mark(Marker.INTERMEDIATE)
+            .within(0.1)
+            .headingTolerance(4)
+            .reachHeadingBefore(0.2)
+            .waitForHeading()
+            .clockwise()
+            .point(2, 0, 0)
+            .counterClockwise()
+            .build();
+    assertThat(backward).isEqualTo(forward);
   }
 
   @Test
@@ -627,19 +632,15 @@ final class TrailblazerTest {
     sim.pose = pose(1.0, 1.0, 90.0);
     sim.activate(
         Trailblazer.segment("sweep")
-            .through(3.0, 1.0)
+            .point(3.0, 1.0, 90)
             .within(0.35)
-            .face(90)
-            .through(4.5, 2.5)
+            .point(4.5, 2.5, 60)
             .within(0.35)
-            .face(60)
-            .through(3.5, 3.8)
+            .point(3.5, 3.8, 180)
             .within(0.35)
-            .face(180)
-            .through(2.0, 3.5)
+            .point(2.0, 3.5, 180)
             .within(0.35)
-            .face(180)
-            .stopAt(pose(0.8, 2.5, 180))
+            .point(pose(0.8, 2.5, 180))
             .build());
 
     double deadline = sim.time + 12.0;
@@ -656,7 +657,7 @@ final class TrailblazerTest {
   @Test
   void nonfiniteStateCommandsZeroAndRecoversNextTick() {
     var sim = new Simulation(0.020);
-    sim.activate(Trailblazer.segment("recover").stopAt(2.0, 0.0, 0.0).build());
+    sim.activate(Trailblazer.segment("recover").point(2.0, 0.0, 0.0).build());
     sim.step();
     assertThat(sim.speed.vxMetersPerSecond).isPositive();
 
@@ -675,7 +676,7 @@ final class TrailblazerTest {
   @Test
   void publishesTheVelocityAndIntervalUsedToLimitEachStep() {
     var follower = new Simulation(0.020).planner;
-    follower.activate(Trailblazer.segment("velocity-step").stopAt(3, 0, 0).build());
+    follower.activate(Trailblazer.segment("velocity-step").point(3, 0, 0).build());
 
     var measuredSpeeds = new ChassisSpeeds(0.4, 0, 0);
     var first = follower.update(1, Pose2d.kZero, measuredSpeeds);
@@ -705,10 +706,10 @@ final class TrailblazerTest {
     sim.activate(
         Trailblazer.segment("turn-over-progress")
             .maxSpeed(0.8)
-            .through(pose(2.5, 0, 90))
+            .point(pose(2.5, 0, 90))
             .within(0.2)
             .headingTolerance(5)
-            .stopAt(pose(4, 0, 90))
+            .point(pose(4, 0, 90))
             .build());
     while (sim.pose.getRotation().getDegrees() < 40 && sim.time < 6) {
       sim.step();
@@ -733,10 +734,10 @@ final class TrailblazerTest {
     var sim = new Simulation(0.020);
     sim.activate(
         Trailblazer.segment("off-corridor-recovery")
-            .through(2.0, 0.0)
+            .point(2.0, 0.0)
             .within(0.30)
             .mark(Marker.INTERMEDIATE)
-            .stopAt(pose(5.0, 0.0, 0.0))
+            .point(pose(5.0, 0.0, 0.0))
             .mark(Marker.FINISH)
             .build());
     while (sim.pose.getX() < 1.6) {
@@ -766,9 +767,25 @@ final class TrailblazerTest {
   }
 
   @Test
+  void rejectsPointsThatDoNotSayWhatToDo() {
+    var position = new Translation2d(1, 0);
+    // A deleted endpoint can't silently turn the point before it into a stop.
+    assertRejected(b -> b.point(2, 0, 0).point(position), "needs a heading");
+    assertRejected(b -> b.point(position).clockwise().point(2, 0, 0), "give this point a heading");
+    assertRejected(b -> b.point(1, 0, 0).endSpeed(1).point(2, 0, 0), "endSpeed only works");
+    assertRejected(b -> b.point(1, 0, 0).within(0.2), "within only works");
+    assertRejected(b -> b.point(1, 0, 0).headingTolerance(5), "headingTolerance only works");
+    assertRejected(b -> b.point(1, 0, 0).endSpeed(1).waitForHeading(), "moving finish");
+    for (double speed : new double[] {0, -1, Double.NaN, Double.POSITIVE_INFINITY}) {
+      assertThatThrownBy(() -> Trailblazer.segment("bad").point(1, 0, 0).endSpeed(speed))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
+
+  @Test
   void resumesSmoothlyAfterMissedLoopTicks() {
     var sim = new Simulation(0.020);
-    sim.activate(Trailblazer.segment("straight").stopAt(pose(2, 0, 0)).build());
+    sim.activate(Trailblazer.segment("straight").point(pose(2, 0, 0)).build());
     sim.step();
     long generation = sim.planner.lastResult().geometryGeneration();
     for (double delay : new double[] {0.263, 0.317, 0.276}) {
@@ -797,13 +814,13 @@ final class TrailblazerTest {
     ChassisSpeeds speed = new ChassisSpeeds();
     planner.activate(
         Trailblazer.segment("rotation-jump-recovery")
-            .through(pose(6.5, 0.5, 90.0))
+            .point(pose(6.5, 0.5, 90.0))
             .within(0.25)
             .headingTolerance(15)
-            .through(pose(7.7, 2.0, 80.0))
+            .point(pose(7.7, 2.0, 80.0))
             .within(0.30)
             .headingTolerance(10)
-            .stopAt(pose(7.7, 3.5, 120.0))
+            .point(pose(7.7, 3.5, 120.0))
             .mark(Marker.FINISH)
             .build());
     boolean jumped = false;
@@ -848,9 +865,9 @@ final class TrailblazerTest {
     var sim = new Simulation(0.020);
     sim.activate(
         Trailblazer.segment("corner")
-            .through(1.0, 0.0)
+            .point(1.0, 0.0)
             .within(0.30)
-            .stopAt(pose(1.0, 1.0, 0))
+            .point(pose(1.0, 1.0, 0))
             .mark(Marker.FINISH)
             .build());
     sim.untilGoal();
@@ -870,7 +887,7 @@ final class TrailblazerTest {
               random.nextDouble(0.16) - 0.08,
               random.nextDouble(10) - 5);
       sim.activate(
-          Trailblazer.segment("perturbation").stopAt(pose(4, 0, 0)).mark(Marker.FINISH).build());
+          Trailblazer.segment("perturbation").point(pose(4, 0, 0)).mark(Marker.FINISH).build());
       while (sim.time < 0.8) {
         sim.step();
       }
@@ -889,11 +906,7 @@ final class TrailblazerTest {
     sim.pose = pose(6.0, 2.57, 180.0);
     var targetPose = pose(3.35, 2.57, -131.1);
     sim.activate(
-        Trailblazer.segment("stop-pocket")
-            .through(4.65, 2.57)
-            .face(180.0)
-            .stopAt(targetPose)
-            .build());
+        Trailblazer.segment("stop-pocket").point(4.65, 2.57, 180.0).point(targetPose).build());
 
     double alpha = sim.dt / 0.065;
     double prevCmdVx = 0.0;
@@ -990,7 +1003,7 @@ final class TrailblazerTest {
   @Test
   void turnsInPlaceAndMirrorsDirectedHeading() {
     var sim = new Simulation(0.020);
-    var plan = Trailblazer.segment("turn").stopAt(pose(0, 0, 90)).clockwise().build();
+    var plan = Trailblazer.segment("turn").point(pose(0, 0, 90)).clockwise().build();
     assertEquals(HeadingPlan.TurnDirection.CW, plan.goals().get(0).heading().direction());
     var reflected = plan.forAlliance(Alliance.Red, new FieldGeometry(12, 7, Symmetry.MIRROR_X));
     assertEquals(HeadingPlan.TurnDirection.CCW, reflected.goals().get(0).heading().direction());

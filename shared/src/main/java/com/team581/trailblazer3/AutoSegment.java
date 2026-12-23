@@ -4,6 +4,8 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static java.util.Objects.requireNonNull;
 
+import com.team581.trailblazer3.Goal.FinishTolerance;
+import com.team581.trailblazer3.Goal.PassType;
 import com.team581.trailblazer3.HeadingPlan.GatePolicy;
 import com.team581.trailblazer3.HeadingPlan.TurnDirection;
 import com.team581.trailblazer3.field.FieldGeometry;
@@ -17,7 +19,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -90,12 +91,12 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
           id,
           goal.marker());
       checkArgument(
-          i >= goals.size() - 1 || goal.passType() == Goal.PassType.THROUGH,
-          "%s: only the last point can be a stopAt or finishThrough",
+          i >= goals.size() - 1 || goal.passType() == PassType.THROUGH,
+          "%s: only the last point can stop or end the segment",
           id);
       checkArgument(
-          i != goals.size() - 1 || goal.passType() != Goal.PassType.THROUGH,
-          "%s: end with stopAt or finishThrough",
+          i != goals.size() - 1 || goal.passType() != PassType.THROUGH,
+          "%s: the last point must stop or end the segment",
           id);
     }
     goals = List.copyOf(goals);
@@ -114,11 +115,80 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
   }
 
   /**
-   * Builds a segment one point at a time. {@code through} drives past a point, {@code stopAt}
-   * settles at one, and {@code finishThrough} ends the segment still moving. Calls like {@code
-   * within}, {@code face}, and {@code mark} change the point added just before them.
+   * Builds a segment one point at a time. The robot drives through every point but the last, where
+   * it stops, or keeps moving with {@code endSpeed}. Calls like {@code within}, {@code
+   * counterClockwise}, and {@code mark} change the point added just before them, in any order.
    */
   public static final class Builder {
+    /** A point as written. {@link #resolve} turns it into a {@link Goal} once, in {@code build}. */
+    private static final class Draft {
+      private final Translation2d position;
+      private final @Nullable Rotation2d heading;
+
+      private double withinMeters = Double.NaN;
+      private double endSpeed = Double.NaN;
+      private double headingOffsetMeters;
+      private double headingTolerance = Double.NaN;
+      private TurnDirection direction = TurnDirection.SHORTEST;
+      private GatePolicy gate = GatePolicy.SOFT;
+      private @Nullable Enum<?> marker;
+
+      private Draft(Translation2d position, @Nullable Rotation2d heading) {
+        this.position = requireNonNull(position);
+        this.heading = heading;
+      }
+
+      private Goal resolve(String id, @Nullable Pose2d frame, boolean last) {
+        boolean moving = Double.isFinite(endSpeed);
+        checkState(last || !moving, "%s: endSpeed only works on the last point", id);
+        checkState(
+            !last || Double.isNaN(withinMeters),
+            "%s: within only works on a point the robot drives through",
+            id);
+        checkState(
+            !last || moving || heading != null,
+            "%s: the last point needs a heading, like .point(x, y, degrees)",
+            id);
+        checkState(
+            !last || moving || Double.isNaN(headingTolerance),
+            "%s: headingTolerance only works on a point the robot passes",
+            id);
+        checkState(
+            !moving || gate == GatePolicy.SOFT,
+            "%s: a moving finish can't wait for its heading",
+            id);
+        checkState(
+            heading != null
+                || (Double.isNaN(headingTolerance)
+                    && headingOffsetMeters == 0
+                    && direction == TurnDirection.SHORTEST
+                    && gate == GatePolicy.SOFT),
+            "%s: give this point a heading before changing how it turns",
+            id);
+        var authored = new Pose2d(position, heading == null ? Rotation2d.kZero : heading);
+        var pose = frame == null ? authored : place(authored, frame);
+        var turn = HeadingPlan.AT_POINT;
+        return new Goal(
+            pose,
+            !last ? PassType.THROUGH : moving ? PassType.FINISH_THROUGH : PassType.STOP,
+            Double.isNaN(withinMeters) ? Goal.DEFAULT_WITHIN_METERS : withinMeters,
+            !last ? Double.POSITIVE_INFINITY : moving ? endSpeed : 0,
+            moving ? Double.POSITIVE_INFINITY : 0,
+            FinishTolerance.DEFAULT,
+            marker,
+            heading == null
+                ? null
+                : new HeadingPlan(
+                    headingOffsetMeters,
+                    direction,
+                    gate,
+                    Double.isNaN(headingTolerance) ? turn.toleranceRadians() : headingTolerance,
+                    turn.angularSpeedTolerance(),
+                    turn.dwellSeconds(),
+                    !Double.isNaN(headingTolerance)));
+      }
+    }
+
     private record SourceCapture(
         String className, BiConsumer<AutoSegment, List<Integer>> consumer) {}
 
@@ -140,11 +210,18 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       }
     }
 
+    /** Moves a pose written in a target's own frame (+x along its heading) onto the target. */
+    private static Pose2d place(Pose2d local, Pose2d target) {
+      return new Pose2d(
+          local.getTranslation().rotateBy(target.getRotation()).plus(target.getTranslation()),
+          local.getRotation().plus(target.getRotation()));
+    }
+
     private final String id;
     private Limits limits = Limits.ROBOT_MAXIMUM;
-    private final List<Goal> goals = new ArrayList<>();
+    private final List<Draft> points = new ArrayList<>();
     private @Nullable Pose2d frame;
-    private final @Nullable List<Integer> goalLines =
+    private final @Nullable List<Integer> pointLines =
         SOURCE_CAPTURE.get() == null ? null : new ArrayList<>();
 
     Builder(String id) {
@@ -153,65 +230,61 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
 
     // ----- Points -----
 
+    /** Resolves every point, on the field and with its heading, and makes the segment. */
     public AutoSegment build() {
-      var target = frame;
-      UnaryOperator<Goal> place =
-          target == null ? UnaryOperator.identity() : goal -> goal.placedAt(target);
-      var segment = new AutoSegment(id, limits, goals.stream().map(place).toList());
-      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
-      if (goalLines != null && capture != null && goalLines.size() == goals.size()) {
-        capture.consumer().accept(segment, List.copyOf(goalLines));
+      checkState(!points.isEmpty(), "%s: add a point", id);
+      var goals = new ArrayList<Goal>();
+      for (int i = 0; i < points.size(); i++) {
+        goals.add(points.get(i).resolve(id, frame, i == points.size() - 1));
+      }
+      var segment = new AutoSegment(id, limits, goals);
+      SourceCapture capture = pointLines != null ? SOURCE_CAPTURE.get() : null;
+      if (pointLines != null && capture != null && pointLines.size() == goals.size()) {
+        capture.consumer().accept(segment, List.copyOf(pointLines));
       }
       return segment;
     }
 
     /** Turn clockwise to this point's heading. */
     public Builder clockwise() {
-      return change(
-          goal -> goal.withHeading(goal.headingToChange().withDirection(TurnDirection.CW)));
+      last().direction = TurnDirection.CW;
+      return this;
     }
 
     /** Turn counterclockwise to this point's heading. */
     public Builder counterClockwise() {
-      return change(
-          goal -> goal.withHeading(goal.headingToChange().withDirection(TurnDirection.CCW)));
+      last().direction = TurnDirection.CCW;
+      return this;
     }
 
-    /** Face {@code degrees} (field heading, counterclockwise from +X). */
-    public Builder face(double degrees) {
-      return change(goal -> goal.withHeading(HeadingPlan.to(Rotation2d.fromDegrees(degrees))));
-    }
-
-    /** End the segment at {@code pose} still moving at {@code speed} m/s, for the next segment. */
-    public Builder finishThrough(Pose2d pose, double speed) {
-      return add(Goal.finishThrough(pose, speed));
-    }
-
-    /** End the segment at {@code point} still moving at {@code speed} m/s. */
-    public Builder finishThrough(Translation2d point, double speed) {
-      return add(Goal.finishThrough(point, speed));
+    /**
+     * End the segment still moving at up to {@code metersPerSecond}, for the next segment. Only on
+     * the last point.
+     */
+    public Builder endSpeed(double metersPerSecond) {
+      checkArgument(
+          Double.isFinite(metersPerSecond) && metersPerSecond > 0,
+          "%s: endSpeed must be more than 0; leave it out to stop",
+          id);
+      last().endSpeed = metersPerSecond;
+      return this;
     }
 
     /** How far off the heading may be when the robot passes this point, in degrees. */
     public Builder headingTolerance(double degrees) {
-      return change(goal -> {
-        checkState(
-            goal.passType() == Goal.PassType.THROUGH
-                && goal.heading() != null
-                && goal.heading().target() instanceof HeadingPlan.Target.Fixed,
-            "%s: headingTolerance only works on a through point with a heading",
-            id);
-        return goal.withHeading(goal.heading().withTolerance(Rotation2d.fromDegrees(degrees)));
-      });
+      checkArgument(
+          Double.isFinite(degrees) && degrees >= 0, "%s: headingTolerance must be 0 or more", id);
+      last().headingTolerance = Math.toRadians(degrees);
+      return this;
     }
-
-    // ----- Changes to the last point -----
 
     /** Record {@code marker} when the robot passes this point; check it with passedMarker. */
     public Builder mark(Enum<?> marker) {
-      return change(goal -> goal.withMarker(marker));
+      last().marker = requireNonNull(marker);
+      return this;
     }
 
+    // ----- Speed limits for the whole segment (robot maximum unless set) -----
     public Builder maxAcceleration(double metersPerSecondSquared) {
       limits =
           new Limits(
@@ -267,9 +340,32 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return this;
     }
 
+    /** Drive past ({@code x}, {@code y}) while turning toward the next point with a heading. */
+    public Builder point(double xMeters, double yMeters) {
+      return point(new Translation2d(xMeters, yMeters));
+    }
+
+    /** Drive to ({@code x}, {@code y}) facing {@code headingDegrees} there. */
+    public Builder point(double xMeters, double yMeters, double headingDegrees) {
+      return add(
+          new Draft(new Translation2d(xMeters, yMeters), Rotation2d.fromDegrees(headingDegrees)));
+    }
+
+    /** Drive to {@code pose}, facing its heading there. */
+    public Builder point(Pose2d pose) {
+      return add(new Draft(pose.getTranslation(), pose.getRotation()));
+    }
+
+    /** Drive past {@code position} while turning toward the next point with a heading. */
+    public Builder point(Translation2d position) {
+      return add(new Draft(position, null));
+    }
+
     /** Finish turning {@code meters} before reaching this point. */
     public Builder reachHeadingBefore(double meters) {
-      return change(goal -> goal.withHeading(goal.headingToChange().withOffset(-meters)));
+      checkArgument(Double.isFinite(meters), "%s: reachHeadingBefore must be a distance", id);
+      last().headingOffsetMeters = -meters;
+      return this;
     }
 
     /**
@@ -277,60 +373,29 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
      * is (0, 0), +x is its heading, and headings are relative to it. Call before adding points.
      */
     public Builder relativeTo(Pose2d target) {
-      checkState(goals.isEmpty(), "%s: call relativeTo before adding points", id);
+      checkState(points.isEmpty(), "%s: call relativeTo before adding points", id);
       frame = requireNonNull(target);
       return this;
     }
 
-    /** Stop at ({@code x}, {@code y}) facing {@code headingDegrees}. */
-    public Builder stopAt(double xMeters, double yMeters, double headingDegrees) {
-      return stopAt(new Pose2d(xMeters, yMeters, Rotation2d.fromDegrees(headingDegrees)));
-    }
-
-    // ----- Speed limits for the whole segment (robot maximum unless set) -----
-
-    /** Stop at {@code pose}. */
-    public Builder stopAt(Pose2d pose) {
-      return add(Goal.stop(pose));
-    }
-
-    /** Stop at {@code point}, facing 0° unless you add {@code face}. */
-    public Builder stopAt(Translation2d point) {
-      return add(Goal.stop(new Pose2d(point, Rotation2d.kZero)));
-    }
-
-    /** Drive past ({@code x}, {@code y}) without changing the heading plan. */
-    public Builder through(double xMeters, double yMeters) {
-      return through(new Translation2d(xMeters, yMeters));
-    }
-
-    /** Drive past {@code pose}, turning toward its heading. */
-    public Builder through(Pose2d pose) {
-      return add(Goal.through(pose));
-    }
-
-    /** Drive past {@code point} without changing the heading plan. */
-    public Builder through(Translation2d point) {
-      return add(Goal.through(point));
-    }
-
-    // ----- Finish -----
-
     /** Hold position at this point until the robot faces its heading. */
     public Builder waitForHeading() {
-      return change(goal -> goal.withHeading(goal.headingToChange().withGate(GatePolicy.HARD)));
+      last().gate = GatePolicy.HARD;
+      return this;
     }
 
-    /** How far from a through point the robot may cut the corner, in meters (default 0.25). */
+    /** How far from this point the robot may cut the corner, in meters (default 0.25). */
     public Builder within(double meters) {
-      return change(goal -> goal.withWithin(meters));
+      checkArgument(Double.isFinite(meters) && meters >= 0, "%s: within must be 0 or more", id);
+      last().withinMeters = meters;
+      return this;
     }
 
-    private Builder add(Goal goal) {
-      goals.add(goal);
-      SourceCapture capture = goalLines != null ? SOURCE_CAPTURE.get() : null;
-      if (goalLines != null && capture != null) {
-        goalLines.add(
+    private Builder add(Draft point) {
+      points.add(point);
+      SourceCapture capture = pointLines != null ? SOURCE_CAPTURE.get() : null;
+      if (pointLines != null && capture != null) {
+        pointLines.add(
             StackWalker.getInstance()
                 .walk(frames ->
                     frames
@@ -343,11 +408,9 @@ public record AutoSegment(String id, Limits limits, List<Goal> goals) {
       return this;
     }
 
-    private Builder change(UnaryOperator<Goal> change) {
-      checkState(!goals.isEmpty(), "%s: add a point before changing it", id);
-      int last = goals.size() - 1;
-      goals.set(last, change.apply(goals.get(last)));
-      return this;
+    private Draft last() {
+      checkState(!points.isEmpty(), "%s: add a point before changing it", id);
+      return points.get(points.size() - 1);
     }
   }
 }

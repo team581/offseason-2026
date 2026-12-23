@@ -447,7 +447,7 @@ public final class PathBuilder {
                       terminal.pose().getRotation().getSin()));
       checkArgument(
           finishDir.getNorm() > EPSILON && braking > 0,
-          "finishThrough requires a direction and braking capacity");
+          "a moving finish requires a direction and braking capacity");
       double desired =
           Math.max(1.5, 1.15 * terminal.passSpeed() * terminal.passSpeed() / (2 * braking));
       double overrun = Math.min(desired, terminal.maxOverrunMeters());

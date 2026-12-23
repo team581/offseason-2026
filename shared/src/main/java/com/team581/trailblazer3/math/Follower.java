@@ -3,7 +3,6 @@ package com.team581.trailblazer3.math;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.team581.trailblazer3.math.DrivetrainLimits.responseDelaySeconds;
 import static com.team581.trailblazer3.math.DrivetrainLimits.translationResponseSeconds;
-import static com.team581.trailblazer3.math.HeadingSchedule.turnDelta;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
@@ -43,14 +42,18 @@ public final class Follower {
     private final DrivetrainLimits limits;
     private final SegmentPath geometry;
     private final Pose2d[] samples;
+    private final JointReference reference;
 
-    private PlannedPath(AutoSegment segment, DrivetrainLimits limits, SegmentPath geometry) {
+    private PlannedPath(
+        AutoSegment segment,
+        DrivetrainLimits limits,
+        SegmentPath geometry,
+        JointReference reference) {
+      this.reference = reference;
       this.segment = segment;
       this.limits = limits;
       this.geometry = geometry;
-      samples =
-          sampleSegmentPoses(
-              geometry.start(), geometry.path(), segment.goals(), PATH_LOG_SPACING, new double[5]);
+      samples = samplePoses(geometry.path(), geometry.heading(), PATH_LOG_SPACING);
     }
 
     /** Allows small entry offsets. Nearby obstacles don't matter: planning never reads them. */
@@ -75,11 +78,18 @@ public final class Follower {
     /** Planned pose at the terminal goal, before any moving-handoff braking extension. */
     public Pose2d endPose() {
       double terminal = geometry.path().anchors().get(segment.goals().size() - 1);
-      var heading =
-          plannedHeadingAtRadians(
-              geometry.start(), geometry.path(), segment.goals(), terminal, new double[5]);
       return new Pose2d(
-          geometry.path().sample(terminal).position(), Rotation2d.fromRadians(heading));
+          geometry.path().sample(terminal).position(),
+          Rotation2d.fromRadians(geometry.heading().sample(terminal).angle()));
+    }
+
+    /** The heading at every distance along {@link #path}. */
+    public HeadingSchedule heading() {
+      return geometry.heading();
+    }
+
+    public PathBuilder.Path path() {
+      return geometry.path();
     }
 
     /**
@@ -88,7 +98,12 @@ public final class Follower {
      * PathClipCheck#HEADING_STEP_RADIANS}, with any turn the robot finishes in place at the end.
      */
     public PathClipCheck.PlannedPoses plannedPoses() {
-      return Follower.plannedPoses(geometry, segment.goals());
+      return Follower.plannedPoses(geometry);
+    }
+
+    /** When the robot plans to be where along this path, starting from rest. */
+    public JointReference reference() {
+      return reference;
     }
 
     public Pose2d[] sampledPoses() {
@@ -102,16 +117,17 @@ public final class Follower {
 
   private record Barrier(double progress, boolean closed) {}
 
-  private record HeadingPassage(int goal, double progress, HeadingPlan keyframe) {}
-
-  private record SegmentPath(
-      Pose2d start,
-      PathBuilder.Path path,
-      List<HeadingSchedule> headings,
-      List<HeadingPassage> passages) {}
+  private record SegmentPath(Pose2d start, PathBuilder.Path path, HeadingSchedule heading) {}
 
   public static final double PATH_LOG_SPACING = 0.10;
   private static final double CORRIDOR = 0.30;
+
+  /** This close to where the robot stops, translation holds position, so the turn finishes. */
+  private static final double IN_PLACE_METERS = 0.08;
+
+  /** Smooths the aim's turn rate, which is measured from one loop to the next. */
+  private static final double AIM_RATE_FILTER_SECONDS = 0.10;
+
   private static final double DIVERGENCE_DWELL = 0.15;
   private static final double DT_FILTER_ALPHA = 0.20;
   private static final double MAX_TICK_INTERVAL = 0.25;
@@ -120,44 +136,44 @@ public final class Follower {
       new TickResult(
           new ChassisSpeeds(), RuntimeStatus.IDLE, false, LimitingFactor.NONE, 0, 0.0, "");
 
-  /** Samples discrete poses along a path geometry with planned per-goal headings for previews. */
-  public static Pose2d[] sampleSegmentPoses(
-      Pose2d startPose, PathBuilder.Path geometry, List<Goal> goals, double stepMeters) {
-    if (geometry == null
-        || goals == null
-        || goals.isEmpty()
-        || !Double.isFinite(stepMeters)
-        || stepMeters <= 0) {
-      return new Pose2d[0];
+  /** Planned poses every {@code stepMeters} or less along a path, for logs and previews. */
+  public static Pose2d[] samplePoses(
+      PathBuilder.Path path, HeadingSchedule heading, double stepMeters) {
+    checkArgument(Double.isFinite(stepMeters) && stepMeters > 0, "Invalid sample spacing");
+    int intervals = Math.max(1, (int) Math.ceil(path.length() / stepMeters));
+    var poses = new Pose2d[intervals + 1];
+    double[] sample = new double[5];
+    for (int i = 0; i <= intervals; i++) {
+      double s = path.length() * i / intervals;
+      path.sampleInto(s, sample);
+      poses[i] =
+          new Pose2d(sample[0], sample[1], Rotation2d.fromRadians(heading.sample(s).angle()));
     }
-    return sampleSegmentPoses(startPose, geometry, goals, stepMeters, new double[5]);
+    return poses;
   }
 
-  private static SegmentPath buildPath(
-      Pose2d pose, List<Goal> goals, DrivetrainLimits limits, int from) {
+  /** Adds a pose, and enough before it that the heading never jumps far between two poses. */
+  private static void addPoses(
+      List<Double> progress, List<Double> headings, double s, double heading) {
+    double previousS = progress.get(progress.size() - 1);
+    double previousHeading = headings.get(headings.size() - 1);
+    int pieces =
+        (int) Math.ceil(Math.abs(heading - previousHeading) / PathClipCheck.HEADING_STEP_RADIANS);
+    for (int j = 1; j < pieces; j++) {
+      progress.add(MathUtil.interpolate(previousS, s, (double) j / pieces));
+      headings.add(MathUtil.interpolate(previousHeading, heading, (double) j / pieces));
+    }
+    progress.add(s);
+    headings.add(heading);
+  }
+
+  private static SegmentPath buildPath(Pose2d pose, List<Goal> goals, DrivetrainLimits limits) {
     var path =
         PathBuilder.build(
             pose.getTranslation(), goals, Math.min(limits.braking(), limits.friction()));
     checkArgument(path.length() <= 100, "Path exceeds profile capacity");
-    var passages = new ArrayList<HeadingPassage>();
-    double precedingAnchor = 0;
-    double terminal = path.anchors().get(goals.size() - 1);
-    for (int i = 0; i < goals.size(); i++) {
-      var goal = goals.get(i);
-      var keyframe = headingForGoal(goal);
-      if (keyframe == null) {
-        continue;
-      }
-      double anchor =
-          MathUtil.clamp(
-              path.anchors().get(i) + keyframe.offsetMeters(), precedingAnchor, terminal);
-      if (HeadingSchedule.applies(goal)) {
-        passages.add(new HeadingPassage(from + i, anchor, keyframe));
-      }
-      precedingAnchor = anchor;
-    }
-    var headings = HeadingSchedule.build(path, goals, pose.getRotation().getRadians());
-    return new SegmentPath(pose, path, List.copyOf(headings), List.copyOf(passages));
+    return new SegmentPath(
+        pose, path, HeadingSchedule.build(path, goals, pose.getRotation().getRadians()));
   }
 
   private static double checkPeriod(double nominalDt) {
@@ -232,106 +248,33 @@ public final class Follower {
         && Double.isFinite(pose.getRotation().getRadians());
   }
 
-  private static HeadingPlan headingForGoal(Goal goal) {
-    if (goal.heading() != null) {
-      return goal.heading();
-    }
-    return goal.passType() == Goal.PassType.STOP ? HeadingPlan.to(goal.pose().getRotation()) : null;
-  }
-
-  private static double plannedHeadingAtRadians(
-      Pose2d startPose,
-      PathBuilder.Path geometry,
-      List<Goal> goals,
-      double s,
-      double[] sampleScratch) {
-    double segStart = 0;
-    double current = startPose.getRotation().getRadians();
-    for (int i = 0; i < goals.size(); i++) {
-      var goal = goals.get(i);
-      var keyframe = headingForGoal(goal);
-      if (keyframe == null) {
-        continue;
-      }
-      double anchor =
-          MathUtil.clamp(
-              geometry.anchors().get(i) + keyframe.offsetMeters(), segStart, geometry.length());
-      double turnStart = segStart;
-      double target = current;
-      if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
-        target = fixed.angle().getRadians();
-      } else if (keyframe.target() instanceof HeadingPlan.Target.Travel) {
-        geometry.sampleInto(s, sampleScratch);
-        if (Math.hypot(sampleScratch[2], sampleScratch[3]) > 1e-6) {
-          target = Math.atan2(sampleScratch[3], sampleScratch[2]);
-        }
-      }
-      if (s <= anchor || i == goals.size() - 1) {
-        double fraction =
-            anchor > turnStart + 1e-9
-                ? MathUtil.clamp((s - turnStart) / (anchor - turnStart), 0, 1)
-                : (s >= turnStart - 1e-9 ? 1.0 : 0.0);
-        double diff = turnDelta(current, target, keyframe.direction());
-        return current + fraction * diff;
-      }
-      current = target;
-      segStart = anchor;
-    }
-    return current;
-  }
-
-  private static PathClipCheck.PlannedPoses plannedPoses(SegmentPath geometry, List<Goal> goals) {
+  private static PathClipCheck.PlannedPoses plannedPoses(SegmentPath geometry) {
     var path = geometry.path();
-    double[] scratch = new double[5];
+    var schedule = geometry.heading();
     var progress = new ArrayList<Double>();
     var headings = new ArrayList<Double>();
+    progress.add(0.0);
+    headings.add(schedule.sample(-1).angle());
     int intervals =
         Math.max(1, (int) Math.ceil(path.length() / PathClipCheck.PROGRESS_STEP_METERS));
-    double previousS = 0;
-    double previousHeading = geometry.start().getRotation().getRadians();
-    progress.add(0.0);
-    headings.add(previousHeading);
-    for (int i = 1; i <= intervals; i++) {
+    int node = 1;
+    for (int i = 0; i <= intervals; i++) {
       double s = path.length() * i / intervals;
-      double heading = trackedHeadingRadians(geometry, goals, s, scratch);
-      double jump = MathUtil.angleModulus(heading - previousHeading);
-      int pieces = (int) Math.ceil(Math.abs(jump) / PathClipCheck.HEADING_STEP_RADIANS);
-      for (int j = 1; j < pieces; j++) {
-        double between = MathUtil.interpolate(previousS, s, (double) j / pieces);
-        progress.add(between);
-        headings.add(previousHeading + jump * j / pieces);
-      }
-      progress.add(s);
-      headings.add(heading);
-      previousS = s;
-      previousHeading = heading;
-    }
-    // A fixed heading the path ends before reaching is finished by turning in place.
-    for (int i = goals.size() - 1; i >= 0; i--) {
-      var keyframe = headingForGoal(goals.get(i));
-      if (keyframe == null) {
-        continue;
-      }
-      if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
-        double target = fixed.angle().getRadians();
-        // Already there: a direction would otherwise turn a rounding error into a full turn.
-        double turn =
-            Math.abs(MathUtil.angleModulus(target - previousHeading)) <= 1e-3
-                ? 0
-                : turnDelta(previousHeading, target, keyframe.direction());
-        int pieces = (int) Math.ceil(Math.abs(turn) / PathClipCheck.HEADING_STEP_RADIANS);
-        for (int j = 1; j <= pieces; j++) {
-          progress.add(path.length());
-          headings.add(previousHeading + turn * j / pieces);
+      // Turns in place, step by step where they happen.
+      for (; node < schedule.nodeCount() && schedule.node(node) <= s; node++) {
+        if (schedule.node(node) == schedule.node(node - 1)) {
+          addPoses(progress, headings, schedule.node(node), schedule.nodeAngle(node - 1));
+          addPoses(progress, headings, schedule.node(node), schedule.nodeAngle(node));
         }
       }
-      break;
+      addPoses(progress, headings, s, schedule.sample(s).angle());
     }
     int n = progress.size();
     double[] p = new double[n];
     double[] x = new double[n];
     double[] y = new double[n];
     double[] h = new double[n];
+    double[] scratch = new double[5];
     for (int i = 0; i < n; i++) {
       p[i] = progress.get(i);
       path.sampleInto(p[i], scratch);
@@ -339,45 +282,8 @@ public final class Follower {
       y[i] = scratch[1];
       h[i] = headings.get(i);
     }
-    double[] anchors = new double[goals.size()];
-    for (int i = 0; i < anchors.length; i++) {
-      anchors[i] = path.anchors().get(i);
-    }
+    double[] anchors = path.anchors().stream().mapToDouble(Double::doubleValue).toArray();
     return new PathClipCheck.PlannedPoses(p, x, y, h, anchors);
-  }
-
-  private static Pose2d[] sampleSegmentPoses(
-      Pose2d startPose,
-      PathBuilder.Path geometry,
-      List<Goal> goals,
-      double stepMeters,
-      double[] sampleScratch) {
-    double pathLength = geometry.length();
-    int intervals = Math.max(1, (int) Math.ceil(pathLength / stepMeters));
-    Pose2d[] poses = new Pose2d[intervals + 1];
-    for (int i = 0; i <= intervals; i++) {
-      double s = (pathLength * i) / intervals;
-      geometry.sampleInto(s, sampleScratch);
-      double px = sampleScratch[0];
-      double py = sampleScratch[1];
-      double headingRad = plannedHeadingAtRadians(startPose, geometry, goals, s, sampleScratch);
-      poses[i] = new Pose2d(px, py, Rotation2d.fromRadians(headingRad));
-    }
-    return poses;
-  }
-
-  /**
-   * The heading the follower tracks at {@code s}: the heading schedule where one covers {@code s},
-   * otherwise the planned turn toward the next heading goal.
-   */
-  private static double trackedHeadingRadians(
-      SegmentPath geometry, List<Goal> goals, double s, double[] sampleScratch) {
-    for (var section : geometry.headings()) {
-      if (s >= section.start() && s <= section.end()) {
-        return section.sample(s).angle();
-      }
-    }
-    return plannedHeadingAtRadians(geometry.start(), geometry.path(), goals, s, sampleScratch);
   }
 
   private static Translation2d translation(ChassisSpeeds speed) {
@@ -397,12 +303,10 @@ public final class Follower {
   private final List<HeadingArrival> headingArrivals = new ArrayList<>();
   private List<Goal> goals = ImmutableList.of();
   private DrivetrainLimits limits;
-  private List<Goal> activeGoals = ImmutableList.of();
   private boolean[] openedGates = new boolean[0];
   private PathBuilder.Path path;
   private @Nullable SegmentPath installed;
   private PlannedPath preparedSegment;
-  private int remainingGoalStart;
   private int goalIndex;
   private long generation;
   private double highWater;
@@ -415,13 +319,15 @@ public final class Follower {
   private int headingGoalIndex = -1;
   private double headingDwell;
   private double gateWait;
+  private final HeadingController turn = new HeadingController();
+
+  /** The heading being turned to: a goal's, or the aim. Checked by gates and the final stop. */
   private double targetHeading;
-  private double targetDerivative;
-  private double referenceAlpha;
-  private boolean faceTravel;
+
+  private double aim;
+  private double aimRate;
   private boolean overridingHeading;
-  private List<HeadingSchedule> pathHeadings = ImmutableList.of();
-  private List<HeadingPassage> headingPassages = ImmutableList.of();
+  private HeadingSchedule schedule;
   private int nextHeadingPassage;
   private double previousHeadingProgress;
 
@@ -430,9 +336,6 @@ public final class Follower {
   private boolean terminalLatched;
   private boolean stopPositionLatched;
   private boolean stopHeadingLatched;
-  private Pose2d rebuildStartPose = Pose2d.kZero;
-
-  private HeadingPlanner.State heading;
 
   private ChassisSpeeds previous;
 
@@ -456,7 +359,7 @@ public final class Follower {
   /** Installs a planned path. Check {@link PlannedPath#acceptsStart} first. */
   public void activate(PlannedPath prepared) {
     install(prepared.segment, prepared.limits);
-    installPath(prepared.geometry, goals, 0);
+    installPath(prepared.geometry);
     preparedSegment = prepared;
   }
 
@@ -476,11 +379,10 @@ public final class Follower {
     goals = ImmutableList.of();
     path = null;
     preparedSegment = null;
-    activeGoals = ImmutableList.of();
     openedGates = new boolean[0];
     passed.clear();
     previous = null;
-    heading = null;
+    turn.reset();
     lastTime = Double.NaN;
     filteredDt = nominalDt;
     result =
@@ -491,13 +393,13 @@ public final class Follower {
   /** Where the path being driven makes the bumpers touch {@code field}, if anywhere. */
   public List<PathClipCheck.Clip> clips(FieldClearance field) {
     var geometry = installed;
-    return path == null || geometry == null || activeGoals.isEmpty()
+    return path == null || geometry == null || goals.isEmpty()
         ? ImmutableList.of()
-        : PathClipCheck.check(plannedPoses(geometry, activeGoals), field);
+        : PathClipCheck.check(plannedPoses(geometry), field);
   }
 
   public Optional<Pose2d> currentTargetPose() {
-    if (path == null || heading == null) {
+    if (path == null || !turn.started()) {
       return Optional.empty();
     }
     path.sampleInto(highWater, headingSampleScratch);
@@ -505,7 +407,7 @@ public final class Follower {
         new Pose2d(
             headingSampleScratch[0],
             headingSampleScratch[1],
-            Rotation2d.fromRadians(heading.angle())));
+            Rotation2d.fromRadians(turn.angle())));
   }
 
   public ImmutableList<HeadingArrival> headingArrivals() {
@@ -528,21 +430,30 @@ public final class Follower {
     return path == null ? -1 : generation;
   }
 
-  /** Builds the path for {@code segment} from {@code start}. Safe to call on another thread. */
+  /**
+   * Builds the path for {@code segment} from {@code start} and the fastest way to turn along it.
+   * Safe to call on another thread; too slow for the robot loop.
+   */
   public PlannedPath plan(AutoSegment segment, Pose2d start) {
     checkArgument(finite(start), "Invalid segment start pose");
     var derived = baseLimits.withCaps(segment.limits());
-    var geometry = buildPath(start, segment.goals(), derived, 0);
-    return new PlannedPath(segment, derived, geometry);
+    var geometry = buildPath(start, segment.goals(), derived);
+    var fastest =
+        JointReference.fastest(geometry.path(), segment.goals(), geometry.heading(), derived);
+    return new PlannedPath(
+        segment,
+        derived,
+        new SegmentPath(start, geometry.path(), fastest.heading()),
+        fastest.reference());
   }
 
   public Pose2d[] sampledPathPoses(double stepMeters) {
-    if (path == null || activeGoals.isEmpty() || !Double.isFinite(stepMeters) || stepMeters <= 0) {
+    if (path == null || goals.isEmpty() || !Double.isFinite(stepMeters) || stepMeters <= 0) {
       return new Pose2d[0];
     }
     return preparedSegment != null && stepMeters == PATH_LOG_SPACING
         ? preparedSegment.sampledPoses()
-        : sampleSegmentPoses(rebuildStartPose, path, activeGoals, stepMeters, headingSampleScratch);
+        : samplePoses(path, schedule, stepMeters);
   }
 
   /** Runs one loop with the planned headings. */
@@ -574,7 +485,7 @@ public final class Follower {
               "");
       return result;
     }
-    if (atGoal() && activeGoals.get(activeGoals.size() - 1).passType() == Goal.PassType.STOP) {
+    if (atGoal() && goals.get(goals.size() - 1).passType() == Goal.PassType.STOP) {
       return result;
     }
     if (!Double.isFinite(nowSeconds) || !finite(measuredPose) || !finite(measuredFieldSpeeds)) {
@@ -609,20 +520,6 @@ public final class Follower {
     boolean overriding = headingOverride != null;
     boolean overrideChanged = overriding != overridingHeading;
     overridingHeading = overriding;
-    if (firstTick || path == null || reseed || overrideChanged) {
-      double measuredHeading = measuredPose.getRotation().getRadians();
-      if (heading != null) {
-        measuredHeading =
-            heading.angle() + MathUtil.angleModulus(measuredHeading - heading.angle());
-      }
-      heading = new HeadingPlanner.State(measuredHeading, previous.omegaRadiansPerSecond);
-      referenceAlpha = 0.0;
-    }
-    if (firstTick || path == null || overrideChanged) {
-      headingGoalIndex = -1;
-      targetHeading = heading.angle();
-      stopHeadingLatched = false;
-    }
     if (missedTick) {
       dwell = 0;
       headingDwell = 0;
@@ -633,14 +530,15 @@ public final class Follower {
 
     String diagnostic = missedTick ? "MISSED_TICK_RECOVERY" : "";
     if (path == null) {
-      rebuild(measuredPose, remainingGoalStart);
+      installPath(buildPath(measuredPose, goals, limits));
+      firstTick = true;
     } else if (firstTick) {
       previousMeasuredHeading = measuredPose.getRotation();
     }
 
     double firstAllowed = goalIndex > 1 ? path.anchors().get(goalIndex - 2) : 0;
     double lastAllowed =
-        goalIndex + 1 < activeGoals.size() ? path.anchors().get(goalIndex + 1) : path.length();
+        goalIndex + 1 < goals.size() ? path.anchors().get(goalIndex + 1) : path.length();
     var projected =
         path.project(
             measuredPose.getTranslation(),
@@ -653,13 +551,50 @@ public final class Follower {
       divergence = 0;
     }
 
+    double measuredHeading = measuredPose.getRotation().getRadians();
+    double headingProgress = Math.max(projected.progress(), highWater);
+    if (overrideChanged && !overriding && !firstTick) {
+      // The aim let go: spread the headings still ahead over the rest of the path from here. What
+      // the abandoned headings would have reached by now doesn't matter.
+      schedule =
+          HeadingSchedule.build(
+              path, goals, Math.min(headingProgress, path.length()), measuredHeading);
+      installed = new SegmentPath(measuredPose, path, schedule);
+      profilerWorkspace.prepare(path, schedule, limits);
+      headingGoalIndex = -1;
+    }
+    if (firstTick || reseed || overrideChanged) {
+      double near;
+      if (overriding) {
+        near = headingOverride.getRadians();
+      } else if (firstTick || overrideChanged || !turn.started()) {
+        // Before any turn in place at the start, so a directed turn goes the way it says.
+        near = schedule.nodeAngle(0);
+      } else {
+        near = turn.angle();
+      }
+      turn.startFrom(
+          near + MathUtil.angleModulus(measuredHeading - near), previous.omegaRadiansPerSecond);
+      stopHeadingLatched = false;
+    }
+
     Barrier barrier;
     if (headingOverride != null) {
       barrier = new Barrier(path.length(), false);
-      targetDerivative = 0;
-      faceTravel = false;
-      targetHeading =
-          heading.angle() + MathUtil.angleModulus(headingOverride.getRadians() - heading.angle());
+      double next =
+          firstTick || reseed || overrideChanged
+              ? headingOverride.getRadians()
+              : aim + MathUtil.angleModulus(headingOverride.getRadians() - aim);
+      double moved = overrideChanged || firstTick || reseed ? 0 : (next - aim) / dt;
+      aimRate =
+          firstTick || reseed || overrideChanged
+              ? 0
+              : aimRate
+                  + dt
+                      / (AIM_RATE_FILTER_SECONDS + dt)
+                      * (MathUtil.clamp(moved, -limits.maxOmega(), limits.maxOmega()) - aimRate);
+      aim = next;
+      targetHeading = next;
     } else {
       barrier = headingBarrier(measuredPose, measuredFieldSpeeds, projected, dt);
     }
@@ -678,8 +613,8 @@ public final class Follower {
     }
 
     RuntimeStatus status = atGoal() ? RuntimeStatus.AT_GOAL : RuntimeStatus.RUNNING;
-    while (goalIndex < activeGoals.size()) {
-      var goal = activeGoals.get(goalIndex);
+    while (goalIndex < goals.size()) {
+      var goal = goals.get(goalIndex);
       if (goal.passType() == Goal.PassType.STOP) {
         break;
       }
@@ -696,46 +631,44 @@ public final class Follower {
       }
     }
 
-    var terminal = activeGoals.get(activeGoals.size() - 1);
+    var terminal = goals.get(goals.size() - 1);
     double progress = projected.progress();
     double along = translation(previous).dot(projected.sample().tangent());
-    var downstreamSpans =
-        overriding
-            ? ImmutableList.<RotationBudgetEstimator.HeadingSpan>of()
-            : collectDownstreamHeadingSpans(progress, barrier.progress());
     // A heading over progress never goes backward: after a push back it holds until the robot
     // passes its furthest progress again, so the stretch in between needs no rotation.
-    double headingProgress = Math.max(progress, highWater);
-    HeadingSchedule spatial = null;
-    for (var section : overriding ? ImmutableList.<HeadingSchedule>of() : pathHeadings) {
-      if (headingProgress >= section.start()
-          && headingProgress < section.end()
-          && !barrier.closed()) {
-        spatial = section;
-        break;
-      }
+    headingProgress = Math.max(progress, highWater);
+    if (barrier.progress() - headingProgress <= IN_PLACE_METERS) {
+      // Close enough to stop there, so turn to the heading it holds.
+      headingProgress = barrier.progress();
     }
+    double pathSpeed = Math.max(0, measured.dot(projected.sample().tangent()));
     double lookaheadDt = Math.max(dt, filteredDt);
-    var profile =
-        profileTranslation(
-            progress, along, barrier.progress(), downstreamSpans, spatial != null, dt, lookaheadDt);
     double remainingToBarrier = Math.max(0.0, barrier.progress() - progress);
     double brakingSpeed =
         Math.sqrt(2.0 * Math.min(limits.braking(), limits.friction()) * remainingToBarrier);
-    double cappedBrakingSpeed = Math.min(limits.maxSpeed(), brakingSpeed);
-    double headingBudgetSpeed = Math.max(profile.speed(), cappedBrakingSpeed);
+    double headingBudgetSpeed = Math.min(limits.maxSpeed(), brakingSpeed);
 
+    // Turn first: the speed profile then leaves room for whatever turn is under way.
+    double omega =
+        turnRate(
+            overriding,
+            headingProgress,
+            pathSpeed,
+            along,
+            headingBudgetSpeed,
+            measuredHeading,
+            measuredFieldSpeeds.omegaRadiansPerSecond,
+            dt);
+    var profile =
+        profileTranslation(progress, along, barrier.progress(), overriding, dt, lookaheadDt);
     var tolerance = terminal.finishTolerance();
     boolean stopTerminalWindow =
         terminal.passType() == Goal.PassType.STOP
             && !barrier.closed()
-            && goalIndex >= activeGoals.size() - 1
+            && goalIndex >= goals.size() - 1
             && path.length() - progress <= Math.max(CORRIDOR, tolerance.positionMeters() + 0.05);
-    double headingError =
-        Math.abs(MathUtil.angleModulus(targetHeading - measuredPose.getRotation().getRadians()));
-    if (stopTerminalWindow
-        && Math.abs(targetDerivative * profile.speed()) <= 1e-3
-        && Math.abs(targetHeading - heading.angle()) < Math.PI / 2) {
+    double headingError = Math.abs(MathUtil.angleModulus(targetHeading - measuredHeading));
+    if (stopTerminalWindow && Math.abs(targetHeading - turn.angle()) < Math.PI / 2) {
       stopHeadingLatched =
           headingError <= (stopHeadingLatched ? 1.0 : 0.5) * tolerance.headingRadians()
               || (headingError <= tolerance.headingRadians()
@@ -745,68 +678,29 @@ public final class Follower {
       stopHeadingLatched = false;
     }
 
-    double omega;
     if (stopHeadingLatched) {
       omega =
           MathUtil.clamp(
               0.0,
               previous.omegaRadiansPerSecond - limits.maxAlpha() * dt,
               previous.omegaRadiansPerSecond + limits.maxAlpha() * dt);
-      referenceAlpha = 0.0;
-      double unwrappedMeasured =
-          targetHeading
-              + MathUtil.angleModulus(measuredPose.getRotation().getRadians() - targetHeading);
-      heading = new HeadingPlanner.State(unwrappedMeasured, 0.0);
-    } else if (spatial != null) {
-      var turn =
-          HeadingPlanner.track(
-              spatial,
-              headingProgress,
-              measured.dot(projected.sample().tangent()),
-              along,
-              measuredPose,
-              measuredFieldSpeeds.omegaRadiansPerSecond,
-              previous.omegaRadiansPerSecond,
-              limits,
-              dt);
-      heading = turn.reference();
-      referenceAlpha = turn.acceleration();
-      omega = turn.command();
-    } else {
-      var turn =
-          HeadingPlanner.step(
-              heading,
-              targetHeading,
-              targetDerivative,
-              measuredPose.getRotation().getRadians(),
-              measuredFieldSpeeds.omegaRadiansPerSecond,
-              previous.omegaRadiansPerSecond,
-              profile.speed(),
-              headingBudgetSpeed,
-              limits,
-              dt);
-      heading = turn.reference();
-      referenceAlpha = turn.acceleration();
-      omega = turn.command();
+      turn.hold(turn.unwrap(measuredHeading));
     }
 
     // Each loop: the planned turn first, then translation, then heading feedback with whatever each
-    // module has left. The planned turn is the heading command with its turn acceleration capped at
-    // what the profile reserved for turning: the rotation share, or the reference's own turn
-    // acceleration for a heading over progress if that is more.
+    // module has left. A planned turn has the rotation share, or the reference's own turn
+    // acceleration if that is more. Holding a heading plans no turn, so correcting it never takes
+    // the traction the robot brakes with.
     double reserved =
-        Math.max(
-                spatial != null ? Math.abs(referenceAlpha) : 0,
-                limits.rotationAccel(headingBudgetSpeed))
-            * dt;
+        turn.turning()
+            ? Math.max(Math.abs(turn.acceleration()), limits.rotationAccel(headingBudgetSpeed)) * dt
+            : 0;
     double plannedOmega =
         MathUtil.clamp(
             omega,
             previous.omegaRadiansPerSecond - reserved,
             previous.omegaRadiansPerSecond + reserved);
     double plannedAlpha = (plannedOmega - previous.omegaRadiansPerSecond) / dt;
-    limits.worstCase(plannedOmega, plannedAlpha, range);
-    double traction = range[1];
     var tangent =
         progress <= barrier.progress() ? projected.sample() : path.sample(barrier.progress());
     double tau = translationResponseSeconds(limits.lag(), filteredDt);
@@ -822,6 +716,15 @@ public final class Follower {
     double excess = Math.max(0.0, absCrossTrack - CORRIDOR);
     var error = path.sample(barrier.progress()).position().minus(measuredPose.getTranslation());
     double distance = error.getNorm();
+    var approach = distance > 1e-9 ? error.div(distance) : tangent.tangent();
+    double traction =
+        limits.tractionAlong(
+            approach.getX(),
+            approach.getY(),
+            plannedAlpha,
+            measuredPose.getRotation().getCos(),
+            measuredPose.getRotation().getSin(),
+            range);
     double barrierGap = barrier.progress() - progress;
     double goalDistance =
         measuredPose.getTranslation().getDistance(terminal.pose().getTranslation());
@@ -893,12 +796,12 @@ public final class Follower {
     if (terminal.passType() == Goal.PassType.STOP) {
       boolean ready =
           !barrier.closed()
-              && goalIndex >= activeGoals.size() - 1
+              && goalIndex >= goals.size() - 1
               && path.length() - progress <= Math.max(CORRIDOR, tolerance.positionMeters() + 0.05)
               && goalDistance <= tolerance.positionMeters()
               && measured.getNorm() <= tolerance.linearSpeed()
               && velocity.getNorm() <= tolerance.linearSpeed()
-              && Math.abs(targetHeading - heading.angle()) < Math.PI / 2
+              && Math.abs(targetHeading - turn.angle()) < Math.PI / 2
               && headingError <= tolerance.headingRadians()
               && Math.abs(measuredFieldSpeeds.omegaRadiansPerSecond) <= tolerance.angularSpeed()
               && Math.abs(omega) <= tolerance.angularSpeed()
@@ -930,49 +833,6 @@ public final class Follower {
         new TickResult(
             previous, status, infeasible, limiter, generation, progress, diagnostic, velocityStep);
     return result;
-  }
-
-  private List<RotationBudgetEstimator.HeadingSpan> collectDownstreamHeadingSpans(
-      double progress, double barrierProgress) {
-    if (path == null || activeGoals.isEmpty()) {
-      return ImmutableList.of();
-    }
-    var spans = new ArrayList<RotationBudgetEstimator.HeadingSpan>();
-    double spanStart = progress;
-    double prevAngle = targetHeading;
-    for (int i = goalIndex; i < activeGoals.size(); i++) {
-      var goal = activeGoals.get(i);
-      var keyframe = headingForGoal(goal);
-      if (keyframe == null) {
-        continue;
-      }
-      double anchor =
-          MathUtil.clamp(
-              path.anchors().get(i) + keyframe.offsetMeters(), spanStart, barrierProgress);
-      if (remainingGoalStart + i == headingGoalIndex) {
-        spanStart = anchor;
-        continue;
-      }
-      double targetAngle = prevAngle;
-      if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
-        targetAngle =
-            prevAngle + turnDelta(prevAngle, fixed.angle().getRadians(), keyframe.direction());
-      } else if (keyframe.target() instanceof HeadingPlan.Target.Travel) {
-        var sample = path.sample(anchor);
-        if (sample.tangent().getNorm() > 1e-6) {
-          targetAngle =
-              prevAngle
-                  + MathUtil.angleModulus(sample.tangent().getAngle().getRadians() - prevAngle);
-        }
-      }
-      double delta = targetAngle - prevAngle;
-      if (!HeadingSchedule.applies(goal) && Math.abs(delta) > 0.01) {
-        spans.add(new RotationBudgetEstimator.HeadingSpan(spanStart, anchor, delta));
-      }
-      prevAngle = targetAngle;
-      spanStart = anchor;
-    }
-    return List.copyOf(spans);
   }
 
   /**
@@ -1035,83 +895,62 @@ public final class Follower {
   private Barrier headingBarrier(
       Pose2d pose, ChassisSpeeds measured, PathBuilder.Projection projection, double dt) {
     double activation = 0;
-    double terminal = path.anchors().get(activeGoals.size() - 1);
-    targetDerivative = 0;
-    faceTravel = false;
-    for (int i = 0; i < activeGoals.size(); i++) {
-      var goal = activeGoals.get(i);
-      var keyframe = headingForGoal(goal);
-      if (keyframe == null) {
-        continue;
-      }
-      double anchor =
-          MathUtil.clamp(path.anchors().get(i) + keyframe.offsetMeters(), activation, terminal);
-      int globalIndex = remainingGoalStart + i;
+    var anchors = schedule.anchors();
+    for (int i = 0; i < anchors.size(); i++) {
+      var anchor = anchors.get(i);
+      var plan = anchor.plan();
+      boolean hard = plan.gate() == HeadingPlan.GatePolicy.HARD;
+      boolean lastGoal = anchor.goal() == goals.size() - 1;
       if (projection.progress() < activation) {
         break;
       }
-      if (projection.progress() > anchor
-          && i < activeGoals.size() - 1
-          && (keyframe.gate() != HeadingPlan.GatePolicy.HARD || openedGates[globalIndex])) {
-        activation = anchor;
+      if (projection.progress() > anchor.progress()
+          && !lastGoal
+          && (!hard || openedGates[anchor.goal()])) {
+        activation = anchor.progress();
         continue;
       }
-      var sample = projection.sample();
-      boolean entering = globalIndex != headingGoalIndex;
-      double raw = entering ? pose.getRotation().getRadians() : targetHeading;
-      if (keyframe.target() instanceof HeadingPlan.Target.Fixed fixed) {
-        raw = fixed.angle().getRadians();
-      } else if (keyframe.target() instanceof HeadingPlan.Target.Travel) {
-        faceTravel = true;
-        if (sample.tangent().getNorm() > 0) {
-          raw = sample.tangent().getAngle().getRadians();
-          targetDerivative = sample.curvature();
-        }
-      }
-      if (entering) {
-        targetHeading = heading.angle() + turnDelta(heading.angle(), raw, keyframe.direction());
-        headingGoalIndex = globalIndex;
+      targetHeading = anchor.angle();
+      if (anchor.goal() != headingGoalIndex) {
+        headingGoalIndex = anchor.goal();
         headingDwell = 0;
         gateWait = 0;
-      } else {
-        targetHeading += MathUtil.angleModulus(raw - targetHeading);
       }
-      if (keyframe.gate() == HeadingPlan.GatePolicy.HARD) {
-        if (openedGates[globalIndex] && projection.progress() < anchor) {
-          double dropoutError =
-              Math.abs(MathUtil.angleModulus(targetHeading - pose.getRotation().getRadians()));
-          if (dropoutError > 2.0 * keyframe.toleranceRadians()) {
-            openedGates[globalIndex] = false;
-            headingDwell = 0;
-          }
+      if (hard) {
+        double error =
+            Math.abs(MathUtil.angleModulus(targetHeading - pose.getRotation().getRadians()));
+        if (openedGates[anchor.goal()]
+            && projection.progress() < anchor.progress()
+            && error > 2.0 * plan.toleranceRadians()) {
+          openedGates[anchor.goal()] = false;
+          headingDwell = 0;
         }
-        if (!openedGates[globalIndex]) {
-          double distance = pose.getTranslation().getDistance(path.sample(anchor).position());
+        if (!openedGates[anchor.goal()]) {
+          double distance =
+              pose.getTranslation().getDistance(path.sample(anchor.progress()).position());
           boolean ready =
               distance <= 0.25
-                  && Math.abs(
-                          MathUtil.angleModulus(targetHeading - pose.getRotation().getRadians()))
-                      <= keyframe.toleranceRadians()
-                  && Math.abs(measured.omegaRadiansPerSecond) <= keyframe.angularSpeedTolerance()
-                  && Math.abs(targetHeading - heading.angle()) < Math.PI / 2;
+                  && error <= plan.toleranceRadians()
+                  && Math.abs(measured.omegaRadiansPerSecond) <= plan.angularSpeedTolerance()
+                  && Math.abs(targetHeading - turn.angle()) < Math.PI / 2;
           headingDwell = ready ? headingDwell + dt : 0;
-          if (ready && headingDwell + 1e-9 >= keyframe.dwellSeconds()) {
-            openedGates[globalIndex] = true;
+          if (ready && headingDwell + 1e-9 >= plan.dwellSeconds()) {
+            openedGates[anchor.goal()] = true;
           } else {
             gateWait = distance <= 0.25 ? gateWait + dt : 0;
-            if ((projection.progress() > anchor && distance > 0.25) || gateWait > 3.0) {
-              openedGates[globalIndex] = true;
+            if ((projection.progress() > anchor.progress() && distance > 0.25) || gateWait > 3.0) {
+              openedGates[anchor.goal()] = true;
               gateWait = -1.0;
             } else {
-              return new Barrier(anchor, true);
+              return new Barrier(anchor.progress(), true);
             }
           }
         }
       }
-      if (projection.progress() <= anchor || i == activeGoals.size() - 1) {
-        return nextClosedGate(i + 1, anchor, terminal);
+      if (projection.progress() <= anchor.progress() || lastGoal) {
+        return nextClosedGate(i + 1);
       }
-      activation = anchor;
+      activation = anchor.progress();
     }
     return new Barrier(path.length(), false);
   }
@@ -1119,13 +958,11 @@ public final class Follower {
   private void install(AutoSegment motionPlan, DrivetrainLimits derived) {
     goals = motionPlan.goals();
     limits = derived;
-    activeGoals = goals;
-    openedGates = new boolean[activeGoals.size()];
+    openedGates = new boolean[goals.size()];
     passed.clear();
     headingArrivals.clear();
     path = null;
     preparedSegment = null;
-    remainingGoalStart = 0;
     goalIndex = 0;
     highWater = 0;
     dwell = 0;
@@ -1138,7 +975,6 @@ public final class Follower {
     terminalLatched = false;
     stopPositionLatched = false;
     stopHeadingLatched = false;
-    rebuildStartPose = Pose2d.kZero;
     result =
         new TickResult(
             new ChassisSpeeds(),
@@ -1150,11 +986,9 @@ public final class Follower {
             "");
   }
 
-  private void installPath(SegmentPath geometry, List<Goal> candidate, int from) {
-    remainingGoalStart = from;
-    activeGoals = candidate;
-    rebuildStartPose = geometry.start();
+  private void installPath(SegmentPath geometry) {
     path = geometry.path();
+    schedule = geometry.heading();
     installed = geometry;
     goalIndex = 0;
     generation++;
@@ -1163,26 +997,19 @@ public final class Follower {
     terminalLatched = false;
     stopPositionLatched = false;
     stopHeadingLatched = false;
-    headingPassages = geometry.passages();
     nextHeadingPassage = 0;
     previousHeadingProgress = 0;
-    previousMeasuredHeading = rebuildStartPose.getRotation();
-    pathHeadings = geometry.headings();
-    profilerWorkspace.prepare(path, pathHeadings, limits);
+    previousMeasuredHeading = geometry.start().getRotation();
+    profilerWorkspace.prepare(path, schedule, limits);
   }
 
-  private Barrier nextClosedGate(int from, double activation, double terminal) {
-    for (int i = from; i < activeGoals.size(); i++) {
-      var keyframe = activeGoals.get(i).heading();
-      if (keyframe == null) {
-        continue;
+  private Barrier nextClosedGate(int from) {
+    var anchors = schedule.anchors();
+    for (int i = from; i < anchors.size(); i++) {
+      var anchor = anchors.get(i);
+      if (anchor.plan().gate() == HeadingPlan.GatePolicy.HARD && !openedGates[anchor.goal()]) {
+        return new Barrier(anchor.progress(), true);
       }
-      double anchor =
-          MathUtil.clamp(path.anchors().get(i) + keyframe.offsetMeters(), activation, terminal);
-      if (keyframe.gate() == HeadingPlan.GatePolicy.HARD && !openedGates[remainingGoalStart + i]) {
-        return new Barrier(anchor, true);
-      }
-      activation = anchor;
     }
     return new Barrier(path.length(), false);
   }
@@ -1191,40 +1018,21 @@ public final class Follower {
       double progress,
       double speed,
       double barrier,
-      List<RotationBudgetEstimator.HeadingSpan> spans,
-      boolean scheduled,
+      boolean overriding,
       double dt,
       double lookaheadDt) {
     return VelocityProfiler.profile(
         path,
-        activeGoals,
+        goals,
         progress,
         speed,
         barrier,
-        (node, out) -> {
-          RotationBudgetEstimator.estimateInto(
-              limits,
-              node,
-              progress,
-              faceTravel ? path.curvatureAt(node) : targetDerivative,
-              scheduled ? 0 : heading.velocity(),
-              scheduled ? 0 : referenceAlpha,
-              scheduled ? 0 : targetHeading - heading.angle(),
-              spans,
-              out);
-        },
-        pathHeadings,
+        overriding ? null : schedule,
+        turn,
         limits,
         dt,
         lookaheadDt,
         profilerWorkspace);
-  }
-
-  private void rebuild(Pose2d pose, int from) {
-    var candidate = goals.subList(from, goals.size());
-    var geometry = buildPath(pose, candidate, limits, from);
-    installPath(geometry, candidate, from);
-    preparedSegment = null;
   }
 
   /**
@@ -1234,14 +1042,17 @@ public final class Follower {
   private boolean recordHeadingArrivals(
       double progress, Rotation2d measured, Barrier barrier, boolean record) {
     boolean missed = false;
-    while (nextHeadingPassage < headingPassages.size()) {
-      var passage = headingPassages.get(nextHeadingPassage);
+    var anchors = schedule.anchors();
+    while (nextHeadingPassage < anchors.size()) {
+      var passage = anchors.get(nextHeadingPassage);
       if (progress + 1e-9 < passage.progress()
           || (barrier.closed() && barrier.progress() <= passage.progress() + 1e-9)) {
         break;
       }
-      if (!record) {
-        nextHeadingPassage++;
+      nextHeadingPassage++;
+      var goal = goals.get(passage.goal());
+      // A stop is checked by its finish tolerance once the robot settles, not as it passes.
+      if (!record || goal.passType() == Goal.PassType.STOP) {
         continue;
       }
       double advance = progress - previousHeadingProgress;
@@ -1250,15 +1061,72 @@ public final class Follower {
               ? previousMeasuredHeading.interpolate(
                   measured, (passage.progress() - previousHeadingProgress) / advance)
               : measured;
-      var fixed = (HeadingPlan.Target.Fixed) passage.keyframe().target();
-      double error = fixed.angle().minus(atAnchor).getRadians();
-      boolean within = Math.abs(error) <= passage.keyframe().toleranceRadians() + 1e-9;
+      double error = goal.pose().getRotation().minus(atAnchor).getRadians();
+      boolean within = Math.abs(error) <= passage.plan().toleranceRadians() + 1e-9;
       headingArrivals.add(new HeadingArrival(passage.goal(), error, within));
       missed |= !within;
-      nextHeadingPassage++;
     }
     previousHeadingProgress = progress;
     previousMeasuredHeading = measured;
     return missed;
+  }
+
+  /** Moves the heading reference one loop along the planned headings or the aim and tracks it. */
+  private double turnRate(
+      boolean overriding,
+      double progress,
+      double speed,
+      double previousSpeed,
+      double budgetSpeed,
+      double measuredHeading,
+      double measuredOmega,
+      double dt) {
+    double target = aim;
+    double rate = aimRate;
+    double acceleration = 0;
+    double futureRate = aimRate;
+    double rest = aim;
+    double restRate = Math.abs(aimRate);
+    if (!overriding) {
+      double pathAcceleration =
+          MathUtil.clamp(
+              (previousSpeed - speed) / Math.max(dt, limits.lag()),
+              -limits.braking(),
+              limits.acceleration(speed));
+      double lead = HeadingController.lead(limits, dt);
+      double futureSpeed = Math.max(0, speed + lead * pathAcceleration);
+      var now = schedule.sample(progress);
+      var future = schedule.sample(progress + lead * (speed + futureSpeed) / 2);
+      target = now.angle();
+      rate = now.slope() * speed;
+      acceleration = now.curvature() * speed * speed + now.slope() * pathAcceleration;
+      futureRate = future.slope() * futureSpeed;
+      rest = schedule.restAngle(progress);
+      restRate = schedule.restSlope(progress) * futureSpeed;
+    }
+    if (turn.knockedOff(measuredHeading)) {
+      // Too far off for feedback alone: plan the turn back, so the speed profile leaves room.
+      turn.startFrom(turn.unwrap(measuredHeading), measuredOmega);
+    }
+    turn.advance(
+        target,
+        rate,
+        acceleration,
+        limits.rotationSpeed(budgetSpeed),
+        limits.rotationAccel(budgetSpeed),
+        dt);
+    if (turn.catchingUp()) {
+      rest = target;
+      restRate = Math.abs(rate);
+    }
+    return turn.command(
+        measuredHeading,
+        measuredOmega,
+        previous.omegaRadiansPerSecond,
+        futureRate,
+        rest,
+        restRate,
+        limits,
+        dt);
   }
 }

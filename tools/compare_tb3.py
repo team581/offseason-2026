@@ -581,6 +581,9 @@ def regressions(before, after, names):
         if worse is None or name not in before or name not in after:
             continue
         delta = after[name] - before[name]
+        if name == "yawFinishLagSeconds":
+            # Finishing the turn long before the drive is as far off as finishing it long after.
+            delta = abs(after[name]) - abs(before[name])
         if (worse == "higher" and delta > tolerance + 1e-9) or (
             worse == "lower" and -delta > tolerance + 1e-9
         ):

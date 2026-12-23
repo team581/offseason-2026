@@ -68,7 +68,7 @@ void test('extension host gates on workspace trust, opens split pane with ViewCo
 				document: {
 					uri: { scheme: 'file', fsPath: rightTrenchPath },
 					getText: () =>
-						'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").stopAt(1,1,0).build();\n}',
+						'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").point(1,1,0).build();\n}',
 				},
 				selection: { active: { line: 2 } },
 			},
@@ -159,7 +159,7 @@ void test('extension host applies a checked autofix as one edit, highlights it, 
 	const repoRoot = path.resolve(__dirname, '../../..');
 	const autoPath = path.join(repoRoot, 'comp-bot/src/main/java/frc/robot/autos/RightTrenchAuto.java');
 	const original =
-		'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").stopAt(END).build();\n}';
+		'package frc.robot.autos;\npublic final class RightTrenchAuto extends TrailblazerAuto<RightTrenchAuto.State> {\nstatic final AutoSegment CYCLE_1_SEGMENT = Trailblazer.segment("c1").point(END).build();\n}';
 	const doc = {
 		text: original,
 		version: 1,
@@ -304,7 +304,7 @@ void test('extension host applies a checked autofix as one edit, highlights it, 
 			kind: 'FINISH_TURN_EARLIER',
 			title: 'Finish the turn 1.0 m sooner',
 			code: '.reachHeadingBefore(1.0)',
-			edit: { line: 3, column: 80, endLine: 3, endColumn: 80, text: '.reachHeadingBefore(1.0)' },
+			edit: { line: 3, column: 79, endLine: 3, endColumn: 79, text: '.reachHeadingBefore(1.0)' },
 			applicable: true,
 			reason: null,
 			deltaSeconds: 0.06,
@@ -312,7 +312,7 @@ void test('extension host applies a checked autofix as one edit, highlights it, 
 			path: [],
 			robot: null,
 		};
-		assert.equal(original.split('\n')[2].slice(68, 80), '.stopAt(END)');
+		assert.equal(original.split('\n')[2].slice(68, 79), '.point(END)');
 		// A fix checked against an older revision is refused
 		onMessage({ type: 'applyAutofix', candidate, sourceRevision: 7 });
 		await new Promise((r) => setTimeout(r, 10));
@@ -321,11 +321,11 @@ void test('extension host applies a checked autofix as one edit, highlights it, 
 		onMessage({ type: 'applyAutofix', candidate, sourceRevision: 0 });
 		await new Promise((r) => setTimeout(r, 10));
 		assert.equal(applied.length, 1);
-		assert.match(doc.text, /\.stopAt\(END\)\.reachHeadingBefore\(1\.0\)\.build\(\)/);
+		assert.match(doc.text, /\.point\(END\)\.reachHeadingBefore\(1\.0\)\.build\(\)/);
 		assert.equal(infoMessages.at(-1)[1], 'Undo');
 		assert.ok(posted.some((m) => m.type === 'autofixState' && m.title === candidate.title));
 		const highlight = decorations.at(-1)[0];
-		assert.deepEqual([highlight.start.line, highlight.start.character, highlight.end.character], [2, 80, 104]);
+		assert.deepEqual([highlight.start.line, highlight.start.character, highlight.end.character], [2, 79, 103]);
 
 		onMessage({ type: 'undoAutofix' });
 		await new Promise((r) => setTimeout(r, 10));

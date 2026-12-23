@@ -52,20 +52,20 @@ void test('an autofix edit and its inverse give back the file exactly', () => {
 		'class A {',
 		'  static final AutoSegment S =',
 		'      Trailblazer.segment("s")',
-		'          .stopAt(END)',
+		'          .point(END)',
 		'          .build();',
 		'}',
 		'',
 	].join('\n');
 	const inline = { line: 4, column: 22, endLine: 4, endColumn: 22, text: '.reachHeadingBefore(1.0)' };
-	const ownLine = { line: 4, column: 0, endLine: 4, endColumn: 0, text: '          .through(1.63, 2.59).face(0.0)\n' };
+	const ownLine = { line: 4, column: 0, endLine: 4, endColumn: 0, text: '          .point(1.63, 2.59, 0.0)\n' };
 	const swap = { line: 3, column: 18, endLine: 3, endColumn: 21, text: '"t"' };
 	for (const edit of [inline, ownLine, swap]) {
 		const edited = applyAutofixEdit(source, edit);
 		assert.ok(edited.includes(edit.text));
 		assert.equal(applyAutofixEdit(edited, inverseEdit(source, edit)), source);
 	}
-	assert.match(applyAutofixEdit(source, inline), /\.stopAt\(END\)\.reachHeadingBefore\(1\.0\)/);
+	assert.match(applyAutofixEdit(source, inline), /\.point\(END\)\.reachHeadingBefore\(1\.0\)/);
 });
 
 void test('Problems panel lists planned clips on their line, keeping clips from other segments', () => {

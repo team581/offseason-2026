@@ -14,7 +14,6 @@ import com.team581.trailblazer3.field.Field2026;
 import com.team581.trailblazer3.field.FieldClearance;
 import com.team581.trailblazer3.field.FieldGeometry;
 import com.team581.trailblazer3.math.Follower;
-import com.team581.trailblazer3.math.PathBuilder;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
 import com.team581.trailblazer3.preview.PreviewSchema.DiagnosticEntry;
 import com.team581.trailblazer3.preview.PreviewSchema.DisturbanceEvent;
@@ -408,25 +407,14 @@ public final class PreviewRunner {
       firstSegIdx = targetSegmentIndex;
       lastSegIdx = targetSegmentIndex;
 
+      var planner = new Follower(profile.config(), DT_SECONDS);
       for (int i = 0; i < targetSegmentIndex; i++) {
         checkCancelled.run();
-        var prior = extracted.segments().get(i).segment();
-        AutoSegment priorSeg = prior.forAlliance(alliance, FIELD_2026);
+        AutoSegment prior = extracted.segments().get(i).segment().forAlliance(alliance, FIELD_2026);
         try {
-          var priorPath =
-              PathBuilder.build(
-                  entryPose.getTranslation(),
-                  priorSeg.goals(),
-                  profile.config().carpet().maxBrakingDeceleration());
-          Pose2d[] sampled =
-              Follower.sampleSegmentPoses(entryPose, priorPath, priorSeg.goals(), 0.10);
-          entryPose =
-              sampled.length > 0
-                  ? sampled[sampled.length - 1]
-                  : terminalGoalPose(priorSeg.goals().get(priorSeg.goals().size() - 1));
+          entryPose = planner.plan(prior, entryPose).endPose();
         } catch (RuntimeException ignored) {
-          var goals = priorSeg.goals();
-          entryPose = terminalGoalPose(goals.get(goals.size() - 1));
+          entryPose = prior.endPose();
         }
       }
     }
@@ -629,33 +617,6 @@ public final class PreviewRunner {
     return new ExtractedAuto(discoveredStartPose, orderedSegments, diagnostics);
   }
 
-  private static Rotation2d resolveHeadingTarget(
-      HeadingPlan hp, Goal goal, PathBuilder.Path builtPath, int goalIndexInSeg) {
-    if (hp.target() instanceof HeadingPlan.Target.Fixed fixed) {
-      return fixed.angle();
-    }
-    if (hp.target() instanceof HeadingPlan.Target.Travel) {
-      double anchor =
-          goalIndexInSeg < builtPath.anchors().size()
-              ? builtPath.anchors().get(goalIndexInSeg)
-              : builtPath.length();
-      var sample = builtPath.sample(anchor);
-      if (sample.tangent().getNorm() > 1e-6) {
-        return sample.tangent().getAngle();
-      }
-    }
-    return goal.pose().getRotation();
-  }
-
-  private static Pose2d terminalGoalPose(Goal terminal) {
-    if (terminal.heading() != null) {
-      if (terminal.heading().target() instanceof HeadingPlan.Target.Fixed fixed) {
-        return new Pose2d(terminal.pose().getTranslation(), fixed.angle());
-      }
-    }
-    return terminal.pose();
-  }
-
   /** Builds a field's clearance model for the given robot profile and alliance. */
   static FieldClearance buildClearance(
       RobotProfile profile, Alliance alliance, PreviewField field) {
@@ -754,7 +715,6 @@ public final class PreviewRunner {
       int segmentIndex,
       int goalIndexInSeg,
       Goal goal,
-      PathBuilder.Path builtPath,
       double closestPassMeters,
       @Nullable WaypointSpan sourceSpan) {
     double withinMeters =
@@ -780,7 +740,7 @@ public final class PreviewRunner {
       anchorOffsetMeters = hp.offsetMeters();
       explicitHeadingTolerance = hp.explicitTolerance();
 
-      Rotation2d targetRot = resolveHeadingTarget(hp, goal, builtPath, goalIndexInSeg);
+      Rotation2d targetRot = goal.pose().getRotation();
       targetHeadingRadians = PreviewSchema.round6(targetRot.getRadians());
       targetHeadingDegrees = PreviewSchema.round6(targetRot.getDegrees());
 
@@ -792,16 +752,6 @@ public final class PreviewRunner {
         headingToleranceDegrees =
             PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
       }
-    } else if (goal.passType() == Goal.PassType.STOP) {
-      hasHeadingTarget = true;
-      gatePolicy = "SOFT";
-      turnDirection = "SHORTEST";
-      Rotation2d stopRot = goal.pose().getRotation();
-      targetHeadingRadians = PreviewSchema.round6(stopRot.getRadians());
-      targetHeadingDegrees = PreviewSchema.round6(stopRot.getDegrees());
-      headingToleranceRadians = PreviewSchema.round6(goal.finishTolerance().headingRadians());
-      headingToleranceDegrees =
-          PreviewSchema.round6(Math.toDegrees(goal.finishTolerance().headingRadians()));
     }
 
     return new WaypointEntry(

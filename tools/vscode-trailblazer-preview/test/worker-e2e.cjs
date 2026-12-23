@@ -29,7 +29,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 			sourceFile: rightTrenchPath,
 			sourceContent: sourceText,
 			scope: 'CURSOR',
-			cursorLine: lineFor('.through(fromRed(10.089'),
+			cursorLine: lineFor('.point(fromRed(10.089'),
 			alliance: 'Blue',
 			robotConfigId: '581',
 		});
@@ -40,7 +40,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		assert.equal(r1.result.activeSegmentId, 'cycle-1');
 		assert.ok(coldMs < 3000, `Expected cold preview < 3000ms, got ${coldMs.toFixed(1)}ms`);
 		assert.ok(r1.result.robotFootprint.frontIntakeExtentMeters > r1.result.robotFootprint.halfLengthMeters);
-		const firstLine = lineFor('.through(fromRed(10.089');
+		const firstLine = lineFor('.point(fromRed(10.089');
 		const first = findWaypointForSourceLine(r1.result.waypoints, firstLine);
 		assert.equal(first, r1.result.waypoints[0]);
 		assert.equal(first.sourceLine, firstLine);
@@ -51,7 +51,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 			sourceFile: rightTrenchPath,
 			sourceContent: sourceText,
 			scope: 'CURSOR',
-			cursorLine: lineFor('.through(fromRed(10.228'),
+			cursorLine: lineFor('.point(fromRed(10.228'),
 			alliance: 'Blue',
 			robotConfigId: '581',
 		});
@@ -63,11 +63,11 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		assert.ok(warmMs < 1000, `Expected warm preview < 1000ms, got ${warmMs.toFixed(1)}ms`);
 		const cycleTwo = r2.result.waypoints;
 		assert.equal(cycleTwo.length, 12);
-		assert.equal(cycleTwo[0].sourceLine, lineFor('.through(fromRed(13.2'));
-		assert.equal(cycleTwo[3].sourceLine, lineFor('.through(fromRed(10.228'));
-		assert.equal(cycleTwo.at(-1).sourceLine, lineFor('.stopAt(SHOOT_POINT', cycleTwo[0].sourceLine));
+		assert.equal(cycleTwo[0].sourceLine, lineFor('.point(fromRed(13.2'));
+		assert.equal(cycleTwo[3].sourceLine, lineFor('.point(fromRed(10.228'));
+		assert.equal(cycleTwo.at(-1).sourceLine, lineFor('.point(SHOOT_POSE', cycleTwo[0].sourceLine));
 		assert.equal(
-			findWaypointForSourceLine(cycleTwo, lineFor('.through(BUMP_LANDING', cycleTwo[0].sourceLine)),
+			findWaypointForSourceLine(cycleTwo, lineFor('.point(BUMP_LANDING', cycleTwo[0].sourceLine)),
 			cycleTwo.at(-2),
 		);
 		assert.equal(findWaypointForSourceLine(cycleTwo, lineFor('Trailblazer.segment("cycle-2"')), null);
@@ -91,7 +91,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 		const helper = [
 			'  private static AutoSegment.Builder branchSegment(String name) {',
 			'    if (name.isEmpty()) {',
-			'      return Trailblazer.segment(name).through(0.0, 0.0);',
+			'      return Trailblazer.segment(name).point(0.0, 0.0);',
 			'    }',
 			'    return Trailblazer.segment(name);',
 			'  }',
@@ -109,8 +109,8 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 			robotConfigId: '581',
 		});
 		assert.equal(branchPreview.ok, true);
-		assert.equal(branchPreview.result.waypoints[0].sourceLine, lineFor('.through(fromRed(13.2') + 6);
-		assert.equal(branchPreview.result.waypoints[3].sourceLine, lineFor('.through(fromRed(10.228') + 6);
+		assert.equal(branchPreview.result.waypoints[0].sourceLine, lineFor('.point(fromRed(13.2') + 6);
+		assert.equal(branchPreview.result.waypoints[3].sourceLine, lineFor('.point(fromRed(10.228') + 6);
 
 		const baseline = await client.requestPreview({
 			sourceFile: rightTrenchPath,
@@ -129,7 +129,7 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 			sourceFile: rightTrenchPath,
 			sourceContent: broken,
 			scope: 'CURSOR',
-			cursorLine: lineFor('.through(fromRed(10.089'),
+			cursorLine: lineFor('.point(fromRed(10.089'),
 			alliance: 'Blue',
 			robotConfigId: '581',
 		});
@@ -352,7 +352,7 @@ void test('warm-JVM worker reports a planned clip and answers autofix with check
 		assert.ok(clip, 'Expected a planned clip');
 		assert.equal(clip.label, 'Turn clips blue climb tower');
 		assert.equal(clip.cause, 'TURN');
-		assert.equal(clip.line, source.split('\n').findIndex((l) => l.includes('.stopAt(END)')) + 1);
+		assert.equal(clip.line, source.split('\n').findIndex((l) => l.includes('.point(END)')) + 1);
 		assert.ok(preview.result.diagnostics.some((d) => d.code === 'PATH_CLIP' && d.line === clip.line));
 
 		// A preview request while the fix runs does not cancel it

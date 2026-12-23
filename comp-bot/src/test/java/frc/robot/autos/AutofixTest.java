@@ -38,7 +38,7 @@ final class AutofixTest {
         private static final Pose2d END = %s;
 
         static final AutoSegment SEGMENT =
-            Trailblazer.segment("fixture").stopAt(END)%s.build();
+            Trailblazer.segment("fixture").point(END)%s.build();
 
         AutofixFixtureAuto(RobotManager robot, Trailblazer trailblazer) {
           super(State.DRIVE, START, robot, trailblazer, SEGMENT);

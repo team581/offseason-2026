@@ -20,7 +20,7 @@ public final class LeftTrenchLeaveAuto extends TrailblazerAuto<LeftTrenchLeaveAu
 
   static final AutoSegment LEAVE_TRENCH_SEGMENT =
       Trailblazer.segment("leave-left-trench")
-          .stopAt(CompAutoField.offset(START, -TRAVEL_METERS, 0.0))
+          .point(CompAutoField.offset(START, -TRAVEL_METERS, 0.0))
           .build();
 
   LeftTrenchLeaveAuto(RobotManager robot, Trailblazer trailblazer) {

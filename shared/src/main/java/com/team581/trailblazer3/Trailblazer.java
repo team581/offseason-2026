@@ -75,9 +75,7 @@ public final class Trailblazer {
             .plus(Rotation2d.fromRadians(fieldSpeeds.omegaRadiansPerSecond * seconds)));
   }
 
-  /**
-   * Starts a segment. Add points with {@code through}, {@code stopAt}, and {@code finishThrough}.
-   */
+  /** Starts a segment. Add points with {@code point}; the robot stops at the last one. */
   public static AutoSegment.Builder segment(String id) {
     return new AutoSegment.Builder(id);
   }
@@ -473,14 +471,13 @@ public final class Trailblazer {
     double dt = PERIOD_SECONDS;
     var practice = new Follower(config, dt);
     var field = fields.get(Alliance.Blue);
-    var straight = segment("warm-up-straight").stopAt(offset(start, -3.0, 0.0, 0.0)).build();
+    var straight = segment("warm-up-straight").point(offset(start, -3.0, 0.0, 0.0)).build();
     var curved =
         segment("warm-up-curved")
             .maxSpeed(3.0)
-            .through(offset(start, -1.4, 0.0, 0.0).getTranslation())
+            .point(offset(start, -1.4, 0.0, 175.0 - start.getRotation().getDegrees()))
             .within(0.25)
-            .face(175.0)
-            .stopAt(offset(start, -2.2, 0.25, 165.0 - start.getRotation().getDegrees()))
+            .point(offset(start, -2.2, 0.25, 165.0 - start.getRotation().getDegrees()))
             .build();
     double time = 1.0;
     for (int pass = 0; pass < 10; pass++) {

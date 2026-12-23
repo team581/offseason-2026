@@ -84,8 +84,7 @@ public final class Autofix {
 
   private static final int MAX_CANDIDATES = 3;
 
-  private static final Pattern WAYPOINT_CALL =
-      Pattern.compile("\\.(?:through|stopAt|finishThrough)\\s*\\(");
+  private static final Pattern WAYPOINT_CALL = Pattern.compile("\\.point\\s*\\(");
 
   private static final Pattern CHAIN_END = Pattern.compile("\\.build\\s*\\(|;");
 
@@ -343,7 +342,7 @@ public final class Autofix {
               new Pose2d(
                   sample.x(), sample.y(), Rotation2d.fromDegrees(goal.targetHeadingDegrees())));
       var calls =
-          ".through(%s, %s).face(%s)%s"
+          ".point(%s, %s, %s)%s"
               .formatted(
                   number(blue.getX()),
                   number(blue.getY()),
@@ -498,7 +497,7 @@ public final class Autofix {
     var drafts = new ArrayList<Draft>();
     for (var option : options.subList(0, 3)) {
       var blue = toBlue(new Pose2d(option.x(), option.y(), Rotation2d.kZero));
-      var text = ".through(%s, %s)".formatted(number(blue.getX()), number(blue.getY()));
+      var text = ".point(%s, %s)".formatted(number(blue.getX()), number(blue.getY()));
       drafts.add(
           new Draft(
               "POINT_OFF_OBSTACLE",
