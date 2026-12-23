@@ -160,6 +160,29 @@ final class TrailblazerTest {
     }
   }
 
+  /** The headings an aim replaces must not take up any of the robot's speed or turning. */
+  @Test
+  void aimingIgnoresTheHeadingsItReplaces() {
+    var straight = new Simulation(0.020);
+    var turning = new Simulation(0.020);
+    straight.activate(Trailblazer.segment("no-turn").point(pose(3, 0.5, 0)).build());
+    turning.activate(
+        Trailblazer.segment("big-turn").point(1.5, 0.25, 170).point(pose(3, 0.5, -90)).build());
+    // The path bends nowhere, so only the abandoned headings differ.
+    for (int i = 0; i < 100; i++) {
+      var aim = Rotation2d.fromDegrees(60 + 0.8 * i);
+      straight.headingOverride = aim;
+      turning.headingOverride = aim;
+      straight.step();
+      turning.step();
+      var expected = straight.planner.lastResult().commandedFieldSpeeds();
+      var actual = turning.planner.lastResult().commandedFieldSpeeds();
+      assertEquals(expected.vxMetersPerSecond, actual.vxMetersPerSecond, 1e-6);
+      assertEquals(expected.vyMetersPerSecond, actual.vyMetersPerSecond, 1e-6);
+      assertEquals(expected.omegaRadiansPerSecond, actual.omegaRadiansPerSecond, 1e-6);
+    }
+  }
+
   @Test
   void aTurnThatIsAlreadyDoneDoesNotSpinAllTheWayAround() {
     for (double start : new double[] {90, 91, 89}) {

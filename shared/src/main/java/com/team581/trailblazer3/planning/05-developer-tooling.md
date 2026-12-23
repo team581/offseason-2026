@@ -12,7 +12,8 @@
 - `PreviewRunner` uses the same path builder and follower as the robot.
 - The preview plant models response lag; it does not run mechanisms or the bump tracker.
 - Source spans connect preview points to Java lines and resolve cursor-selected segments.
-- The payload includes path geometry, waypoints, trajectory, markers, heading arrivals, clips, and diagnostics.
+- The payload includes path geometry, waypoints, trajectory, markers, heading arrivals, clips, diagnostics, and expected motion.
+- Expected motion runs the real follower against `math/ModuleResponse`, starting from chosen wheel directions. See [Expected motion](../../../../../../../../docs/writing-autos-tb3.md#expected-motion).
 
 ## Obstacle clips
 

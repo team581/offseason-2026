@@ -1,10 +1,14 @@
-## Wholistic goals
+# Teleop auto align goals
+
+For how auto align works today, see [Writing TB3 autos](writing-autos-tb3.md#auto-align-targets).
+
+## Holistic goals
 
 Create a teleop auto align to demo and improve Trailblazer 3 teleop driver assistance functionality. End goal is to get to a point where none of the code for auto align is "getting around" something to make it work with TB3.
 
 ## Inspiration
 
-This should mostly match the 2025 offseason bot auto align idea-wise. Exact implimintations will differ. End goal is that TB3 enables implementation to be less code than 2025.
+This should mostly match the 2025 offseason bot auto align idea-wise. Exact implementations will differ. End goal is that TB3 enables implementation to be less code than 2025.
 
 ## Goals for this implementation
 
@@ -32,7 +36,7 @@ This should mostly match the 2025 offseason bot auto align idea-wise. Exact impl
 - Align to whichever is closest
   - Front of hub
   - Right trench
-  - Right climb tower
+  - Right climb tower (**not implemented**: `CompAutoField.RIGHT_CLIMB_POSE` exists, but no target uses it)
 
 ## Waiting mechanisms
 
@@ -45,3 +49,5 @@ This should mostly match the 2025 offseason bot auto align idea-wise. Exact impl
   - End goal, aligned at the end of the path
 - WAITING
   - waiting for mechanisms, holds at a "before" point
+- FAILED
+  - the path couldn't be planned; holds still until the button is pressed again

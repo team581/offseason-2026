@@ -7,7 +7,8 @@
 - Adjacent fillets share available straight-line distance.
 - Exact reversals without a stop are rejected.
 - The clip check sweeps the rotated bumper rectangle along the planned poses (at most 2.5 cm and 5° apart) against the hard keepouts and the field wall, and reports each overlap as a clip. See [developer tooling](05-developer-tooling.md#obstacle-clips).
-- A moving finish extends an overrun ray for handoff or braking.
+- A moving finish (`endSpeed`) extends the path in a straight line, for handoff or braking. The clip check includes it.
+- The segment finishes when the robot crosses its last point, before any of that extra line.
 
 ## Progress
 

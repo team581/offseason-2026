@@ -22,12 +22,14 @@ public final class CompAutoField {
 
   public static final Pose2d RIGHT_TRENCH_EXIT = offset(RIGHT_TRENCH_START, -3.0, 0.0);
 
+  /** In front of the Hub, facing it. The rear shooter aligns facing the other way. */
   public static final Pose2d HUB_FRONT_SHOT =
       pose(
           FieldUtil.BLUE_HUB_TRANSLATION.getX() - FieldUtil.HUB_RADIUS_METERS - 0.55,
           FieldUtil.BLUE_HUB_TRANSLATION.getY(),
-          1800.0);
+          0.0);
 
+  /** Not used yet: there is no auto align target for the climb tower. */
   public static final Pose2d RIGHT_CLIMB_POSE =
       pose(
           FieldUtil.FIELD_LENGTH_X - Units.inchesToMeters(608.375814) + 0.6,

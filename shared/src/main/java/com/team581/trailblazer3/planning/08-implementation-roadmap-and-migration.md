@@ -3,7 +3,9 @@
 ## Implemented
 
 - Static auto segments, rounded geometry, heading plans, speed profiling, and command limiting.
-- Comp auto state machines, previews, calibration routines, and regression tests.
+- Teleop auto align to the front of the Hub and the right trench.
+- Wheel force feedforwards, and predicted wheel response in logs and the preview.
+- Comp auto state machines, previews, and regression tests.
 - Shared carpet defaults and field keepouts for robot and preview.
 - Batch working-tree versus branch comparisons.
 
@@ -18,6 +20,9 @@
 
 ## Outside the current implementation
 
+- Auto align to the right climb tower.
 - Dynamic target policies and shared-axis teleop assists.
-- Wheel-force feedforward output and live supply-limit inputs.
+- Driving from the predicted wheel response. Check it against logs from a real robot first.
+- Trailblazer turning the robot while it aims: swerve still does. Trailblazer only leaves room for the turn.
+- Live supply-limit inputs.
 - Hardware qualification for a future robot.

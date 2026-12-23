@@ -1,9 +1,9 @@
 # Parameters
 
-- `config/TrailblazerConfig`: calibration, feedback settings, and computed limits.
-- `deriveLimits(robot, calibration, period, caps)` computes limits when a segment activates.
+- `TrailblazerConfig`: the robot's numbers and its carpet calibration.
+- `DrivetrainLimits.derive(config, period, caps)` computes limits when a segment is planned.
 - Derived values follow the robot spec automatically. Do not copy calculated numbers into autos.
-- Javadoc on `RobotDrivetrainSpec`, `EmpiricalDriveCalibration`, and `DrivetrainLimits` explains every field and its units.
+- Javadoc on `TrailblazerConfig` and `DrivetrainLimits` explains every field and its units.
 
 ## Robot inputs
 
@@ -27,9 +27,9 @@
 | Braking | Deceleration magnitude during a braking test |
 | Response lag | Fit measured speed-step response to the preview's first-order lag plant |
 
-- `COMP`, `OFFSEASON`, and `NEW_MEMBER` hold those three measurements plus heading P/D for robots 581, 9991, and 9981.
+- `COMP_BOT` and the other robots' `TrailblazerConfig`s hold those three measurements plus heading P/D for robots 581, 9991, and 9981.
 - Current motion defaults are `(8.5, 6.0, 0.055)`, `(8.5, 6.0, 0.055)`, and `(8.0, 5.5, 0.060)`, in m/s², m/s², and seconds. Each robot currently uses heading P `8` and D `0.4`.
-- Use the chooser's lag, traction, and braking calibration autos with the same downstream drive request as normal autos.
+- Measure them with the same drive request the autos use.
 
 ## Computed limits
 
@@ -63,14 +63,13 @@ Use `r` for wheel radius, `R` for largest module radius, `m` for mass, `I` for y
 
 | Parameter | Meaning and source |
 |---|---|
-| `calibration.headingP = 8` | Heading-error gain in 1/s; existing feedback setting; verify on carpet |
-| `calibration.headingD = 0.4` | Angular-speed-error gain; existing damping setting; verify on carpet |
-| `HEADING_RESPONSE_MULTIPLIER = 3` | Existing response-time choice; heading P is `min(calibration.headingP, 1 / (3 * (lag + dt / 2)))` |
+| `Carpet.headingP = 8` | Heading-error gain in 1/s; existing feedback setting; verify on carpet |
+| `Carpet.headingD = 0.4` | Angular-speed-error gain; existing damping setting; verify on carpet |
 | `TRANSLATION_RESPONSE_MULTIPLIER = 4` | Existing response-time choice; translation response is `max(minimum, 4 * (lag + dt / 2))` |
 | `MIN_TRANSLATION_RESPONSE_SECONDS = 0.12` | Minimum correction response time; translation P is inverse response time |
 
-- Heading P/D live in `EmpiricalDriveCalibration`; their values are copied into the calculated limits.
+- Heading P/D live in `TrailblazerConfig.Carpet`; their values are copied into the calculated limits.
 - Translation P is derived from that calibration's response lag. The follower has no integral term.
 - These feedback choices are not determined by robot dimensions alone.
 - Measure the physical limits and lag first; adjust feedback only if tracking or settling needs it.
-- Segment `MotionLimits` are route caps chosen by the author, not extra robot calibration values.
+- Segment `Limits` are route caps chosen by the author, not extra robot calibration values.

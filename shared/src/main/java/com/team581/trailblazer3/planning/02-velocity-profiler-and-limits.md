@@ -1,6 +1,6 @@
 # Speed and command limits
 
-- Implementation: `math/DrivetrainLimits`, `VelocityProfiler`, `RotationBudgetEstimator`, `VectorLimiter`.
+- Implementation: `math/DrivetrainLimits`, `VelocityProfiler`, `JointReference`, `VectorLimiter`.
 - Inputs: robot dimensions and motors, carpet calibration, segment caps, measured motion, and heading plan.
 - Segment caps can lower modeled limits; positive infinity uses the robot limit.
 
@@ -10,6 +10,8 @@
 - Limit speed using curvature, goal passage speed, heading demand, and each module's limits.
 - Run a backward braking pass, then a forward acceleration pass. Each step checks every module at both ends in closed form; there is no search.
 - A heading over progress turns at `θ' * v`, so each wheel moves along `t + θ' * e` and is pushed with `A * a + B * v²`; its limits are intervals in path acceleration.
+- Off the robot loop, `JointReference` runs the same profile over the whole path from rest. It tries a few ways of spreading each turn and keeps the fastest; the authored one is always tried, so the result is never slower.
+- Whole paths use at least 16 intervals, so very short paths are timed correctly.
 - Evaluate ahead using drive response lag and loop period.
 - Blend path tracking into terminal position correction near a stop or closed gate.
 
@@ -30,6 +32,13 @@
 
 ## Tuning
 
-- Edit existing values in `config/TrailblazerConfig`; see the [authoring guide](../../../../../../../../docs/writing-autos-tb3.md#tuning).
-- Translation P is derived from response time. Heading uses the configured P/D gains.
+- Edit existing values in `TrailblazerConfig`; see the [authoring guide](../../../../../../../../docs/writing-autos-tb3.md#tuning).
+- Translation P is derived from response time. Heading uses the carpet's P and D.
 - Keep model constants in the math classes; change them only when changing the model intentionally.
+
+## Predicting the wheels
+
+- `math/ModuleResponse` predicts the next few loops from where the wheels point now: each wheel has to steer before it can push.
+- `MotionPrediction` runs it every loop on the robot and logs how wrong it was, as `Trailblazer3/Prediction/*`.
+- **It only observes.** No command, limit, or plan reads it. It hasn't been checked on a real robot, and in the preview its benefit disappears when the assumed lag is 20% too long.
+- Before using it to drive, compare `PositionError` with `ChassisPositionError` in logs from a real robot on carpet.

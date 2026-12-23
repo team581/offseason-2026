@@ -1,5 +1,8 @@
 # Simplify Trailblazer 3 auto align and remove launch and face aiming
 
+> **Done, kept for history.** `through`, `stopAt`, and `face` below are now `point`. For how it works
+> today, see [Writing TB3 autos](../writing-autos-tb3.md).
+
 Write teleop auto align like a normal auto, with nothing specific to auto align in shared Trailblazer 3. Also remove launch aiming and face aiming. This plan covers offseason-2026 only. Porting it to reefscape-sprint comes later.
 
 ## What exists today

@@ -1,38 +1,44 @@
 # Heading and rotation
 
-- Implementation: `math/HeadingSchedule`, `HeadingPlanner`, `RotationBudgetEstimator`.
+- Implementation: `math/HeadingSchedule`, `HeadingController`, `CatchUpTurn`.
 - Heading is independent of travel direction.
-- A pose waypoint supplies a fixed heading. A translation waypoint supplies position only.
-- Other targets can face travel. To aim at something, the robot code overrides the heading (below).
+- `point(x, y, degrees)` and `point(pose)` give a heading. `point(x, y)` gives a position only.
 
-## Scheduling
+## One plan
 
-- Fixed headings use a continuous spatial schedule over path progress.
-- The schedule is sampled at `max(progress, highWater)`: pushed back, the robot holds the heading it reached instead of unwinding.
-- Facing travel, a heading override, and turning in place use the time-based reference in `HeadingPlanner.step`. It cruises below the command cap so a robot that falls behind can catch up, and brakes from the measured heading and yaw rate with a lead of 1.5 drive lags plus half a loop.
-- Heading offsets move the anchor before or after the waypoint in meters.
+- Headings follow one smooth curve over distance along the path, through each point's heading.
+- `reachHeadingBefore` moves where a heading is reached to before its point, in meters.
 - `clockwise` and `counterClockwise` choose the turn direction; the default is shortest.
+- Two headings at the same distance make the robot turn in place there.
+- The curve is sampled at the furthest progress reached: pushed back, the robot holds the heading it had instead of unwinding.
 - The turn is spread over the path as written, whatever is beside it. If a corner of the bumpers sweeps into an obstacle, the clip check reports a TURN clip and the author changes the path, for example with `reachHeadingBefore`.
-- Time-based heading demand reserves module speed and traction in the translation profile (`RotationBudgetEstimator`); a heading over progress is a per-module limit in the profile itself.
+- A turn uses up module speed and traction, so the speed profile slows where it needs to. See [speed and limits](02-velocity-profiler-and-limits.md).
 
-## Heading override
+## One controller
 
-- `Trailblazer.update(pose, speeds, headingOverride)`: while the override is set, the follower aims for it instead of the planned headings, like Trailblazer 2's rotation override. Swerve owns the heading (on the comp bot, `Swerve.trajectoryHeadingOverride()` in the scoring and feeding states) and uses only Trailblazer's x/y speeds.
-- The override's turn is planned with the time-based reference, so the translation profile still leaves room for it.
-- Heading gates and through-point heading checks are skipped, and a stop's heading tolerance is checked against the override.
-- When the override clears, the planned headings start again from the measured heading.
+`HeadingController` does every turn: along a path, in place, and toward an aim.
+
+- It tracks a reference heading. While the target moves smoothly, the reference is the target.
+- When the target jumps, `CatchUpTurn` brings the reference to it as fast as the turn limits allow.
+- The command is where the reference will be once the drive responds, plus heading P and yaw-rate D.
+- It brakes in time to come to rest at the end of the turn.
+
+## Aiming
+
+- `Trailblazer.update(pose, speeds, headingOverride)`: while the override is set, the follower aims for it instead of the planned headings. Swerve owns the heading (on the comp bot, `Swerve.trajectoryHeadingOverride()` in the scoring and feeding states) and uses only Trailblazer's x/y speeds.
+- The aim's turn takes its share of the module limits, so the robot slows enough to make it. How fast the aim moves is measured, so a moving aim is tracked too.
+- Heading gates and through-point heading checks are skipped, and a stop's heading tolerance is checked against the aim.
+- When the aim clears, the headings still ahead are spread over the rest of the path from where the robot faces. `Trailblazer3/PlannedPath` is drawn again.
 - Logged as `Trailblazer3/HeadingOverride` (NaN when unset).
 
 ## Gates and completion
 
-- Soft headings allow translation to continue.
-- Hard gates hold progress at the heading anchor until readiness or the existing bypass condition.
+- By default the robot keeps driving while it turns.
+- `waitForHeading` holds progress at the heading's distance until the robot faces it, or a timeout logs `HARD_GATE_BYPASSED`.
 - Stop goals check heading error, angular speed, position, linear speed, and dwell.
-- Heading passage diagnostics record error at the anchor.
+- `HEADING_TOLERANCE_MISS` means the robot passed a point more than its tolerance away from the heading.
 
 ## Feedback
 
-- Spatial tracking uses heading P and angular-rate D, with lag compensation in feedforward.
-- Other heading tracking uses a lag-derived P capped by the robot's calibrated `headingP`.
-- Existing gains live in `config/TrailblazerConfig`.
+- Heading P and D live in `TrailblazerConfig.Carpet`.
 - Verify both alliances, directed turns, clips, and missed-loop recovery after changes.

@@ -18,7 +18,8 @@ import edu.wpi.first.math.kinematics.ChassisSpeeds;
  *
  * <p>Module order is {@link TrailblazerConfig.Robot#modulePositionsMeters()}: front left, front
  * right, back left, back right. Angles are robot-relative radians, speeds are signed along the
- * angle. Every angle starts at 0 (straight ahead) until {@link #seed} or {@link #match}.
+ * angle. A new plant's wheels all point at 0, straight ahead. {@link #seed} points them somewhere
+ * else, and {@link #match} points them along a motion the robot already has.
  */
 final class SwervePlant {
   /** Below this commanded wheel speed a module keeps its direction, as WPILib kinematics does. */
