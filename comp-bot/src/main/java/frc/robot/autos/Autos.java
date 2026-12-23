@@ -43,6 +43,7 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
       new AutoChooser<>(AutoSelection.values(), AutoSelection.DO_NOTHING);
   private final RobotManager robot;
   private final Trailblazer trailblazer;
+  private final TrajectoryDriver driver;
 
   private TrailblazerAuto<?> auto;
   private AutoSelection autoSelection = AutoSelection.DO_NOTHING;
@@ -59,6 +60,7 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
     super(SubsystemPriority.AUTOS, AutoSelection.DO_NOTHING);
     this.robot = robot;
     this.trailblazer = trailblazer;
+    driver = new TrajectoryDriver(robot, trailblazer);
     auto = AutoSelection.DO_NOTHING.create(robot, trailblazer);
     trailblazer.warmUp(CompAutoField.RIGHT_TRENCH_START);
     DogLog.log("Autos/SelectedAutoName", autoSelection.toString());
@@ -71,26 +73,17 @@ public class Autos extends StateMachineSubsystem<AutoSelection> {
 
   /** Sends Trailblazer's command to swerve, or a straight bump crossing while on the bump. */
   private void followPath(boolean firstTick) {
-    var pose = robot.localization.getPose();
-    var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
-    long followerStart = LoopTiming.start();
-    var result = trailblazer.update(pose, measuredSpeeds, robot.swerve.trajectoryHeadingOverride());
-    LoopTiming.end("Scheduler/Autos/FollowerUpdate", followerStart);
-
+    var result = driver.update();
     var crossing = robot.localization.imu.bumpCrossingTracker.getState();
-    boolean crossingBump = auto.canDrive() && AutoActions.hasBumpCrossingOverride(result, crossing);
-    var command =
-        crossingBump
-            ? AutoActions.bumpCrossingCommand(result, crossing, auto.alliance)
-            : result.commandedFieldSpeeds();
-    if (firstTick || crossingBump) {
+    if (auto.canDrive() && AutoActions.hasBumpCrossingOverride(result, crossing)) {
+      driver.submitDirect(
+          AutoActions.bumpCrossingCommand(result, crossing, auto.alliance), TrajectoryOwner.BUMP);
+    } else if (firstTick) {
       // Sent directly (not ramped) so the first command doesn't ramp up from rest.
-      robot.swerve.setDirectTrajectoryCommand(
-          command, crossingBump ? TrajectoryOwner.BUMP : TrajectoryOwner.FIRST_ENABLED);
+      driver.submitDirect(result.commandedFieldSpeeds(), TrajectoryOwner.FIRST_ENABLED);
     } else {
-      robot.swerve.setTrajectoryCommand(command, result.velocityStep());
+      driver.submit(result);
     }
-    trailblazer.log(command, measuredSpeeds);
   }
 
   private void logStep(String step) {

@@ -170,7 +170,7 @@ final class SimHarnessTest {
       double alignedAt = -1;
       double startAngle = hood.getAngle();
       boolean leftWaitingBeforeReady = false;
-      BooleanSupplier ready = robotManager::isAutoAlignMechanismReady;
+      BooleanSupplier ready = robotManager::isHoodAlignDemoReady;
       while (t < 15.0) {
         loop();
         t += PERIOD;

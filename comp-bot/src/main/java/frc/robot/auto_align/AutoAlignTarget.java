@@ -15,7 +15,7 @@ public enum AutoAlignTarget {
   RIGHT_TRENCH(RightTrenchAlign::new, RightTrenchAlign.READY, RightTrenchAlign.NOT_READY);
 
   private interface Factory {
-    WaitingAlign create(
+    AlignRoutine<AutoAlignState> create(
         RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady);
   }
 
@@ -53,7 +53,8 @@ public enum AutoAlignTarget {
     return CompAutoField.pose(notReady.get(0).endPose(), alliance);
   }
 
-  WaitingAlign create(RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady) {
+  AlignRoutine<AutoAlignState> create(
+      RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady) {
     return factory.create(robot, trailblazer, mechanismReady);
   }
 }

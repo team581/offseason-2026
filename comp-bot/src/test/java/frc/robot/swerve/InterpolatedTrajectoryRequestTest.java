@@ -40,6 +40,35 @@ final class InterpolatedTrajectoryRequestTest {
     return new Sample(v, a);
   }
 
+  /**
+   * The first loop of autonomous sends its command directly. Ramped, the same command would reach
+   * the wheels half a loop later on average; it carries force feedforwards from the next loop on.
+   */
+  @Test
+  void aDirectFirstCommandReachesTheWheelsBeforeARampedOne() {
+    var first = new ChassisSpeeds(0.15, 0, 0.2);
+    var direct = new InterpolatedTrajectoryRequest();
+    direct.setDirect(first);
+    var ramped = new InterpolatedTrajectoryRequest();
+    ramped.setStep(new VelocityStep(new ChassisSpeeds(), 0.020, 3.0, 1), first, 3.0);
+
+    for (double time : new double[] {3.0, 3.004, 3.010, 3.020}) {
+      double done = (time - 3.0) / 0.020;
+      assertEquals(0.15, sampleAt(direct, time).v().vxMetersPerSecond, TOLERANCE);
+      assertEquals(0.15 * done, sampleAt(ramped, time).v().vxMetersPerSecond, TOLERANCE);
+    }
+
+    // The second command ramps on from the first either way, with no jump.
+    var second = new ChassisSpeeds(0.30, 0, 0.4);
+    direct.setStep(new VelocityStep(first, 0.020, 3.020, 2), second, 3.020);
+    ramped.setStep(new VelocityStep(first, 0.020, 3.020, 2), second, 3.020);
+    assertEquals(
+        sampleAt(ramped, 3.030).v().vxMetersPerSecond,
+        sampleAt(direct, 3.030).v().vxMetersPerSecond,
+        TOLERANCE);
+    assertEquals(7.5, sampleAt(direct, 3.030).a().vxMetersPerSecond, TOLERANCE);
+  }
+
   @Test
   void adoptsReseededVelocityWithoutLongRamp() {
     var request = new InterpolatedTrajectoryRequest();

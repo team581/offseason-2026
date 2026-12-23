@@ -159,7 +159,7 @@ public class RobotManager extends StateMachineSubsystem<RobotState> {
   }
 
   /** Whether the mechanism auto align waits on (the hood demo move) has arrived. */
-  public boolean isAutoAlignMechanismReady() {
+  public boolean isHoodAlignDemoReady() {
     return shooterHood.isAlignDemoReady();
   }
 

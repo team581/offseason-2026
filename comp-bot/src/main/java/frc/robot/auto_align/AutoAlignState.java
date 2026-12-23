@@ -10,5 +10,7 @@ public enum AutoAlignState {
   /** Driving to the target's final pose. */
   ALIGNING,
   /** The path to the final pose has completed. */
-  ALIGNED
+  ALIGNED,
+  /** The path couldn't be planned. The robot holds still; release and press again to retry. */
+  FAILED
 }

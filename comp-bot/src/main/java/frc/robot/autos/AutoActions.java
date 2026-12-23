@@ -73,6 +73,10 @@ public final class AutoActions {
     robot.prepareScoreRequest();
   }
 
+  /**
+   * The command for crossing a bump: a separate robot action, not Trailblazer's plan. It forces the
+   * speed over the bump, so nothing Trailblazer predicts about the path holds while it is on.
+   */
   static ChassisSpeeds bumpCrossingCommand(
       TickResult result, BumpCrossingState crossingState, Alliance alliance) {
     if (!hasBumpCrossingOverride(result, crossingState)) {
@@ -104,7 +108,10 @@ public final class AutoActions {
         new Point(landing, landing), landing.getRotation().plus(Rotation2d.k180deg));
   }
 
-  /** Score while holding the authored target within TB1's position tolerance. */
+  /**
+   * Score while holding the authored target within TB1's position tolerance. Pushed off it, the
+   * robot keeps scoring and drives back.
+   */
   static void scoreInPlace(TrailblazerAuto<?> auto, AutoSegment scoreSegment) {
     var goal = auto.fieldPose(scoreSegment.goals().get(0).pose()).getTranslation();
     var pose = auto.robot.localization.getPose().getTranslation();
@@ -114,7 +121,7 @@ public final class AutoActions {
         auto.stopDriving();
       }
     } else if (status != RuntimeStatus.RUNNING) {
-      auto.drive(scoreSegment);
+      auto.driveLive(scoreSegment);
     }
     auto.robot.prepareScoreRequest();
   }

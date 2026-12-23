@@ -7,6 +7,7 @@ import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import com.team581.trailblazer3.TrailblazerConfig;
 import com.team581.trailblazer3.math.DrivetrainLimits;
+import com.team581.trailblazer3.math.Follower;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
 import com.team581.trailblazer3.preview.PreviewSchema.BuildIdentity;
 import com.team581.trailblazer3.preview.PreviewSchema.TrajectorySample;
@@ -14,6 +15,7 @@ import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -29,6 +31,42 @@ final class SwervePlantTest {
   private static final double DT = 0.020;
 
   private static final TrailblazerConfig CONFIG = TrailblazerConfig.COMP_BOT;
+
+  /**
+   * Drives to a pose with the plant run five times per robot loop, and returns how long it takes.
+   * {@code ramped} spreads each command change over the loop like the robot's interpolated request;
+   * otherwise the whole command arrives at once, like in the preview.
+   */
+  private static double drive(Pose2d end, boolean ramped) {
+    int parts = 5;
+    var plant = new SwervePlant(CONFIG, DT / parts);
+    var follower = new Follower(CONFIG, DT);
+    var pose = new Pose2d(2, 2, Rotation2d.kZero);
+    follower.activate(follower.plan(Trailblazer.segment("drive").point(end).build(), pose));
+    var last = new ChassisSpeeds();
+    for (int i = 0; i < 300; i++) {
+      var command =
+          follower
+              .update(i * DT, pose, plant.fieldSpeeds(pose.getRotation()))
+              .commandedFieldSpeeds();
+      if (follower.atGoal()) {
+        return i * DT;
+      }
+      for (int part = 1; part <= parts; part++) {
+        double share = ramped ? (part - 0.5) / parts : 1;
+        plant.step(last.plus(command.minus(last).times(share)), pose.getRotation());
+        var speeds = plant.fieldSpeeds(pose.getRotation());
+        pose =
+            new Pose2d(
+                pose.getX() + speeds.vxMetersPerSecond * DT / parts,
+                pose.getY() + speeds.vyMetersPerSecond * DT / parts,
+                pose.getRotation()
+                    .plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * DT / parts)));
+      }
+      last = command;
+    }
+    return Double.NaN;
+  }
 
   private static void settle(SwervePlant plant, ChassisSpeeds command, Rotation2d heading) {
     for (int i = 0; i < 200; i++) {
@@ -135,6 +173,18 @@ final class SwervePlantTest {
     for (int i = 0; i < 4; i++) {
       assertThat(Math.abs(out[2 * i])).isCloseTo(Math.PI / 2, within(1e-9));
       assertThat(Math.abs(out[2 * i + 1])).isCloseTo(1.5, within(1e-9));
+    }
+  }
+
+  @Test
+  void rampingEachCommandLikeTheRobotIsNoSlowerThanThePreview() {
+    for (var end :
+        List.of(
+            new Pose2d(5, 2, Rotation2d.kZero),
+            new Pose2d(2, 5, Rotation2d.fromDegrees(170)),
+            new Pose2d(2.05, 2, Rotation2d.fromDegrees(-120)))) {
+      double stepped = drive(end, false);
+      assertThat(drive(end, true)).isBetween(stepped - 0.05, stepped + 1e-9);
     }
   }
 

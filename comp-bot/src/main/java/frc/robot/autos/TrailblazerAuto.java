@@ -31,6 +31,10 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
   private boolean plannedAhead;
   private boolean started;
   private String loggedWaitingFor = "";
+  private String loggedFailure = "";
+
+  /** The segment {@link #driveLive} was last asked for, so its plan is thrown away too. */
+  private @Nullable AutoSegment liveSegment;
 
   protected TrailblazerAuto(
       S initialState,
@@ -45,22 +49,34 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
 
   private void continueDrive(Pose2d pose) {
     var segment = waitingFor;
-    trailblazer.plan(segment, alliance, pose);
-    if (trailblazer.isReady(segment, alliance, pose)) {
-      trailblazer.drive(segment, alliance);
-      waitingFor = null;
-    } else {
-      trailblazer.stop();
-      var failure = trailblazer.planFailure(segment, alliance);
-      if (failure == null) {
-        logWaitingFor(segment.id());
-        return;
+    switch (trailblazer.prepare(segment, alliance, pose, robot.swerve.getFieldRelativeSpeeds())) {
+      case READY -> {
+        trailblazer.drive(segment, alliance);
+        waitingFor = null;
+        logWaitingFor("");
       }
-      waitingFor = null;
-      planFailed = true;
-      DogLog.log("Trailblazer3/PathPreparationFailure", failure);
+      case PLANNING -> {
+        trailblazer.stop();
+        logWaitingFor(segment.id());
+      }
+      case FAILED -> fail(trailblazer.planFailure(segment, alliance));
     }
+  }
+
+  /** Gives up on driving: the auto idles for the rest of autonomous. */
+  private void fail(String reason) {
+    trailblazer.stop();
+    waitingFor = null;
+    planFailed = true;
     logWaitingFor("");
+    logFailure(reason);
+  }
+
+  private void logFailure(String reason) {
+    if (!reason.equals(loggedFailure)) {
+      DogLog.log("Trailblazer3/PathPreparationFailure", reason);
+      loggedFailure = reason;
+    }
   }
 
   private void logWaitingFor(String segmentId) {
@@ -70,22 +86,41 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
     }
   }
 
-  /** Starts driving {@code blueSegment}. */
+  /**
+   * Starts driving {@code blueSegment}, which has to be one of the segments passed to the
+   * constructor. The auto pauses until its plan can start from where the robot is.
+   */
   @Override
   protected final void drive(AutoSegment blueSegment) {
     waitingFor = null;
     planFailed = false;
-    if (segments.contains(blueSegment)) {
-      waitingFor = blueSegment;
-      if (started) {
-        continueDrive(robot.localization.getPose());
-      }
-    } else {
-      trailblazer.driveNow(blueSegment, alliance);
+    if (!segments.contains(blueSegment)) {
+      fail(blueSegment.id() + " was never planned: pass it to the auto's constructor");
+      return;
+    }
+    waitingFor = blueSegment;
+    if (started) {
+      continueDrive(robot.localization.getPose());
     }
     DogLog.log(
         "Trailblazer3/AuthoredWaypoints/" + blueSegment.id(),
         blueSegment.goals().stream().map(goal -> fieldPose(goal.pose())).toArray(Pose2d[]::new));
+  }
+
+  /**
+   * Drives a segment that wasn't planned ahead, for going back to a spot the robot was pushed off.
+   * Call it every loop: the plan is built on the background thread, and until it is ready the robot
+   * holds still while the auto keeps running.
+   */
+  protected final void driveLive(AutoSegment blueSegment) {
+    liveSegment = blueSegment;
+    var pose = robot.localization.getPose();
+    switch (trailblazer.prepare(
+        blueSegment, alliance, pose, robot.swerve.getFieldRelativeSpeeds())) {
+      case READY -> trailblazer.drive(blueSegment, alliance);
+      case PLANNING -> {}
+      case FAILED -> logFailure(trailblazer.planFailure(blueSegment, alliance));
+    }
   }
 
   /** Re-plans {@code blueSegment} from where the robot is now if it moved since it was planned. */
@@ -134,6 +169,9 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
 
   final void forgetPlans() {
     trailblazer.forget(segments);
+    if (liveSegment != null) {
+      trailblazer.forget(List.of(liveSegment));
+    }
   }
 
   final boolean hasPlannedAhead() {

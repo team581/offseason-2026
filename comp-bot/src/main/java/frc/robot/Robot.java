@@ -96,7 +96,8 @@ public class Robot extends Base581Robot {
   private final Autos autos = new Autos(robotManager, trailblazer);
 
   @SuppressWarnings("unused") // Registers itself as a subsystem
-  private final AutoAlign autoAlign = new AutoAlign(robotManager, trailblazer);
+  private final AutoAlign autoAlign =
+      new AutoAlign(robotManager, trailblazer, robotManager::isHoodAlignDemoReady);
 
   public Robot() {
     LoopTiming.setEnabled(true);

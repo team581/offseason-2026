@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine<S> {
   private final List<AutoSegment> segments;
   private @Nullable AutoSegment driving;
+  private @Nullable String failure;
 
   protected AlignRoutine(
       S initialState, RobotManager robot, Trailblazer trailblazer, List<AutoSegment> blueSegments) {
@@ -26,6 +27,7 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
   /** Stops driving and throws away this routine's plans. */
   public final void cancel() {
     trailblazer.forget(segments);
+    failure = null;
     stopDriving();
   }
 
@@ -35,16 +37,22 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
    */
   @Override
   protected final void drive(AutoSegment blueSegment) {
-    if (isDriving(blueSegment)) {
+    if (isDriving(blueSegment) || failure != null) {
       return;
     }
-    var pose = robot.localization.getPose();
-    trailblazer.plan(blueSegment, alliance, pose, robot.swerve.getFieldRelativeSpeeds());
-    if (trailblazer.isReady(blueSegment, alliance, pose)) {
-      // Start from the robot's measured speed, not the last command.
-      trailblazer.stop();
-      trailblazer.drive(blueSegment, alliance);
-      driving = blueSegment;
+    switch (trailblazer.prepare(
+        blueSegment,
+        alliance,
+        robot.localization.getPose(),
+        robot.swerve.getFieldRelativeSpeeds())) {
+      case READY -> {
+        // Start from the robot's measured speed, not the last command.
+        trailblazer.stop();
+        trailblazer.drive(blueSegment, alliance);
+        driving = blueSegment;
+      }
+      case PLANNING -> {}
+      case FAILED -> failure = trailblazer.planFailure(blueSegment, alliance);
     }
   }
 
@@ -58,5 +66,20 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
   protected final void stopDriving() {
     driving = null;
     trailblazer.stop();
+  }
+
+  /** What has to happen before the robot moves on, or empty when nothing does. */
+  protected String waitingFor() {
+    return "";
+  }
+
+  /** Why this routine can't go on, or null. It stays failed until align is pressed again. */
+  final @Nullable String failure() {
+    return failure;
+  }
+
+  /** The segment being driven, or empty, for telemetry. */
+  final String route() {
+    return driving == null ? "" : driving.id();
   }
 }

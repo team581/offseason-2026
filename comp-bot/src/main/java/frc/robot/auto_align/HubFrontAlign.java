@@ -27,7 +27,7 @@ final class HubFrontAlign extends WaitingAlign {
           .relativeTo(HUB_FRONT_SHOT)
           .point(-1.0, 0.0)
           .within(0.25)
-          .point(-0.127, 0.0, 180.0)
+          .point(-WAIT_SHORT_METERS, 0.0, 180.0)
           .build();
 
   static final AutoSegment FROM_WAIT =

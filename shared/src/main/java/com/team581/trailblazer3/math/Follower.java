@@ -26,6 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,6 +34,9 @@ import org.jspecify.annotations.Nullable;
  * next drive command. {@link com.team581.trailblazer3.Trailblazer} is the part robot code talks to.
  */
 public final class Follower {
+  /** A path's poses, and where they make the bumpers touch an obstacle. */
+  public record Drawing(ImmutableList<Pose2d> poses, List<PathClipCheck.Clip> clips) {}
+
   /** Measured heading error at a through point's heading anchor. */
   public record HeadingArrival(int goalIndex, double errorRadians, boolean withinTolerance) {}
 
@@ -307,6 +311,7 @@ public final class Follower {
   private PathBuilder.Path path;
   private @Nullable SegmentPath installed;
   private PlannedPath preparedSegment;
+  private int headingRevision;
   private int goalIndex;
   private long generation;
   private double highWater;
@@ -390,14 +395,6 @@ public final class Follower {
             new ChassisSpeeds(), RuntimeStatus.IDLE, false, LimitingFactor.NONE, generation, 0, "");
   }
 
-  /** Where the path being driven makes the bumpers touch {@code field}, if anywhere. */
-  public List<PathClipCheck.Clip> clips(FieldClearance field) {
-    var geometry = installed;
-    return path == null || geometry == null || goals.isEmpty()
-        ? ImmutableList.of()
-        : PathClipCheck.check(plannedPoses(geometry), field);
-  }
-
   public Optional<Pose2d> currentTargetPose() {
     if (path == null || !turn.started()) {
       return Optional.empty();
@@ -410,11 +407,52 @@ public final class Follower {
             Rotation2d.fromRadians(turn.angle())));
   }
 
+  /**
+   * Draws the path as it is being driven now, for when its headings were planned again. The
+   * returned function is slow but safe to run on another thread.
+   */
+  public Function<FieldClearance, Drawing> drawing() {
+    var geometry = requireNonNull(installed);
+    return field ->
+        new Drawing(
+            ImmutableList.copyOf(
+                samplePoses(geometry.path(), geometry.heading(), PATH_LOG_SPACING)),
+            PathClipCheck.check(plannedPoses(geometry), field));
+  }
+
+  /** Whether the robot is at the last point, within its position tolerance, or past it. */
+  public boolean finishReached(Pose2d pose) {
+    if (goals.isEmpty() || path == null) {
+      return false;
+    }
+    var terminal = goals.get(goals.size() - 1);
+    return result.progress() >= path.anchors().get(goals.size() - 1)
+        || pose.getTranslation().getDistance(terminal.pose().getTranslation())
+            <= terminal.finishTolerance().positionMeters();
+  }
+
   public ImmutableList<HeadingArrival> headingArrivals() {
     return ImmutableList.copyOf(headingArrivals);
   }
 
-  public boolean isStaged(PlannedPath prepared) {
+  /** How many times the headings of the path being driven were planned again. */
+  public int headingRevision() {
+    return headingRevision;
+  }
+
+  /** Whether the robot faces the heading it should finish at and turns slowly enough to stop. */
+  public boolean headingSettled(Pose2d pose, ChassisSpeeds measuredFieldSpeeds) {
+    if (goals.isEmpty() || path == null || goalIndex < goals.size() - 1) {
+      return false;
+    }
+    var tolerance = goals.get(goals.size() - 1).finishTolerance();
+    return Math.abs(MathUtil.angleModulus(targetHeading - pose.getRotation().getRadians()))
+            <= tolerance.headingRadians()
+        && Math.abs(measuredFieldSpeeds.omegaRadiansPerSecond) <= tolerance.angularSpeed();
+  }
+
+  /** Whether {@code prepared} is installed and no command for it has gone out yet. */
+  public boolean isInstalledAndUnstarted(PlannedPath prepared) {
     return prepared != null && preparedSegment == prepared && result.velocityStep().sequence() == 0;
   }
 
@@ -447,11 +485,23 @@ public final class Follower {
         fastest.reference());
   }
 
+  /** Whether the robot is at the last point and slow enough to stop. */
+  public boolean positionSettled(Pose2d pose, ChassisSpeeds measuredFieldSpeeds) {
+    if (goals.isEmpty() || path == null || goalIndex < goals.size() - 1) {
+      return false;
+    }
+    var terminal = goals.get(goals.size() - 1);
+    var tolerance = terminal.finishTolerance();
+    return pose.getTranslation().getDistance(terminal.pose().getTranslation())
+            <= tolerance.positionMeters()
+        && translation(measuredFieldSpeeds).getNorm() <= tolerance.linearSpeed();
+  }
+
   public Pose2d[] sampledPathPoses(double stepMeters) {
     if (path == null || goals.isEmpty() || !Double.isFinite(stepMeters) || stepMeters <= 0) {
       return new Pose2d[0];
     }
-    return preparedSegment != null && stepMeters == PATH_LOG_SPACING
+    return preparedSegment != null && headingRevision == 0 && stepMeters == PATH_LOG_SPACING
         ? preparedSegment.sampledPoses()
         : samplePoses(path, schedule, stepMeters);
   }
@@ -560,6 +610,7 @@ public final class Follower {
           HeadingSchedule.build(
               path, goals, Math.min(headingProgress, path.length()), measuredHeading);
       installed = new SegmentPath(measuredPose, path, schedule);
+      headingRevision++;
       profilerWorkspace.prepare(path, schedule, limits);
       headingGoalIndex = -1;
     }
@@ -990,6 +1041,7 @@ public final class Follower {
     path = geometry.path();
     schedule = geometry.heading();
     installed = geometry;
+    headingRevision = 0;
     goalIndex = 0;
     generation++;
     highWater = 0;

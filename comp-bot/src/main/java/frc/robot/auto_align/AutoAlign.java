@@ -7,6 +7,7 @@ import dev.doglog.DogLog;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
+import frc.robot.autos.TrajectoryDriver;
 import frc.robot.robot_manager.RobotManager;
 import frc.robot.robot_manager.RobotState;
 import frc.robot.util.scheduling.SubsystemPriority;
@@ -26,14 +27,22 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
   private boolean requested;
   private Pose2d pose = Pose2d.kZero;
   private AutoAlignTarget target = AutoAlignTarget.HUB_FRONT;
-  private @Nullable WaitingAlign routine;
+  private @Nullable AlignRoutine<AutoAlignState> routine;
+  private final TrajectoryDriver driver;
+  private String loggedRoute = "";
+  private String loggedWaitingFor = "";
+  private String loggedFailure = "";
 
-  public AutoAlign(RobotManager robot, Trailblazer trailblazer) {
+  /**
+   * @param mechanismReady whether the mechanism is ready for the robot to drive the last stretch to
+   *     the target
+   */
+  public AutoAlign(RobotManager robot, Trailblazer trailblazer, BooleanSupplier mechanismReady) {
     this(
         robot,
         trailblazer,
         () -> robot.getState() == RobotState.AUTO_ALIGN && DriverStation.isTeleopEnabled(),
-        robot::isAutoAlignMechanismReady);
+        mechanismReady);
   }
 
   AutoAlign(
@@ -46,11 +55,30 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
     this.trailblazer = trailblazer;
     this.alignRequested = alignRequested;
     this.mechanismReady = mechanismReady;
+    driver = new TrajectoryDriver(robot, trailblazer);
     DogLog.log("AutoAlign/Target", "NONE");
+    DogLog.log("AutoAlign/Route", "");
+    DogLog.log("AutoAlign/WaitingFor", "");
+    DogLog.log("AutoAlign/Failure", "");
   }
 
   public AutoAlignTarget getTarget() {
     return target;
+  }
+
+  private void logProgress(String route, String waitingFor, String failure) {
+    if (!route.equals(loggedRoute)) {
+      DogLog.log("AutoAlign/Route", route);
+      loggedRoute = route;
+    }
+    if (!waitingFor.equals(loggedWaitingFor)) {
+      DogLog.log("AutoAlign/WaitingFor", waitingFor);
+      loggedWaitingFor = waitingFor;
+    }
+    if (!failure.equals(loggedFailure)) {
+      DogLog.log("AutoAlign/Failure", failure);
+      loggedFailure = failure;
+    }
   }
 
   @Override
@@ -64,6 +92,7 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
           trailblazer.stop();
         }
         robot.swerve.clearTrajectoryCommand();
+        logProgress("", "", "");
       }
       case PLANNING -> {
         if (routine == null) {
@@ -99,11 +128,8 @@ public final class AutoAlign extends StateMachineSubsystem<AutoAlignState> {
     }
     current.periodic();
     setStateFromRequest(current.getState());
-    var measuredSpeeds = robot.swerve.getFieldRelativeSpeeds();
-    var result =
-        trailblazer.update(
-            robot.localization.getPose(), measuredSpeeds, robot.swerve.trajectoryHeadingOverride());
-    robot.swerve.setTrajectoryCommand(result.commandedFieldSpeeds(), result.velocityStep());
-    trailblazer.log(result.commandedFieldSpeeds(), measuredSpeeds);
+    var failure = current.failure();
+    logProgress(current.route(), current.waitingFor(), failure == null ? "" : failure);
+    driver.submit(driver.update());
   }
 }

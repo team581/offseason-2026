@@ -16,6 +16,7 @@ import com.team581.math.MathHelpers;
 import com.team581.mechanisms.PowerManaged;
 import com.team581.swerve.SwerveAssist;
 import com.team581.swerve.XboxControllerDriveSource;
+import com.team581.trailblazer3.ModuleSnapshot;
 import com.team581.trailblazer3.TickResult.VelocityStep;
 import com.team581.util.FieldUtil;
 import com.team581.util.FmsUtil;
@@ -52,11 +53,28 @@ import org.jspecify.annotations.Nullable;
 @SuppressWarnings("unused")
 public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerManaged {
 
+  /** Who chose the speeds autonomous and auto align last sent. */
   public enum TrajectoryOwner {
+    /** Nothing: the command is zero. */
+    NONE,
+    /** Trailblazer, sent at once. */
     DIRECT,
+    /** Trailblazer on the first loop of autonomous, sent at once instead of ramping from rest. */
     FIRST_ENABLED,
+    /** Trailblazer, ramped over the loop. */
     INTERPOLATED,
+    /** Crossing a bump, which replaces part of Trailblazer's speeds. */
     BUMP
+  }
+
+  /** Which kind of request the drivetrain runs, for telemetry. */
+  private enum AppliedRequest {
+    DRIVER,
+    /** Someone else's speeds, with swerve turning the robot toward its own aim. */
+    AIM,
+    TRAJECTORY,
+    INTERPOLATED_TRAJECTORY,
+    X_LOCK
   }
 
   private static final double DYNAMIC_CENTER_OF_ROTATION_TRIGGER_TOLERANCE_DEGREES = 10.0;
@@ -181,7 +199,10 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
   private boolean driverStillDecidingSotm = false;
 
-  private TrajectoryOwner trajectoryOwner = TrajectoryOwner.DIRECT;
+  private TrajectoryOwner trajectoryOwner = TrajectoryOwner.NONE;
+  private @Nullable TrajectoryOwner loggedTrajectoryOwner;
+  private @Nullable AppliedRequest loggedRequest;
+  private @Nullable ModuleSnapshot moduleSnapshot;
 
   public Swerve(
       TunerSwerveDrivetrain drivetrain, HealthManager health, XboxController driverController) {
@@ -253,7 +274,7 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
   }
 
   public void clearTrajectoryCommand() {
-    setTrajectoryCommand(new ChassisSpeeds());
+    setDirectTrajectoryCommand(new ChassisSpeeds(), TrajectoryOwner.NONE);
     hasTrajectoryCommand = false;
   }
 
@@ -348,6 +369,11 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
 
     // If not at goal, not moving towards it, or not reaching it, then not at or past
     return SwerveGoalStatus.WRONG_ANGLE;
+  }
+
+  /** The wheels and robot speeds as last measured, or null before the first measurement. */
+  public @Nullable ModuleSnapshot getModuleSnapshot() {
+    return moduleSnapshot;
   }
 
   public ChassisSpeeds getRequestedSpeeds() {
@@ -650,8 +676,30 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
     };
   }
 
+  private void logRequest(SwerveRequest request) {
+    var applied = AppliedRequest.DRIVER;
+    if (request.equals(xRequest)) {
+      applied = AppliedRequest.X_LOCK;
+    } else if (request.equals(interpolatedTrajectory)) {
+      applied = AppliedRequest.INTERPOLATED_TRAJECTORY;
+    } else if (request.equals(trajectory)) {
+      applied = AppliedRequest.TRAJECTORY;
+    } else if (request.equals(fieldCentricSnaps) || request.equals(drivePerspectiveSnaps)) {
+      applied = AppliedRequest.AIM;
+    }
+    if (applied != loggedRequest) {
+      DogLog.log("Swerve/AppliedRequest", applied.name());
+      loggedRequest = applied;
+    }
+    if (trajectoryOwner != loggedTrajectoryOwner) {
+      DogLog.log("Swerve/TrajectoryOwner", trajectoryOwner.name());
+      loggedTrajectoryOwner = trajectoryOwner;
+    }
+  }
+
   private void setControl(SwerveRequest request) {
     lastAppliedRequest = request;
+    logRequest(request);
     drivetrain.setControl(request);
   }
 
@@ -703,6 +751,10 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
   protected void collectInputs() {
     drivetrainState = drivetrain.getState();
     robotRelativeSpeeds = drivetrainState.Speeds;
+    // Phoenix stamps its state with the same clock Trailblazer runs on.
+    moduleSnapshot =
+        ModuleSnapshot.of(
+            drivetrainState.Timestamp, drivetrainState.ModuleStates, drivetrainState.Speeds);
     fieldRelativeSpeeds =
         ChassisSpeeds.fromRobotRelativeSpeeds(
             robotRelativeSpeeds, drivetrainState.Pose.getRotation());

@@ -70,6 +70,30 @@ final class AutoAlignTest {
   }
 
   @Test
+  void aFailedPlanStopsOnceAndTheNextPressRetries() {
+    var target = AutoAlignTarget.RIGHT_TRENCH;
+    // Nowhere: no path can start here.
+    placeRobot(new Pose2d(Double.NaN, 0, Rotation2d.kZero));
+    requested = true;
+    ready = true;
+    stepUntil(AutoAlignState.FAILED, 10);
+    for (int i = 0; i < 20; i++) {
+      align.beforePeriodic();
+      align.periodic();
+      assertThat(pathTasks).isEmpty();
+      assertThat(align.getState()).isEqualTo(AutoAlignState.FAILED);
+      assertThat(robot.swerve.getRequestedSpeeds().vxMetersPerSecond).isEqualTo(0);
+    }
+
+    requested = false;
+    step();
+    assertThat(align.getState()).isEqualTo(AutoAlignState.IDLE);
+    placeRobot(behind(target));
+    requested = true;
+    stepUntil(AutoAlignState.ALIGNING, 10);
+  }
+
+  @Test
   void closestTargetIsSelectedForBothAlliances() {
     for (var alliance : Alliance.values()) {
       for (var target : AutoAlignTarget.values()) {
@@ -80,6 +104,34 @@ final class AutoAlignTest {
     var red = AutoAlignTarget.RIGHT_TRENCH.finalPose(Alliance.Red);
     var blue = AutoAlignTarget.RIGHT_TRENCH.finalPose(Alliance.Blue);
     assertThat(red).isEqualTo(CompAutoField.FIELD.flipPose(blue));
+  }
+
+  @Test
+  void mechanismReadinessCanChangeWhilePlanningAndDriving() {
+    var target = AutoAlignTarget.RIGHT_TRENCH;
+    placeRobot(behind(target));
+    requested = true;
+    // It flickers while the plans are being built: the robot still leaves on one of the routes.
+    for (int i = 0; i < 6; i++) {
+      ready = i % 2 == 0;
+      step();
+    }
+    assertThat(align.getState()).isIn(AutoAlignState.WAITING, AutoAlignState.ALIGNING);
+    requested = false;
+    step();
+
+    // Ready partway there: the robot still stops at the wait point before going on.
+    placeRobot(behind(target));
+    requested = true;
+    ready = false;
+    stepUntil(AutoAlignState.WAITING, 10);
+    for (int i = 0; i < 20; i++) {
+      step();
+    }
+    ready = true;
+    step();
+    assertThat(align.getState()).isEqualTo(AutoAlignState.WAITING);
+    stepUntil(AutoAlignState.ALIGNED, 500);
   }
 
   @BeforeEach

@@ -57,6 +57,80 @@ final class TrailblazerAutoTest {
   }
 
   @Test
+  void aRobotPushedOffItsShotPlansItsWayBackWithoutPausingTheAuto() {
+    assertThat(HAL.initialize(500, 0)).isTrue();
+    TestRobot.alliance(Alliance.Blue);
+    var work = new ArrayDeque<Runnable>();
+    double[] time = {10};
+    var planner = TestRobot.trailblazer(() -> time[0], work::add);
+    var shot = new Pose2d(2, 2, Rotation2d.kZero);
+    var score = Trailblazer.segment("score").point(shot).build();
+    var steps = new AtomicInteger();
+    var auto =
+        new TrailblazerAuto<>(SingleDriveState.DRIVE, shot, TestRobot.robotManager(), planner) {
+          @Override
+          protected void whileInState(SingleDriveState state) {
+            steps.incrementAndGet();
+            AutoActions.scoreInPlace(this, score);
+          }
+        };
+
+    // Inside the tolerance nothing is planned.
+    auto.robot.localization.resetPose(CompAutoField.offset(shot, 0.2, 0));
+    auto.periodic();
+    assertThat(work).isEmpty();
+
+    Pose2d[] pose = {CompAutoField.offset(shot, 0.6, 0)};
+    ChassisSpeeds[] speeds = {new ChassisSpeeds()};
+    auto.robot.localization.resetPose(pose[0]);
+    for (int i = 0; i < 5; i++) {
+      auto.periodic();
+      assertThat(planner.update(pose[0], speeds[0]).status()).isEqualTo(RuntimeStatus.IDLE);
+      time[0] += 0.02;
+    }
+    assertThat(steps).hasValue(6);
+    assertThat(work).hasSize(1);
+    work.removeFirst().run();
+
+    // It starts on the loop after the plan is ready, and gets back inside the tolerance.
+    auto.periodic();
+    assertThat(stepKinematics(planner, time, pose, speeds).status())
+        .isEqualTo(RuntimeStatus.RUNNING);
+    for (int i = 0; i < 100; i++) {
+      auto.robot.localization.resetPose(pose[0]);
+      auto.periodic();
+      stepKinematics(planner, time, pose, speeds);
+    }
+    assertThat(pose[0].getTranslation().getDistance(shot.getTranslation())).isLessThan(0.3);
+    assertThat(work).isEmpty();
+  }
+
+  @Test
+  void aSegmentLeftOutOfTheConstructorStopsTheAuto() {
+    assertThat(HAL.initialize(500, 0)).isTrue();
+    TestRobot.alliance(Alliance.Blue);
+    var work = new ArrayDeque<Runnable>();
+    var planner = TestRobot.trailblazer(() -> 0, work::add);
+    var start = new Pose2d(2, 2, Rotation2d.kZero);
+    var declared = Trailblazer.segment("declared").point(3, 2, 0).build();
+    var forgotten = Trailblazer.segment("forgotten").point(4, 2, 0).build();
+    var auto =
+        new TrailblazerAuto<>(
+            SingleDriveState.DRIVE, start, TestRobot.robotManager(), planner, declared) {
+          @Override
+          protected void afterTransition(SingleDriveState state) {
+            drive(forgotten);
+          }
+        };
+
+    auto.robot.localization.resetPose(start);
+    auto.periodic();
+    assertThat(work).isEmpty();
+    assertThat(auto.canDrive()).isFalse();
+    assertThat(planner.update(start, new ChassisSpeeds()).status()).isEqualTo(RuntimeStatus.IDLE);
+  }
+
+  @Test
   void autoPreparedWhileDisabledCommandsTowardAllianceWall() {
     assertThat(HAL.initialize(500, 0)).isTrue();
     double[] time = {0};

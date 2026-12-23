@@ -13,6 +13,9 @@ import java.util.function.BooleanSupplier;
  * until the mechanism is ready.
  */
 public abstract class WaitingAlign extends AlignRoutine<AutoAlignState> {
+  /** How far short of the target the robot waits for the mechanism: 5 inches. */
+  protected static final double WAIT_SHORT_METERS = 0.127;
+
   private final List<AutoSegment> ready;
   private final List<AutoSegment> notReady;
   private final BooleanSupplier mechanismReady;
@@ -50,8 +53,8 @@ public abstract class WaitingAlign extends AlignRoutine<AutoAlignState> {
 
   @Override
   protected void afterTransition(AutoAlignState newState) {
-    if (newState == AutoAlignState.PLANNING) {
-      // Hold still while planning.
+    if (newState == AutoAlignState.PLANNING || newState == AutoAlignState.FAILED) {
+      // Hold still.
       stopDriving();
     }
   }
@@ -63,8 +66,11 @@ public abstract class WaitingAlign extends AlignRoutine<AutoAlignState> {
 
   @Override
   protected AutoAlignState getNextState(AutoAlignState currentState) {
+    if (failure() != null) {
+      return AutoAlignState.FAILED;
+    }
     return switch (currentState) {
-      case IDLE, ALIGNED -> currentState;
+      case IDLE, ALIGNED, FAILED -> currentState;
       case PLANNING -> {
         if (position(ready) >= 0) {
           yield AutoAlignState.ALIGNING;
@@ -78,6 +84,20 @@ public abstract class WaitingAlign extends AlignRoutine<AutoAlignState> {
       case WAITING ->
           position(notReady) == notReady.size() - 1 ? AutoAlignState.ALIGNING : currentState;
       case ALIGNING -> atGoal() && onLastSegment() ? AutoAlignState.ALIGNED : currentState;
+    };
+  }
+
+  @Override
+  protected String waitingFor() {
+    return switch (getState()) {
+      case PLANNING -> "path plan";
+      case WAITING -> {
+        if (!atGoal()) {
+          yield "reaching the wait point";
+        }
+        yield isReady ? "path plan" : "mechanism ready";
+      }
+      default -> "";
     };
   }
 
