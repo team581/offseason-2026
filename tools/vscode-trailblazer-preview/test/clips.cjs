@@ -57,7 +57,7 @@ void test('an autofix edit and its inverse give back the file exactly', () => {
 		'}',
 		'',
 	].join('\n');
-	const inline = { line: 4, column: 22, endLine: 4, endColumn: 22, text: '.reachHeadingBefore(1.0)' };
+	const inline = { line: 4, column: 21, endLine: 4, endColumn: 21, text: '.reachHeadingBefore(1.0)' };
 	const ownLine = { line: 4, column: 0, endLine: 4, endColumn: 0, text: '          .point(1.63, 2.59, 0.0)\n' };
 	const swap = { line: 3, column: 18, endLine: 3, endColumn: 21, text: '"t"' };
 	for (const edit of [inline, ownLine, swap]) {

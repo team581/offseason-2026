@@ -114,7 +114,8 @@ void test('warm-JVM stdio worker executes single-segment, whole-auto, diff basel
 
 		const baseline = await client.requestPreview({
 			sourceFile: rightTrenchPath,
-			sourceContent: resolveGitBaselineSource(repoRoot, rightTrenchPath, sourceText),
+			// An unsaved edit compares with HEAD, which always compiles against the code it was committed with.
+			sourceContent: resolveGitBaselineSource(repoRoot, rightTrenchPath, sourceText + '// edited'),
 			scope: 'WHOLE_AUTO',
 			alliance: 'Red',
 			robotConfigId: '581',
