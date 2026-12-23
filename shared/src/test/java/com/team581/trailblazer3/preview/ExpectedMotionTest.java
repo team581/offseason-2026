@@ -79,8 +79,9 @@ final class ExpectedMotionTest {
   void aPushChangesTheLivePredictionButNotTheExpectedMotion() {
     var calm = run(ModuleStart.FORWARD).motion();
     var pushed = run(ModuleStart.FORWARD, PUSH).motion();
-    assertThat(of("out", pushed.expected())).isEqualTo(of("out", calm.expected()));
-    assertThat(of("out", pushed.reference())).isEqualTo(of("out", calm.reference()));
+    assertThat(of("out", pushed.expected())).containsExactlyElementsOf(of("out", calm.expected()));
+    assertThat(of("out", pushed.reference()))
+        .containsExactlyElementsOf(of("out", calm.reference()));
     assertThat(of("out", pushed.live())).isNotEqualTo(of("out", calm.live()));
   }
 
@@ -112,7 +113,7 @@ final class ExpectedMotionTest {
 
   @Test
   void expectedMotionMatchesARobotThatBehavesAsExpected() {
-    for (var wheels : List.of("FORWARD", "SIDEWAYS", "X")) {
+    for (var wheels : ImmutableList.of("FORWARD", "SIDEWAYS", "X")) {
       var result = run(preset(wheels));
       var motion = result.motion();
       assertThat(motion).isNotNull();
@@ -146,7 +147,7 @@ final class ExpectedMotionTest {
     assertThat(out.requestedEndSpeed()).isEqualTo(1.5);
     assertThat(out.expectedEndSpeed()).isCloseTo(1.5, within(0.3));
     assertThat(out.endSpeed()).isCloseTo(out.expectedEndSpeed(), within(0.1));
-    assertThat(timings.get(1).requestedEndSpeed()).isZero();
+    assertThat(timings.get(1).requestedEndSpeed()).isEqualTo(0);
     // A stop first passes the finish, then settles.
     assertThat(timings.get(1).finishReachedSeconds()).isLessThan(timings.get(1).completedSeconds());
   }

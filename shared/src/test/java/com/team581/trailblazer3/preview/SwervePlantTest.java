@@ -3,6 +3,7 @@ package com.team581.trailblazer3.preview;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import com.team581.trailblazer3.TrailblazerConfig;
@@ -15,7 +16,6 @@ import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -179,7 +179,7 @@ final class SwervePlantTest {
   @Test
   void rampingEachCommandLikeTheRobotIsNoSlowerThanThePreview() {
     for (var end :
-        List.of(
+        ImmutableList.of(
             new Pose2d(5, 2, Rotation2d.kZero),
             new Pose2d(2, 5, Rotation2d.fromDegrees(170)),
             new Pose2d(2.05, 2, Rotation2d.fromDegrees(-120)))) {

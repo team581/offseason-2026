@@ -2,6 +2,7 @@ package com.team581.trailblazer3.preview;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.ImmutableDoubleArray;
 import com.team581.trailblazer3.ModuleSnapshot;
 import com.team581.trailblazer3.MotionPrediction;
@@ -13,7 +14,6 @@ import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,7 +34,7 @@ final class MotionPredictionTest {
   private static Errors drive(
       TrailblazerConfig expected, TrailblazerConfig real, String wheels, Pose2d end) {
     var plant = new SwervePlant(real, DT);
-    plant.seed(new ModuleStart(wheels, List.of(), List.of()));
+    plant.seed(new ModuleStart(wheels, ImmutableList.of(), ImmutableList.of()));
     var follower = new Follower(expected, DT);
     follower.activate(follower.plan(Trailblazer.segment("predicted").point(end).build(), START));
     var prediction = new MotionPrediction(expected, DT);
@@ -123,13 +123,13 @@ final class MotionPredictionTest {
   @Test
   void knowingTheWheelsPredictsAMisalignedStartBetterOnARobotItWasNotTunedFor() {
     var ends =
-        List.of(
+        ImmutableList.of(
             new Pose2d(5, 2, Rotation2d.kZero),
             new Pose2d(2, 5, Rotation2d.kZero),
             new Pose2d(2, 5, Rotation2d.fromDegrees(170)),
             new Pose2d(4, 4, Rotation2d.fromDegrees(-90)));
     for (var config :
-        List.of(
+        ImmutableList.of(
             TrailblazerConfig.COMP_BOT,
             TrailblazerConfig.OFFSEASON_BOT,
             TrailblazerConfig.NEW_MEMBER_BOT)) {
@@ -138,7 +138,7 @@ final class MotionPredictionTest {
         for (double lag : new double[] {0.8, 1.0, 1.25}) {
           var real = robotWith(config, steer, lag);
           double[] sums = new double[4];
-          for (var wheels : List.of("FORWARD", "SIDEWAYS", "TANGENT", "X")) {
+          for (var wheels : ImmutableList.of("FORWARD", "SIDEWAYS", "TANGENT", "X")) {
             for (var end : ends) {
               var errors = drive(config, real, wheels, end);
               sums[0] += errors.position();

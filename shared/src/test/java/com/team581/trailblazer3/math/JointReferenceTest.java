@@ -2,12 +2,12 @@ package com.team581.trailblazer3.math;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Trailblazer;
 import com.team581.trailblazer3.preview.PreviewRunner;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -33,7 +33,7 @@ final class JointReferenceTest {
   @Test
   void isNeverSlowerThanTheScheduleItStartsFrom() {
     var segments =
-        List.of(
+        ImmutableList.of(
             drive(3, 0),
             drive(3, 170),
             drive(0.6, 90),

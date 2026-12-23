@@ -27,17 +27,17 @@ public record ModuleStart(String preset, List<Double> angles, List<Double> speed
 
   public ModuleStart {
     preset = preset == null || preset.isBlank() ? "FORWARD" : preset.toUpperCase(Locale.ROOT);
-    angles = angles == null ? ImmutableList.of() : ImmutableList.copyOf(angles);
-    speeds = speeds == null ? ImmutableList.of() : ImmutableList.copyOf(speeds);
+    angles = angles == null ? ImmutableList.of() : angles;
+    speeds = speeds == null ? ImmutableList.of() : speeds;
     checkArgument(
-        List.of("FORWARD", "SIDEWAYS", "TANGENT", "X", "CUSTOM").contains(preset),
+        ImmutableList.of("FORWARD", "SIDEWAYS", "TANGENT", "X", "CUSTOM").contains(preset),
         "Unknown wheel start %s",
         preset);
     checkArgument(
         !preset.equals("CUSTOM")
             || (angles.size() == 4 && (speeds.isEmpty() || speeds.size() == 4)),
         "A custom wheel start needs 4 angles, and 4 speeds or none");
-    for (var values : List.of(angles, speeds)) {
+    for (var values : ImmutableList.of(angles, speeds)) {
       checkArgument(values.stream().allMatch(Double::isFinite), "Wheel starts must be finite");
     }
   }

@@ -3,6 +3,7 @@ package com.team581.trailblazer3;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.ImmutableDoubleArray;
 import com.team581.trailblazer3.MotionTiming.Event;
 import com.team581.trailblazer3.Trailblazer.Preparation;
@@ -82,7 +83,7 @@ final class TrailblazerRuntimeTest {
     assertThat(background).isEmpty();
     assertThat(trailblazer.planFailure(IMPOSSIBLE, Alliance.Blue)).contains("impossible");
 
-    trailblazer.forget(List.of(IMPOSSIBLE));
+    trailblazer.forget(ImmutableList.of(IMPOSSIBLE));
     assertThat(prepare(IMPOSSIBLE)).isEqualTo(Preparation.PLANNING);
     assertThat(background).hasSize(1);
   }
@@ -103,7 +104,7 @@ final class TrailblazerRuntimeTest {
   @Test
   void plansForTheOtherAllianceOrACancelledRequestDoNotStart() {
     prepare(DRIVE);
-    trailblazer.forget(List.of(DRIVE));
+    trailblazer.forget(ImmutableList.of(DRIVE));
     runBackground();
     assertThat(trailblazer.hasPlan(DRIVE, Alliance.Blue)).isFalse();
 
@@ -175,6 +176,6 @@ final class TrailblazerRuntimeTest {
       }
       runs.add(commands);
     }
-    assertThat(runs.get(1)).isEqualTo(runs.get(0));
+    assertThat(runs.get(1)).containsExactlyElementsOf(runs.get(0));
   }
 }

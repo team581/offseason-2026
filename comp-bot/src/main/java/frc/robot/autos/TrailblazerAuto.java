@@ -1,5 +1,6 @@
 package frc.robot.autos;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.PathClip;
 import com.team581.trailblazer3.Trailblazer;
@@ -170,7 +171,7 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
   final void forgetPlans() {
     trailblazer.forget(segments);
     if (liveSegment != null) {
-      trailblazer.forget(List.of(liveSegment));
+      trailblazer.forget(ImmutableList.of(liveSegment));
     }
   }
 
