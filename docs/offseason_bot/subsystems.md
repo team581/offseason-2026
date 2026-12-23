@@ -214,7 +214,7 @@ stateDiagram-v2
 - Odometry Fusion:
   - Fuse vision poses with distance- and ambiguity-scaled standard deviations
 - Trust Factor:
-  - Increase uncertainty over distance driven, time elapsed, and IMU collisions
+  - Increase uncertainty over distance driven, and when cameras disagree with the pose (slip or a hit)
   - Reduce uncertainty with valid tag measurements
   - Trigger fallback shot logic when uncertainty threshold is exceeded ("lost")
 - Driver Station:

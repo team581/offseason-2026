@@ -71,8 +71,8 @@ SPOT6 = [
 
 def read_log(path, wanted):
     """Returns {name: (timestamps_s, raw payloads)} for entries whose name is in wanted."""
-    f = open(path, "rb")
-    m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    with open(path, "rb") as f:
+        m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     assert m[:6] == b"WPILOG"
     pos = 12 + struct.unpack_from("<I", m, 8)[0]
     ids = {}
@@ -205,7 +205,8 @@ def limelight_frames(log, start, end):
 
 
 def load_tags():
-    layout = json.load(open(FIELD))
+    with open(FIELD) as f:
+        layout = json.load(f)
     tags = []
     for tag in layout["tags"]:
         p = tag["pose"]
@@ -407,7 +408,6 @@ def prepare(out_dir, log_path):
             "cameras": sorted({f["camera"] for f in frames}),
             "slip_share": float(slip_share),
             "hits": len(hits),
-            "odometry_drift_m_per_m_without_hits": None,
         }
         write_scenario(
             os.path.join(out_dir, f"{match}_{source}"),
