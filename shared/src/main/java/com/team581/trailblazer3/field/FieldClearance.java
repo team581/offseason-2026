@@ -36,7 +36,6 @@ public final class FieldClearance {
   private final FieldGeometry field;
   private final double halfLength;
   private final double halfWidth;
-  private final double cornerRadius;
   private final double margin;
 
   private final List<List<Translation2d>> keepouts;
@@ -84,7 +83,6 @@ public final class FieldClearance {
         "Invalid footprint or margin");
     this.halfLength = halfLength;
     this.halfWidth = halfWidth;
-    this.cornerRadius = Math.hypot(halfLength, halfWidth);
     this.margin = margin;
     this.keepouts = keepouts.stream().map(List::copyOf).toList();
 
@@ -265,33 +263,6 @@ public final class FieldClearance {
 
   public double margin() {
     return margin;
-  }
-
-  /**
-   * Zero-allocation conservative lower bound on signed clearance at {@code (x, y)} valid for every
-   * robot heading angle.
-   */
-  public double minimumAngleClearance(double x, double y) {
-    double distance =
-        Math.min(
-            Math.min(x - cornerRadius, field.lengthMeters() - (x + cornerRadius)),
-            Math.min(y - cornerRadius, field.widthMeters() - (y + cornerRadius)));
-    for (int k = 0; k < edgeNx.length; k++) {
-      double[] nx = edgeNx[k];
-      double[] ny = edgeNy[k];
-      double[] boundary = edgeBoundary[k];
-      double sepPoly = Double.NEGATIVE_INFINITY;
-      for (int e = 0; e < nx.length; e++) {
-        double edgeSep = (x * nx[e] + y * ny[e] - cornerRadius) - boundary[e];
-        if (edgeSep > sepPoly) {
-          sepPoly = edgeSep;
-        }
-      }
-      if (sepPoly < distance) {
-        distance = sepPoly;
-      }
-    }
-    return distance;
   }
 
   /** The name of keepout {@code index}, such as {@code blue-climb-tower}. */

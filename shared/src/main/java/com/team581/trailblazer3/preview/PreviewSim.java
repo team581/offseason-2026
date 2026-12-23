@@ -867,10 +867,6 @@ final class PreviewSim {
     buildClips();
   }
 
-  boolean hasActiveSegment() {
-    return active != null;
-  }
-
   boolean hasDisturbances() {
     return !disturbances.isEmpty();
   }
