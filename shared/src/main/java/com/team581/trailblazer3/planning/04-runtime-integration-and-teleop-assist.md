@@ -9,9 +9,9 @@
 
 | Call | Effect |
 |---|---|
-| `plan(segment, alliance, pose, speeds)` | Plan on the background thread, from where the robot will be when it's done |
+| `driveFrom(segment, alliance, pose, speeds)` | Drive from however the robot is moving, starting this loop; says `READY`, `PLANNING`, or `FAILED` |
+| `plan(segment, alliance, pose)` | Plan ahead on the background thread, for a robot standing still |
 | `planInOrder(segments, alliance, start)` | Plan an auto's segments, each from where the last one ends |
-| `prepare(...)` | Plan if needed; says `READY`, `PLANNING`, or `FAILED` |
 | `drive(segment, alliance)` | Start a finished plan, going on from the last command |
 | `update(pose, speeds, headingOverride)` | Work out this loop's command |
 | `passedMarker(marker)`, `atGoal()` | How far the robot got |
@@ -61,7 +61,8 @@
 ## Teleop use
 
 - Teleop features take the drivetrain with `Swerve.trajectoryRequest()` (`SwerveState.TRAJECTORY`) and give it back with `normalDriveRequest()`. Swerve then applies commands as it does in autonomous.
-- Segments are planned on demand. A moving robot is planned from where it will be when the plan is ready: its pose carried forward at its measured speed for as long as the last plan took. A plan that starts more than 2.5 cm or 3° from the robot isn't driven; a new one is planned.
-- Auto align starts each segment from the robot's measured speed, not the last command.
+- Segments are planned on demand, and the robot never waits for one. `driveFrom` starts [turning its velocity toward the first point](02-velocity-profiler-and-limits.md#starting-while-moving) in the same loop, and the path is planned from where that ends. How long planning takes doesn't change where the robot goes.
+- `update` switches to the path once it is planned and the robot is within 12 cm of it. If something pushed the robot further off, it starts over from how it moves then.
+- A plan made ahead of time is used only if it starts within 2.5 cm and 3° of the robot and the robot isn't moving more than 0.3 m/s across it or away from it.
 - Example: `frc.robot.auto_align.AutoAlign` (operator A, hold to align). Each target (`HubFrontAlign`, `RightTrenchAlign`) is a robot-side routine of segments written with `relativeTo`, run by a state machine like an auto; Trailblazer has nothing specific to align.
 - Callers pass `Swerve.trajectoryHeadingOverride()` to `Trailblazer.update`, so Trailblazer follows swerve's aim while scoring or feeding (see [Heading](03-heading-and-rotation.md#aiming)).

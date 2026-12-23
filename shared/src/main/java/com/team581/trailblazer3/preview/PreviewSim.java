@@ -238,6 +238,9 @@ final class PreviewSim {
   private int globalWaypointIndex;
   private @Nullable ActiveSegment active;
 
+  /** Turning the robot's velocity toward the next segment, whose path isn't being followed yet. */
+  private @Nullable Follower entering;
+
   private int segmentsBegun;
 
   private String state = "";
@@ -698,6 +701,7 @@ final class PreviewSim {
     active =
         new ActiveSegment(segment, index, source, builtPath, follower, requireNonNull(nextTiming));
     nextTiming = null;
+    entering = null;
     active.timing.mark(MotionTiming.Event.PLAN_READY, simTime);
     if (!recording) {
       return;
@@ -859,6 +863,12 @@ final class PreviewSim {
     simMs += (System.nanoTime() - current.simStartNs) / 1_000_000.0;
   }
 
+  /** Lets {@code follower} drive before its path is ready, once it was told to enter a segment. */
+  void enter(Follower follower) {
+    endSegment();
+    entering = follower;
+  }
+
   /** Closes the open state span. */
   void finish() {
     closeState();
@@ -933,16 +943,17 @@ final class PreviewSim {
   }
 
   /**
-   * Runs one loop: vision jumps, the follower (or a zero command when no segment is active), and
-   * the recorded sample. {@code idleSegmentId}/{@code idleSegmentIndex} label samples with no
-   * active segment.
+   * Runs one loop: vision jumps, the follower (or a zero command when nothing is driving), and the
+   * recorded sample. {@code idleSegmentId}/{@code idleSegmentIndex} label samples with no active
+   * segment.
    */
   TickResult tick(String idleSegmentId, int idleSegmentIndex) {
     checkCancelled.run();
     applyVisionJumps();
 
     var current = active;
-    TickResult tick = current != null ? current.follower.update(simTime, pose, speeds) : IDLE;
+    var follower = current != null ? current.follower : entering;
+    TickResult tick = follower != null ? follower.update(simTime, pose, speeds) : IDLE;
     String segId = current != null ? current.segment.id() : idleSegmentId;
     int segIdx = current != null ? current.index : idleSegmentIndex;
     long gen = tick.geometryGeneration();
@@ -951,6 +962,8 @@ final class PreviewSim {
       if (Double.isNaN(current.endSpeed) && current.follower.atGoal()) {
         current.endSpeed = MathHelpers.getLinearVelocity(speeds);
       }
+    } else if (follower != null && nextTiming != null) {
+      nextTiming.observe(follower, simTime, pose, speeds, event -> {});
     }
     if (!recording) {
       return tick;

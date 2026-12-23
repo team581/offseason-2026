@@ -15,6 +15,19 @@
 - Evaluate ahead using drive response lag and loop period.
 - Blend path tracking into terminal position correction near a stop or closed gate.
 
+## Starting while moving
+
+- Implementation: `math/EntryMotion`, followed by `Follower.enter`.
+- A path is a shape, so it can't turn a velocity around. Before the path, the robot changes the velocity it has into one that points at the first goal.
+- The quickest change is a straight line between the two velocities, so the robot pushes in one direction at full traction. It passes through zero only when it has to go straight back.
+- Try a row of end speeds and re-aim each one until it points at the first goal from where it ends. Keep the one with the shortest estimated time for the whole segment; ties within 30 ms go to the faster one.
+- Close to the first goal and roughly driving at it, there is no room to aim at it without nearly stopping. If it is quicker, the robot starts on the path right away and the path steers it back.
+- A goal the robot is already within `within` of counts as passed. If it is quicker, the path joins the line to the next goal halfway along instead of going back to it. This matters when switching segments on the way, ex. when the mechanism is ready before the wait point.
+- From rest, or when already driving at the first goal, there is nothing to change and the path starts at the robot.
+- It uses 97% of `frictionLimit` for slowing down too, instead of `maxBrakingDeceleration`. That number makes stops land where they should; here the robot isn't stopping, and slowing down slips no sooner than speeding up. A segment's own braking cap still applies.
+- The heading is held until the path takes over.
+- It is planned on the robot loop. While the path isn't ready, the robot keeps speeding up toward the first goal, and would stop 30 cm short of it.
+
 ## Limits
 
 - Braking magnitude comes from calibration, capped by the segment.

@@ -21,10 +21,6 @@ final class TeleopTrajectoryTest {
   // Package-private in frc.robot.swerve, so compare by name.
   private static final String INTERPOLATED = "InterpolatedTrajectoryRequest";
 
-  private static Pose2d ahead(Pose2d pose, double meters) {
-    return new Pose2d(pose.getX() + meters, pose.getY(), pose.getRotation());
-  }
-
   private static void disable() {
     DriverStationSim.setEnabled(false);
     DriverStationSim.notifyNewData();
@@ -63,48 +59,6 @@ final class TeleopTrajectoryTest {
     } catch (ReflectiveOperationException e) {
       throw new LinkageError(e.getMessage(), e);
     }
-  }
-
-  @Test
-  void movingRobotIsPlannedFromWhereItWillBeWhenThePlanIsReady() {
-    Queue<Runnable> tasks = new ArrayDeque<>();
-    double[] time = {0.0};
-    var planner = TestRobot.trailblazer(() -> time[0], tasks::add);
-    var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
-    var start = TrailblazerTrenchAuto.START;
-    var moving = new ChassisSpeeds(1.5, 0.0, 0.0);
-
-    // 1.5 m/s is 3 cm a loop, more than a plan allows: it is planned from one loop ahead.
-    planner.plan(segment, Alliance.Blue, start, moving);
-    tasks.poll().run();
-    time[0] += 0.02;
-    var nextLoop = ahead(start, 0.03);
-    assertThat(planner.isReady(segment, Alliance.Blue, nextLoop)).isTrue();
-    planner.plan(segment, Alliance.Blue, nextLoop, moving);
-    assertThat(tasks).isEmpty();
-  }
-
-  @Test
-  void slowPlansAreLedByHowLongTheLastOneTook() {
-    Queue<Runnable> tasks = new ArrayDeque<>();
-    double[] time = {0.0};
-    var planner = TestRobot.trailblazer(() -> time[0], tasks::add);
-    var segment = TrailblazerTrenchAuto.LEAVE_TRENCH_SEGMENT;
-    var start = TrailblazerTrenchAuto.START;
-    var moving = new ChassisSpeeds(1.5, 0.0, 0.0);
-
-    // The first plan takes three loops, so the robot has passed where it was planned from.
-    planner.plan(segment, Alliance.Blue, start, moving);
-    tasks.poll().run();
-    time[0] += 0.06;
-    var late = ahead(start, 0.09);
-    assertThat(planner.isReady(segment, Alliance.Blue, late)).isFalse();
-
-    // The next one is planned three loops ahead, and is ready where the robot gets to.
-    planner.plan(segment, Alliance.Blue, late, moving);
-    tasks.poll().run();
-    time[0] += 0.06;
-    assertThat(planner.isReady(segment, Alliance.Blue, ahead(late, 0.09))).isTrue();
   }
 
   @Test

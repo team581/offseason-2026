@@ -38,7 +38,7 @@ Add it to the chooser with one line in `AutoSelection`: `LEAVE_TRENCH("Leave Tre
 - Pass every segment the auto drives to `super(...)`, in order. They are planned while disabled.
 - `drive`, `atGoal`, `passedMarker`, `stopDriving`, `timeout`, and `prepareNext` are the auto's tools.
 - `driveLive(segment)` drives a segment that wasn't planned ahead, such as going back to a spot the
-  robot was pushed off. Call it every loop. The robot holds still until the plan is ready, and the auto
+  robot was pushed off. Call it every loop. The robot starts back right away, and the auto
   keeps running. Don't pass these segments to `super(...)`.
 - Write everything on the Blue side. `CompAutoField.fromRed(x, y, degrees)` converts Red measurements.
 

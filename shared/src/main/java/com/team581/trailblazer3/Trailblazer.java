@@ -36,18 +36,19 @@ import org.jspecify.annotations.Nullable;
  * auto align.
  *
  * <ol>
- *   <li>{@link #plan} builds a segment's path on a background thread, so the robot loop never
- *       waits. Segments are written on the Blue side and mirrored for {@code alliance}.
- *   <li>{@link #drive} starts the planned path once {@link #isReady}.
+ *   <li>{@link #driveFrom} starts a segment from wherever the robot is and however it is moving.
+ *       Its path is built on a background thread, so the robot loop never waits. Segments are
+ *       written on the Blue side and mirrored for {@code alliance}.
+ *   <li>{@link #plan} and {@link #planInOrder} build paths ahead of time, while disabled.
  *   <li>{@link #update} runs every loop and returns the speeds to send to swerve.
  * </ol>
  */
 public final class Trailblazer {
-  /** Whether a segment can start, from {@link #prepare}. */
+  /** How far {@link #driveFrom} has got with starting a segment. */
   public enum Preparation {
-    /** It has a plan that can start from where the robot is. */
+    /** The robot is following its path. */
     READY,
-    /** Its plan is still being built. */
+    /** The robot is turning its velocity toward the first point while the path is planned. */
     PLANNING,
     /** It can't be planned; see {@link #planFailure}. It stays failed until {@link #forget}. */
     FAILED
@@ -62,35 +63,14 @@ public final class Trailblazer {
 
   private sealed interface Plan {}
 
-  /**
-   * A plan being built. {@code live} plans started from the robot's pose are never retried. {@code
-   * requestedAt} is the robot clock when it was asked for, to time how long plans take.
-   */
-  private record Planning(CompletableFuture<Plan> result, boolean live, double requestedAt) {}
+  /** A plan being built. {@code live} plans started from the robot's pose are never retried. */
+  private record Planning(CompletableFuture<Plan> result, boolean live) {}
 
   private record Ready(PlannedPath path, List<PathClipCheck.Clip> clips) implements Plan {}
 
   private static final double PERIOD_SECONDS = 0.020;
   private static final long NOT_DRAWN = -1;
   private static final Drawing NOTHING_DRAWN = new Drawing(ImmutableList.of(), ImmutableList.of());
-
-  /**
-   * Where a robot at {@code pose} moving at {@code fieldSpeeds} will be {@code seconds} from now,
-   * assuming it keeps its speed.
-   */
-  public static Pose2d predict(Pose2d pose, ChassisSpeeds fieldSpeeds, double seconds) {
-    if (seconds <= 0.0
-        || !Double.isFinite(fieldSpeeds.vxMetersPerSecond)
-        || !Double.isFinite(fieldSpeeds.vyMetersPerSecond)
-        || !Double.isFinite(fieldSpeeds.omegaRadiansPerSecond)) {
-      return pose;
-    }
-    return new Pose2d(
-        pose.getX() + fieldSpeeds.vxMetersPerSecond * seconds,
-        pose.getY() + fieldSpeeds.vyMetersPerSecond * seconds,
-        pose.getRotation()
-            .plus(Rotation2d.fromRadians(fieldSpeeds.omegaRadiansPerSecond * seconds)));
-  }
 
   /** Starts a segment. Add points with {@code point}; the robot stops at the last one. */
   public static AutoSegment.Builder segment(String id) {
@@ -151,10 +131,9 @@ public final class Trailblazer {
 
   private final Executor pathThread;
 
-  /** How many loops the last plan took to come back, so a moving robot is planned from ahead. */
-  private int planLoops = 1;
+  /** The segment whose path isn't being followed yet, while the robot turns toward it. */
+  private @Nullable Key entering;
 
-  private @Nullable Planning timedPlanning;
   private final Map<Key, Planning> plans = new HashMap<>();
   private CompletableFuture<Void> warmUp = CompletableFuture.completedFuture(null);
   private @Nullable RuntimeStatus loggedStatus;
@@ -252,6 +231,7 @@ public final class Trailblazer {
     }
     // While disabled, the same path is driven again every loop: time it from the last one.
     boolean restarted = follower.isInstalledAndUnstarted(ready.path());
+    entering = null;
     if (!restarted) {
       handOff();
       follower.activate(ready.path());
@@ -269,8 +249,66 @@ public final class Trailblazer {
     drivingAlliance = alliance;
   }
 
-  /** Throws away the plans for {@code blue}, on both alliances. */
+  /**
+   * Drives {@code blue} from wherever the robot is and however it is moving. Call it until it says
+   * something other than {@code PLANNING}.
+   *
+   * <p>The robot never waits. If there is no plan that fits how it is moving, it starts turning its
+   * velocity toward the first point right away, while the path from there is planned, and {@link
+   * #update} switches to the path. A robot that is already following a segment goes on from the
+   * last command; call {@link #stop} first to start from the measured speed instead.
+   */
+  public Preparation driveFrom(
+      AutoSegment blue, Alliance alliance, Pose2d pose, ChassisSpeeds fieldSpeeds) {
+    var key = new Key(blue, alliance);
+    if (key.equals(entering)) {
+      followPathOnceReady(pose, fieldSpeeds);
+      if (driving != null) {
+        return Preparation.READY;
+      }
+    }
+    if (isFollowing(blue, alliance)) {
+      return Preparation.READY;
+    }
+    if (planFailure(blue, alliance) != null && plans.get(key).live()) {
+      return Preparation.FAILED;
+    }
+    if (key.equals(entering)) {
+      return Preparation.PLANNING;
+    }
+    if (!Follower.canStart(pose, fieldSpeeds)) {
+      var failed = new Failed(blue.id() + ": can't start from " + pose + " at " + fieldSpeeds);
+      plans.put(key, new Planning(CompletableFuture.completedFuture(failed), true));
+      return Preparation.FAILED;
+    }
+    double now = clock.getAsDouble();
+    var next = nextTiming;
+    if (next == null || !next.segment().equals(blue.id())) {
+      next = new MotionTiming(blue.id(), now);
+      nextTiming = next;
+    }
+    if (finished(blue, alliance) instanceof Ready ready
+        && ready.path().acceptsStart(pose, fieldSpeeds)) {
+      next.mark(MotionTiming.Event.PLAN_READY, now);
+      drive(blue, alliance);
+      return Preparation.READY;
+    }
+    handOff();
+    timing = next;
+    nextTiming = null;
+    logTimings();
+    enter(key, pose, fieldSpeeds);
+    return Preparation.PLANNING;
+  }
+
+  /**
+   * Throws away the plans for {@code blue}, on both alliances. Stops a robot that is waiting for
+   * one of them.
+   */
   public void forget(List<AutoSegment> blue) {
+    if (entering != null && blue.contains(entering.blue())) {
+      stop();
+    }
     var next = nextTiming;
     if (next != null && blue.stream().anyMatch(segment -> segment.id().equals(next.segment()))) {
       nextTiming = null;
@@ -286,12 +324,12 @@ public final class Trailblazer {
         });
   }
 
+  // ----- Driving -----
+
   /** Whether {@code blue} has a finished plan, from anywhere. */
   public boolean hasPlan(AutoSegment blue, Alliance alliance) {
     return finished(blue, alliance) instanceof Ready;
   }
-
-  // ----- Driving -----
 
   /** Whether the robot was inside a keepout at the last {@link #update} while driving. */
   public boolean inKeepout() {
@@ -390,12 +428,12 @@ public final class Trailblazer {
     log(current.result().join());
   }
 
+  // ----- Telemetry -----
+
   /** The robot clock, in seconds. */
   public double nowSeconds() {
     return clock.getAsDouble();
   }
-
-  // ----- Telemetry -----
 
   /** Whether the robot passed the point marked with {@code marker} in this segment. */
   public boolean passedMarker(Enum<?> marker) {
@@ -403,40 +441,23 @@ public final class Trailblazer {
   }
 
   /**
-   * Starts planning {@code blue} from {@code start}, unless a plan that can start there is already
-   * done or on its way. For a robot that is still, see {@link #plan(AutoSegment, Alliance, Pose2d,
-   * ChassisSpeeds)}.
+   * Starts planning {@code blue} for a robot standing still at {@code start}, unless a plan that
+   * can start there is already done or on its way. To drive now, use {@link #driveFrom}.
    */
   public void plan(AutoSegment blue, Alliance alliance, Pose2d start) {
-    plan(blue, alliance, start, new ChassisSpeeds());
-  }
-
-  /**
-   * Like {@link #plan(AutoSegment, Alliance, Pose2d)}, for a robot at {@code pose} that may be
-   * moving at {@code fieldSpeeds}. The new plan starts where the robot will be once it is ready (as
-   * long as the last plan took), so it can still start from there instead of being planned again.
-   */
-  public void plan(AutoSegment blue, Alliance alliance, Pose2d pose, ChassisSpeeds fieldSpeeds) {
     var key = new Key(blue, alliance);
     var planning = plans.get(key);
     if (planning != null) {
       if (!planning.result().isDone()) {
         return;
       }
-      timePlan(planning);
       var plan = planning.result().join();
-      if ((plan instanceof Ready ready && ready.path().acceptsStart(pose))
+      if ((plan instanceof Ready ready && ready.path().acceptsStart(start))
           || (plan instanceof Failed && planning.live())) {
         return;
       }
     }
-    var start = predict(pose, fieldSpeeds, planLoops * PERIOD_SECONDS);
-    plans.put(
-        key,
-        new Planning(
-            CompletableFuture.supplyAsync(() -> build(key, start), pathThread),
-            true,
-            clock.getAsDouble()));
+    planLive(key, field(blue, alliance), start);
   }
 
   /** Why planning {@code blue} failed, or null if it has not. */
@@ -449,8 +470,10 @@ public final class Trailblazer {
     var nextStart = CompletableFuture.completedFuture(start);
     for (var segment : blue) {
       var key = new Key(segment, alliance);
-      var result = nextStart.thenApplyAsync(pose -> build(key, pose), pathThread);
-      plans.put(key, new Planning(result, false, clock.getAsDouble()));
+      var result =
+          nextStart.thenApplyAsync(
+              pose -> build(field(segment, alliance), alliance, pose), pathThread);
+      plans.put(key, new Planning(result, false));
       nextStart =
           result.thenApply(plan ->
               plan instanceof Ready ready
@@ -459,31 +482,11 @@ public final class Trailblazer {
     }
   }
 
+  // ----- Warm up -----
+
   /** Where the robot was predicted to go. For telemetry only. */
   public MotionPrediction prediction() {
     return prediction;
-  }
-
-  // ----- Warm up -----
-
-  /**
-   * Gets {@code blue} ready to {@link #drive} from {@code pose}: plans it if it has no plan that
-   * can start there. Call it every loop until it says something other than {@code PLANNING}.
-   */
-  public Preparation prepare(
-      AutoSegment blue, Alliance alliance, Pose2d pose, ChassisSpeeds fieldSpeeds) {
-    double now = clock.getAsDouble();
-    var next = nextTiming;
-    if (next == null || !next.segment().equals(blue.id())) {
-      next = new MotionTiming(blue.id(), now);
-      nextTiming = next;
-    }
-    plan(blue, alliance, pose, fieldSpeeds);
-    if (isReady(blue, alliance, pose)) {
-      next.mark(MotionTiming.Event.PLAN_READY, now);
-      return Preparation.READY;
-    }
-    return planFailure(blue, alliance) == null ? Preparation.PLANNING : Preparation.FAILED;
   }
 
   /** Stops following; {@link #update} commands zero until the next drive. */
@@ -491,6 +494,7 @@ public final class Trailblazer {
     handOff();
     follower.cancel();
     driving = null;
+    entering = null;
   }
 
   /** When each step of the segment being driven, or driven last, happened. */
@@ -518,6 +522,7 @@ public final class Trailblazer {
       loggedHeadingOverride = headingOverride;
     }
     double now = clock.getAsDouble();
+    followPathOnceReady(pose, measuredFieldSpeeds);
     var result = follower.update(now, pose, measuredFieldSpeeds, headingOverride);
     lastPose = pose;
     lastUpdate = now;
@@ -543,11 +548,10 @@ public final class Trailblazer {
   // ----- Helpers -----
 
   /** Runs on the background thread. */
-  private Plan build(Key key, Pose2d start) {
-    var segment = field(key.blue(), key.alliance());
+  private Plan build(AutoSegment segment, Alliance alliance, Pose2d start) {
     try {
       var path = follower.plan(segment, start);
-      return new Ready(path, path.clips(fields.get(key.alliance())));
+      return new Ready(path, path.clips(fields.get(alliance)));
     } catch (RuntimeException exception) {
       var reason = segment.id() + ": " + exception;
       DriverStation.reportWarning("Trailblazer3 " + reason, false);
@@ -590,6 +594,15 @@ public final class Trailblazer {
     return current;
   }
 
+  /** Starts turning the robot's velocity toward the first point, and plans the path from there. */
+  private void enter(Key key, Pose2d pose, ChassisSpeeds fieldSpeeds) {
+    var start = follower.enter(field(key.blue(), key.alliance()), pose, fieldSpeeds);
+    planLive(key, start.segment(), start.pose());
+    entering = key;
+    driving = null;
+    drivingAlliance = key.alliance();
+  }
+
   private AutoSegment field(AutoSegment blue, Alliance alliance) {
     return blue.forAlliance(alliance, fields.get(Alliance.Blue).field());
   }
@@ -599,12 +612,48 @@ public final class Trailblazer {
     return planning == null ? null : planning.result().getNow(null);
   }
 
+  /** Switches from entering a segment to following its path, once it is planned and in reach. */
+  private void followPathOnceReady(Pose2d pose, ChassisSpeeds fieldSpeeds) {
+    var key = entering;
+    if (key == null || !Follower.canStart(pose, fieldSpeeds)) {
+      return;
+    }
+    var plan = finished(key.blue(), key.alliance());
+    if (plan instanceof Failed) {
+      stop();
+    } else if (plan instanceof Ready ready) {
+      if (timing.mark(MotionTiming.Event.PLAN_READY, clock.getAsDouble())) {
+        logTiming(MotionTiming.Event.PLAN_READY);
+      }
+      if (follower.entering()) {
+        return;
+      }
+      if (follower.canJoin(ready.path(), pose)) {
+        entering = null;
+        follower.activate(ready.path());
+        driving = ready;
+      } else {
+        // Something pushed the robot off, so start over from how it moves now.
+        enter(key, pose, fieldSpeeds);
+      }
+    }
+  }
+
   private void handOff() {
     if (follower.lastResult().status() != RuntimeStatus.IDLE) {
       if (timing.mark(MotionTiming.Event.HANDOFF, clock.getAsDouble())) {
         logTiming(MotionTiming.Event.HANDOFF);
       }
     }
+  }
+
+  /** Whether the robot has started on {@code blue}'s path and isn't finished with it. */
+  private boolean isFollowing(AutoSegment blue, Alliance alliance) {
+    return driving != null
+        && alliance == drivingAlliance
+        && driving.equals(finished(blue, alliance))
+        && follower.lastResult().status() == RuntimeStatus.RUNNING
+        && !follower.isInstalledAndUnstarted(driving.path());
   }
 
   /** Logs every key once so DogLog sets them up before the first match loop. */
@@ -658,6 +707,14 @@ public final class Trailblazer {
     }
   }
 
+  private void planLive(Key key, AutoSegment segment, Pose2d start) {
+    plans.put(
+        key,
+        new Planning(
+            CompletableFuture.supplyAsync(() -> build(segment, key.alliance(), start), pathThread),
+            true));
+  }
+
   private void practice(Pose2d start) {
     double dt = PERIOD_SECONDS;
     var practice = new Follower(config, dt);
@@ -672,13 +729,17 @@ public final class Trailblazer {
             .build();
     double time = 1.0;
     for (int pass = 0; pass < 10; pass++) {
-      var path = practice.plan(pass % 2 == 0 ? straight : curved, start);
-      path.clips(field);
-      practice.activate(path);
-      practice.sampledPathPoses(Follower.PATH_LOG_SPACING);
       Pose2d pose = start;
-      ChassisSpeeds speeds = new ChassisSpeeds();
+      // Moving across and away from the first point, so there is a velocity to turn around.
+      ChassisSpeeds speeds = new ChassisSpeeds(1.5, 1.0 - 0.2 * pass, 0);
+      var segment = pass % 2 == 0 ? straight : curved;
+      var path = practice.plan(practice.enter(segment, start, speeds));
+      path.clips(field);
       for (int i = 0; i < 150; i++) {
+        if (practice.canJoin(path, pose)) {
+          practice.activate(path);
+          practice.sampledPathPoses(Follower.PATH_LOG_SPACING);
+        }
         time += i == 30 ? 0.15 : dt;
         speeds = practice.update(time, pose, speeds).commandedFieldSpeeds();
         practice.currentTargetPose();
@@ -689,18 +750,6 @@ public final class Trailblazer {
                 pose.getRotation().plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * dt)));
       }
       practice.cancel();
-    }
-  }
-
-  /** Learns how many loops plans take from the first time a finished one is seen. */
-  private void timePlan(Planning planning) {
-    if (!planning.live() || planning.equals(timedPlanning)) {
-      return;
-    }
-    timedPlanning = planning;
-    double loops = (clock.getAsDouble() - planning.requestedAt()) / PERIOD_SECONDS;
-    if (Double.isFinite(loops)) {
-      planLoops = (int) Math.max(1, Math.min(10, Math.round(loops)));
     }
   }
 }

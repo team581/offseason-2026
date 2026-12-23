@@ -171,6 +171,34 @@ public record DrivetrainLimits(
         headingD);
   }
 
+  /**
+   * These limits for changing direction instead of stopping somewhere: the robot may slow down with
+   * all of its traction, up to {@code maxBraking}. {@link #braking} is lower so a stop lands where
+   * it should, but turning a velocity around is one push the whole way, and slowing down with it
+   * slips no sooner than speeding up. A robot already going {@code speed} may be over the top speed
+   * and has to be able to slow down while it turns.
+   */
+  DrivetrainLimits forTurningAround(double maxBraking, double speed) {
+    return new DrivetrainLimits(
+        robot,
+        Math.max(maxSpeed, speed),
+        Math.max(maxWheelSpeed, speed),
+        freeSpeed,
+        Math.min(friction, maxBraking),
+        friction,
+        lateral,
+        maxOmega,
+        maxAlpha,
+        turnRate,
+        steerRate,
+        lag,
+        moduleRadius,
+        inertiaShare,
+        accelerationCeiling,
+        headingP,
+        headingD);
+  }
+
   public double acceleration(double speed) {
     return Math.min(accelerationCeiling, motorAcceleration(robot, freeSpeed, speed));
   }

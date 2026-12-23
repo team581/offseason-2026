@@ -53,7 +53,7 @@ public abstract class WaitingAlign extends AlignRoutine<AutoAlignState> {
 
   @Override
   protected void afterTransition(AutoAlignState newState) {
-    if (newState == AutoAlignState.PLANNING || newState == AutoAlignState.FAILED) {
+    if (newState == AutoAlignState.FAILED) {
       // Hold still.
       stopDriving();
     }

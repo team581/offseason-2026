@@ -9,9 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A teleop auto align: written like an auto, but each segment is planned from wherever the robot is
- * when it starts, moving or not, and starts from the robot's measured speed.
- *
- * <p>Call {@link #drive} every loop until {@link #isDriving} says the segment started.
+ * when it starts, however it is moving.
  */
 public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine<S> {
   private final List<AutoSegment> segments;
@@ -32,28 +30,17 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
   }
 
   /**
-   * Plans {@code blueSegment} from where the robot will be when the plan is ready, and starts it
-   * once it is.
+   * Drives {@code blueSegment} from however the robot is moving. It starts right away, before the
+   * path is planned.
    */
   @Override
   protected final void drive(AutoSegment blueSegment) {
     if (isDriving(blueSegment) || failure != null) {
       return;
     }
-    switch (trailblazer.prepare(
-        blueSegment,
-        alliance,
-        robot.localization.getPose(),
-        robot.swerve.getFieldRelativeSpeeds())) {
-      case READY -> {
-        // Start from the robot's measured speed, not the last command.
-        trailblazer.stop();
-        trailblazer.drive(blueSegment, alliance);
-        driving = blueSegment;
-      }
-      case PLANNING -> {}
-      case FAILED -> failure = trailblazer.planFailure(blueSegment, alliance);
-    }
+    trailblazer.driveFrom(
+        blueSegment, alliance, robot.localization.getPose(), robot.swerve.getFieldRelativeSpeeds());
+    driving = blueSegment;
   }
 
   /** Whether {@code blueSegment} is the segment being driven. */
@@ -61,7 +48,7 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
     return blueSegment.equals(driving);
   }
 
-  /** Stops driving. With no path, Trailblazer commands zero. */
+  /** Stops driving. With no segment, Trailblazer commands zero. */
   @Override
   protected final void stopDriving() {
     driving = null;
@@ -75,6 +62,9 @@ public abstract class AlignRoutine<S extends Enum<S>> extends TrailblazerRoutine
 
   /** Why this routine can't go on, or null. It stays failed until align is pressed again. */
   final @Nullable String failure() {
+    if (failure == null && driving != null) {
+      failure = trailblazer.planFailure(driving, alliance);
+    }
     return failure;
   }
 

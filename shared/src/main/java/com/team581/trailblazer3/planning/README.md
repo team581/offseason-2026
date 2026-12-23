@@ -28,7 +28,7 @@ flowchart TB
     Pose -.-> Predict[Predict motion, logs only]
 ```
 
-The loop never waits for the background thread. Until a plan is finished, the robot holds still.
+The loop never waits for the background thread. Until a plan is finished, the robot already drives toward the first point.
 
 ## Behavior
 

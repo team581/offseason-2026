@@ -326,8 +326,6 @@ export interface AlignOptions {
 	extraComputeMs: number;
 	/** Adds the first-press JVM warmup to the first plan. */
 	coldJvm: boolean;
-	/** What the drivetrain does while nothing is planned: command zero, or keep its speed. */
-	hold: 'ZERO' | 'COAST';
 	loopMs: number;
 	/** Also time a grid of start positions. */
 	sweep: boolean;
@@ -346,7 +344,6 @@ export const DEFAULT_ALIGN_OPTIONS: AlignOptions = {
 	releaseMs: 450,
 	extraComputeMs: 0,
 	coldJvm: false,
-	hold: 'ZERO',
 	loopMs: 20,
 	sweep: true,
 	instance: '',

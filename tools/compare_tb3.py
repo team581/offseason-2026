@@ -70,7 +70,6 @@ SEQUENCE_STARTS = {
         "startYMeters": -2.5,
         "speedMetersPerSec": 1.5,
         "speedAngleDegrees": -40.0,
-        "hold": "COAST",
     },
 }
 # Disturbed runs are judged on recovery only.
@@ -432,13 +431,12 @@ class Worker:
         if auto in SEQUENCES:
             params["scope"] = "SEGMENT"
             params["segmentId"] = auto.split(".")[1]
-            params["align"] = {
+            align: dict[str, float] = {
                 "startXMeters": -1.8,
                 "startYMeters": 0.7,
                 "startHeadingDegrees": 0.0,
                 "speedMetersPerSec": 0.0,
                 "releaseMs": 1500.0,
-                "hold": "ZERO",
                 "loopMs": 20.0,
                 "sweep": False,
                 "others": False,
@@ -447,7 +445,8 @@ class Worker:
             # The hub is approached from the side that is clear, and so is the trench.
             if start == "start-moving" and auto.startswith("RightTrench"):
                 for key in ("startYMeters", "speedAngleDegrees"):
-                    params["align"][key] *= -1
+                    align[key] *= -1
+            params["align"] = align
         if start == "wheels-mixed":
             angles = [math.radians(a) for a in (20, 160, -70, 95)]
             params["startModules"] = {"preset": "CUSTOM", "angles": angles}

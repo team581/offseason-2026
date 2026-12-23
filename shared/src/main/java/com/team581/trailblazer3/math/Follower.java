@@ -40,6 +40,13 @@ public final class Follower {
   /** Measured heading error at a through point's heading anchor. */
   public record HeadingArrival(int goalIndex, double errorRadians, boolean withinTolerance) {}
 
+  /**
+   * Where to plan a segment's path from after {@link #enter}.
+   *
+   * @param segment the segment, without going back to points the robot already passed
+   */
+  public record PathStart(AutoSegment segment, Pose2d pose) {}
+
   /** Immutable geometry, limits, and visualization for a segment prepared off the control loop. */
   public static final class PlannedPath {
     private final AutoSegment segment;
@@ -72,6 +79,23 @@ public final class Follower {
         return true;
       }
       return distance <= 0.025 && turn <= Math.toRadians(3.0);
+    }
+
+    /**
+     * Whether a robot at {@code measured} moving at {@code fieldSpeeds} can start on this path. It
+     * has to be about where the path starts, and not moving away from it or across it.
+     */
+    public boolean acceptsStart(Pose2d measured, ChassisSpeeds fieldSpeeds) {
+      if (!finite(fieldSpeeds) || !acceptsStart(measured)) {
+        return false;
+      }
+      var velocity = translation(fieldSpeeds);
+      if (geometry.path().length() <= 1e-9) {
+        return velocity.getNorm() <= START_SPEED_TOLERANCE;
+      }
+      var sample = geometry.path().sample(0);
+      return velocity.dot(sample.tangent()) >= -START_SPEED_TOLERANCE
+          && Math.abs(velocity.dot(sample.normal())) <= START_SPEED_TOLERANCE;
     }
 
     /** Where the robot's bumpers touch {@code field} along this path, if anywhere. */
@@ -126,6 +150,12 @@ public final class Follower {
   public static final double PATH_LOG_SPACING = 0.10;
   private static final double CORRIDOR = 0.30;
 
+  /** A path planned from rest still fits a robot moving this fast across it, in m/s. */
+  private static final double START_SPEED_TOLERANCE = 0.30;
+
+  /** How far off its path an entry may finish; the path's own steering covers this much. */
+  private static final double ENTRY_TOLERANCE_METERS = 0.12;
+
   /** This close to where the robot stops, translation holds position, so the turn finishes. */
   private static final double IN_PLACE_METERS = 0.08;
 
@@ -139,6 +169,11 @@ public final class Follower {
   private static final TickResult IDLE_RESULT =
       new TickResult(
           new ChassisSpeeds(), RuntimeStatus.IDLE, false, LimitingFactor.NONE, 0, 0.0, "");
+
+  /** Whether the robot's pose and speeds are usable numbers, so a segment can start from them. */
+  public static boolean canStart(Pose2d pose, ChassisSpeeds fieldSpeeds) {
+    return finite(pose) && finite(fieldSpeeds);
+  }
 
   /** Planned poses every {@code stepMeters} or less along a path, for logs and previews. */
   public static Pose2d[] samplePoses(
@@ -310,6 +345,8 @@ public final class Follower {
   private boolean[] openedGates = new boolean[0];
   private PathBuilder.Path path;
   private @Nullable SegmentPath installed;
+  private @Nullable EntryMotion entry;
+  private DrivetrainLimits entryLimits;
   private PlannedPath preparedSegment;
   private int headingRevision;
   private int goalIndex;
@@ -368,14 +405,6 @@ public final class Follower {
     preparedSegment = prepared;
   }
 
-  /**
-   * Like {@link #activate(PlannedPath)}, but starts from the measured speed, not the last command.
-   */
-  public void activateFromMeasured(PlannedPath prepared) {
-    cancel();
-    activate(prepared);
-  }
-
   public boolean atGoal() {
     return result.status() == RuntimeStatus.AT_GOAL;
   }
@@ -383,6 +412,7 @@ public final class Follower {
   public void cancel() {
     goals = ImmutableList.of();
     path = null;
+    entry = null;
     preparedSegment = null;
     openedGates = new boolean[0];
     passed.clear();
@@ -393,6 +423,17 @@ public final class Follower {
     result =
         new TickResult(
             new ChassisSpeeds(), RuntimeStatus.IDLE, false, LimitingFactor.NONE, generation, 0, "");
+  }
+
+  /** Whether a robot that finished entering is close enough to {@code prepared} to follow it. */
+  public boolean canJoin(PlannedPath prepared, Pose2d pose) {
+    if (entry == null || !entry.finished() || !finite(pose)) {
+      return false;
+    }
+    var joined = prepared.path();
+    var nearest = joined.project(pose.getTranslation(), 0, joined.length());
+    return nearest.sample().position().getDistance(pose.getTranslation())
+        <= ENTRY_TOLERANCE_METERS + entry.drift();
   }
 
   public Optional<Pose2d> currentTargetPose() {
@@ -418,6 +459,34 @@ public final class Follower {
             ImmutableList.copyOf(
                 samplePoses(geometry.path(), geometry.heading(), PATH_LOG_SPACING)),
             PathClipCheck.check(plannedPoses(geometry), field));
+  }
+
+  /**
+   * Starts driving {@code segment} right away from however the robot is moving, before its path is
+   * planned: turns the robot's velocity toward the first point, see {@link EntryMotion}. Starts
+   * from the last command, or from {@code measuredFieldSpeeds} after {@link #cancel}.
+   *
+   * @return where to {@link #plan} the path from; {@link #activate(PlannedPath)} it once it {@link
+   *     #canJoin}
+   */
+  public PathStart enter(
+      AutoSegment segment, Pose2d measuredPose, ChassisSpeeds measuredFieldSpeeds) {
+    checkArgument(canStart(measuredPose, measuredFieldSpeeds), "Invalid segment start state");
+    var from = previous == null ? measuredFieldSpeeds : previous;
+    install(segment, baseLimits.withCaps(segment.limits()));
+    turn.reset();
+    previous = from;
+    entryLimits =
+        limits.forTurningAround(segment.limits().maxBraking(), translation(from).getNorm());
+    var planned = EntryMotion.plan(measuredPose, from, goals, limits, entryLimits, nominalDt);
+    entry = planned;
+    return new PathStart(
+        new AutoSegment(segment.id(), segment.limits(), planned.goals()), planned.pathStart());
+  }
+
+  /** Whether the robot is still turning its velocity toward the first point. */
+  public boolean entering() {
+    return entry != null && !entry.finished();
   }
 
   /** Whether the robot is at the last point, within its position tolerance, or past it. */
@@ -489,6 +558,11 @@ public final class Follower {
         derived,
         new SegmentPath(start, geometry.path(), fastest.heading()),
         fastest.reference());
+  }
+
+  /** Builds the path to follow after {@link #enter}. Safe to call on another thread. */
+  public PlannedPath plan(PathStart start) {
+    return plan(start.segment(), start.pose());
   }
 
   /** Whether the robot is at the last point and slow enough to stop. */
@@ -585,6 +659,9 @@ public final class Follower {
     }
 
     String diagnostic = missedTick ? "MISSED_TICK_RECOVERY" : "";
+    if (entry != null) {
+      return enterTick(entry, nowSeconds, measuredPose, measuredFieldSpeeds, headingOverride, dt);
+    }
     if (path == null) {
       installPath(buildPath(measuredPose, goals, limits));
       firstTick = true;
@@ -949,6 +1026,63 @@ public final class Follower {
     return MathUtil.clamp(wanted, range[0], range[1]);
   }
 
+  /** One loop of turning the robot's velocity toward the first point. */
+  private TickResult enterTick(
+      EntryMotion motion,
+      double nowSeconds,
+      Pose2d pose,
+      ChassisSpeeds measured,
+      @Nullable Rotation2d headingOverride,
+      double dt) {
+    var error = motion.position().minus(pose.getTranslation());
+    motion.advance(dt);
+    var demand =
+        motion.velocity().plus(error.div(translationResponseSeconds(limits.lag(), filteredDt)));
+    double old = previous.omegaRadiansPerSecond;
+    double step = limits.maxAlpha() * dt;
+    double turnError =
+        (headingOverride == null ? motion.heading() : headingOverride)
+            .minus(pose.getRotation())
+            .getRadians();
+    double omega =
+        MathUtil.clamp(
+            MathUtil.clamp(
+                limits.headingP() * turnError - limits.headingD() * measured.omegaRadiansPerSecond,
+                -limits.maxOmega(),
+                limits.maxOmega()),
+            old - step,
+            old + step);
+    // Stopping a turn that is under way can't wait for the traction translation leaves over.
+    double stopping = MathUtil.clamp(0, old - step, old + step);
+    var oldVelocity = translation(previous);
+    var limited =
+        VectorLimiter.project(
+            demand,
+            oldVelocity,
+            pose.getRotation(),
+            old,
+            stopping,
+            (stopping - old) / dt,
+            entryLimits,
+            dt,
+            limiterWorkspace);
+    omega =
+        correctHeading(omega, stopping, limited.velocity(), oldVelocity, pose.getRotation(), dt);
+    var velocityStep = new VelocityStep(previous, dt, nowSeconds, ++velocitySequence);
+    previous = new ChassisSpeeds(limited.velocity().getX(), limited.velocity().getY(), omega);
+    result =
+        new TickResult(
+            previous,
+            RuntimeStatus.RUNNING,
+            limited.infeasible(),
+            limited.infeasible() ? LimitingFactor.INFEASIBLE : limited.limitingFactor(),
+            generation,
+            0,
+            "",
+            velocityStep);
+    return result;
+  }
+
   private Barrier headingBarrier(
       Pose2d pose, ChassisSpeeds measured, PathBuilder.Projection projection, double dt) {
     double activation = 0;
@@ -1019,6 +1153,7 @@ public final class Follower {
     passed.clear();
     headingArrivals.clear();
     path = null;
+    entry = null;
     preparedSegment = null;
     goalIndex = 0;
     highWater = 0;

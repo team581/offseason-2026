@@ -1117,7 +1117,7 @@ function bootWebview() {
 		return alignRow(label, input, text);
 	}
 
-	function alignSeg<K extends 'loopMs' | 'hold'>(
+	function alignSeg<K extends 'loopMs'>(
 		label: string,
 		key: K,
 		choices: ReadonlyArray<[AlignOptions[K], string]>,
@@ -1188,10 +1188,6 @@ function bootWebview() {
 				[25, '25'],
 				[30, '30'],
 				[40, '40'],
-			]),
-			alignSeg('Planning', 'hold', [
-				['ZERO', 'Hold zero'],
-				['COAST', 'Coast'],
 			]),
 			alignCheck('Sweep', 'sweep', 'Time align from every start'),
 			alignCheck('Others', 'others', 'Run every other placement too'),

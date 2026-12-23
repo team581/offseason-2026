@@ -25,7 +25,7 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
   private final Pose2d startPose;
   private final List<AutoSegment> segments;
 
-  /** A segment {@link #drive} started whose plan isn't ready yet; the auto pauses until it is. */
+  /** A segment {@link #drive} started whose path isn't followed yet; steps pause until it is. */
   private @Nullable AutoSegment waitingFor;
 
   private boolean planFailed;
@@ -50,16 +50,12 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
 
   private void continueDrive(Pose2d pose) {
     var segment = waitingFor;
-    switch (trailblazer.prepare(segment, alliance, pose, robot.swerve.getFieldRelativeSpeeds())) {
+    switch (trailblazer.driveFrom(segment, alliance, pose, robot.swerve.getFieldRelativeSpeeds())) {
       case READY -> {
-        trailblazer.drive(segment, alliance);
         waitingFor = null;
         logWaitingFor("");
       }
-      case PLANNING -> {
-        trailblazer.stop();
-        logWaitingFor(segment.id());
-      }
+      case PLANNING -> logWaitingFor(segment.id());
       case FAILED -> fail(trailblazer.planFailure(segment, alliance));
     }
   }
@@ -89,7 +85,8 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
 
   /**
    * Starts driving {@code blueSegment}, which has to be one of the segments passed to the
-   * constructor. The auto pauses until its plan can start from where the robot is.
+   * constructor. If its plan doesn't fit where the robot is and how it is moving, the robot starts
+   * toward the first point while a new one is built, and the auto's steps pause until it is done.
    */
   @Override
   protected final void drive(AutoSegment blueSegment) {
@@ -110,16 +107,15 @@ public abstract class TrailblazerAuto<S extends Enum<S>> extends TrailblazerRout
 
   /**
    * Drives a segment that wasn't planned ahead, for going back to a spot the robot was pushed off.
-   * Call it every loop: the plan is built on the background thread, and until it is ready the robot
-   * holds still while the auto keeps running.
+   * Call it every loop: the robot starts toward the first point while the plan is built on the
+   * background thread, and the auto keeps running.
    */
   protected final void driveLive(AutoSegment blueSegment) {
     liveSegment = blueSegment;
     var pose = robot.localization.getPose();
-    switch (trailblazer.prepare(
+    switch (trailblazer.driveFrom(
         blueSegment, alliance, pose, robot.swerve.getFieldRelativeSpeeds())) {
-      case READY -> trailblazer.drive(blueSegment, alliance);
-      case PLANNING -> {}
+      case READY, PLANNING -> {}
       case FAILED -> logFailure(trailblazer.planFailure(blueSegment, alliance));
     }
   }

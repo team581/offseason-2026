@@ -25,7 +25,7 @@ public final class PreviewSchema {
   /**
    * Settings for previewing a sequence from anywhere, such as an auto align press: where the robot
    * starts (in the sequence's approach frame, whose +x points from its first point toward its final
-   * pose), when its stops release, and how the robot behaves while it plans.
+   * pose), when its stops release, and how long planning takes.
    */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record AlignOptions(
@@ -37,16 +37,14 @@ public final class PreviewSchema {
       double releaseMs,
       double extraComputeMs,
       boolean coldJvm,
-      String hold,
       double loopMs,
       boolean sweep,
       String instance,
       boolean others) {
     public static final AlignOptions DEFAULT =
-        new AlignOptions(-1.8, 0.7, 0.0, 0.0, 0.0, 450.0, 0.0, false, "ZERO", 20.0, true, "", true);
+        new AlignOptions(-1.8, 0.7, 0.0, 0.0, 0.0, 450.0, 0.0, false, 20.0, true, "", true);
 
     public AlignOptions {
-      hold = "COAST".equalsIgnoreCase(hold) ? "COAST" : "ZERO";
       instance = instance == null ? "" : instance;
       loopMs = Double.isFinite(loopMs) && loopMs >= 5.0 ? loopMs : 20.0;
     }

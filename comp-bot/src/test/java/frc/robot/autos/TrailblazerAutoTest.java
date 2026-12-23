@@ -85,14 +85,16 @@ final class TrailblazerAutoTest {
     auto.robot.localization.resetPose(pose[0]);
     for (int i = 0; i < 5; i++) {
       auto.periodic();
-      assertThat(planner.update(pose[0], speeds[0]).status()).isEqualTo(RuntimeStatus.IDLE);
-      time[0] += 0.02;
+      // It starts back right away, before its path is planned.
+      assertThat(stepKinematics(planner, time, pose, speeds).status())
+          .isEqualTo(RuntimeStatus.RUNNING);
     }
+    assertThat(pose[0].getX()).isLessThan(CompAutoField.offset(shot, 0.6, 0).getX());
     assertThat(steps).hasValue(6);
     assertThat(work).hasSize(1);
     work.removeFirst().run();
 
-    // It starts on the loop after the plan is ready, and gets back inside the tolerance.
+    // It gets back inside the tolerance.
     auto.periodic();
     assertThat(stepKinematics(planner, time, pose, speeds).status())
         .isEqualTo(RuntimeStatus.RUNNING);
@@ -270,7 +272,7 @@ final class TrailblazerAutoTest {
   }
 
   @Test
-  void shiftedStartWaitsForANewPlanFromWhereTheRobotIs() {
+  void shiftedStartIsPlannedAgainFromWhereTheRobotIs() {
     assertThat(HAL.initialize(500, 0)).isTrue();
     TestRobot.alliance(Alliance.Blue);
     var work = new ArrayDeque<Runnable>();
@@ -284,14 +286,16 @@ final class TrailblazerAutoTest {
     auto.prepareWhileDisabled(nominal, true, true);
     assertThat(planner.isReady(segment, Alliance.Blue, nominal)).isTrue();
 
-    // The robot was moved after planning: the auto waits for a plan from where it is.
+    // The robot was moved after planning: it leaves from where it is while that is planned, and the
+    // auto's steps wait for it.
     var shifted = CompAutoField.offset(nominal, 0.12, 0);
     robot.localization.resetPose(shifted);
     auto.periodic();
     auto.periodic();
     assertThat(work).hasSize(1);
     assertThat(auto.canDrive()).isFalse();
-    assertThat(planner.update(shifted, new ChassisSpeeds()).status()).isEqualTo(RuntimeStatus.IDLE);
+    assertThat(planner.update(shifted, new ChassisSpeeds()).status())
+        .isEqualTo(RuntimeStatus.RUNNING);
 
     work.removeFirst().run();
     var measured = CompAutoField.offset(shifted, 0.01, 0);

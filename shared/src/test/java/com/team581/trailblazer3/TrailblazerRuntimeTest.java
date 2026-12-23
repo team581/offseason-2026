@@ -12,6 +12,7 @@ import com.team581.trailblazer3.field.FieldClearance;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import java.util.ArrayDeque;
@@ -49,8 +50,8 @@ final class TrailblazerRuntimeTest {
 
   private Trailblazer trailblazer;
 
-  private Preparation prepare(AutoSegment segment) {
-    return trailblazer.prepare(segment, Alliance.Blue, pose, speeds);
+  private Preparation driveFrom(AutoSegment segment) {
+    return trailblazer.driveFrom(segment, Alliance.Blue, pose, speeds);
   }
 
   private void runBackground() {
@@ -75,40 +76,99 @@ final class TrailblazerRuntimeTest {
 
   @Test
   void aFailedPlanStaysFailedUntilItIsForgottenAndThenIsTriedAgain() {
-    assertThat(prepare(IMPOSSIBLE)).isEqualTo(Preparation.PLANNING);
+    assertThat(driveFrom(IMPOSSIBLE)).isEqualTo(Preparation.PLANNING);
     runBackground();
     for (int i = 0; i < 20; i++) {
-      assertThat(prepare(IMPOSSIBLE)).isEqualTo(Preparation.FAILED);
+      assertThat(driveFrom(IMPOSSIBLE)).isEqualTo(Preparation.FAILED);
     }
     assertThat(background).isEmpty();
     assertThat(trailblazer.planFailure(IMPOSSIBLE, Alliance.Blue)).contains("impossible");
 
     trailblazer.forget(ImmutableList.of(IMPOSSIBLE));
-    assertThat(prepare(IMPOSSIBLE)).isEqualTo(Preparation.PLANNING);
+    assertThat(driveFrom(IMPOSSIBLE)).isEqualTo(Preparation.PLANNING);
     assertThat(background).hasSize(1);
+  }
+
+  @Test
+  void aMovingRobotStartsRightAwayAndSwitchesToThePathByItself() {
+    // Driving straight away from the first point, with a plan that takes five loops.
+    speeds = new ChassisSpeeds(0, -2, 0);
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.PLANNING);
+    double slowest = speeds.vyMetersPerSecond;
+    for (int i = 0; i < 200 && !trailblazer.atGoal(); i++) {
+      if (i == 5) {
+        runBackground();
+      }
+      var before = speeds;
+      step(null);
+      double change =
+          Math.hypot(
+              speeds.vxMetersPerSecond - before.vxMetersPerSecond,
+              speeds.vyMetersPerSecond - before.vyMetersPerSecond);
+      assertThat(change).isLessThanOrEqualTo(8.5 * DT + 1e-6);
+      if (i < 20) {
+        assertThat(speeds.vyMetersPerSecond).isGreaterThan(slowest);
+      }
+      slowest = speeds.vyMetersPerSecond;
+    }
+    // Nothing asked again: update found the path on its own, and it was planned once.
+    assertThat(trailblazer.atGoal()).isTrue();
+    assertThat(pose.getTranslation().getDistance(new Translation2d(2, 3))).isLessThan(0.03);
+    assertThat(background).isEmpty();
+  }
+
+  @Test
+  void aPlanFromRestIsNotUsedByARobotMovingAcrossIt() {
+    trailblazer.plan(DRIVE, Alliance.Blue, START);
+    runBackground();
+    speeds = new ChassisSpeeds(2, 0, 0);
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.PLANNING);
+    assertThat(background).hasSize(1);
+    setUp();
+    trailblazer.plan(DRIVE, Alliance.Blue, START);
+    runBackground();
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.READY);
+  }
+
+  @Test
+  void aRobotPushedOffWhileItsPathIsPlannedStartsOverFromThere() {
+    speeds = new ChassisSpeeds(1, 0, 0);
+    driveFrom(DRIVE);
+    for (int i = 0; i < 40; i++) {
+      step(null);
+    }
+    pose = new Pose2d(pose.getX() + 0.6, pose.getY() - 0.5, pose.getRotation());
+    runBackground();
+    step(null);
+    assertThat(background).hasSize(1);
+    runBackground();
+    for (int i = 0; i < 200 && !trailblazer.atGoal(); i++) {
+      step(null);
+      runBackground();
+    }
+    assertThat(trailblazer.atGoal()).isTrue();
   }
 
   @Test
   void aSlowPlanIsNotAFailedPlan() {
     for (int i = 0; i < 50; i++) {
-      assertThat(prepare(DRIVE)).isEqualTo(Preparation.PLANNING);
+      assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.PLANNING);
       time += DT;
     }
     assertThat(background).hasSize(1);
     runBackground();
-    assertThat(prepare(DRIVE)).isEqualTo(Preparation.READY);
-    trailblazer.drive(DRIVE, Alliance.Blue);
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.READY);
     assertThat(trailblazer.timing().seconds(Event.PLAN_READY)).isCloseTo(1.0, within(1e-6));
   }
 
   @Test
   void plansForTheOtherAllianceOrACancelledRequestDoNotStart() {
-    prepare(DRIVE);
+    driveFrom(DRIVE);
     trailblazer.forget(ImmutableList.of(DRIVE));
     runBackground();
     assertThat(trailblazer.hasPlan(DRIVE, Alliance.Blue)).isFalse();
 
-    prepare(DRIVE);
+    driveFrom(DRIVE);
     runBackground();
     assertThat(trailblazer.isReady(DRIVE, Alliance.Red, pose)).isFalse();
     assertThat(trailblazer.isReady(DRIVE, Alliance.Blue, pose)).isTrue();
@@ -125,11 +185,10 @@ final class TrailblazerRuntimeTest {
 
   @Test
   void timesASegmentFromWhenItWasAskedFor() {
-    prepare(DRIVE);
+    driveFrom(DRIVE);
     time += 0.1;
     runBackground();
-    assertThat(prepare(DRIVE)).isEqualTo(Preparation.READY);
-    trailblazer.drive(DRIVE, Alliance.Blue);
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.READY);
     var timing = trailblazer.timing();
     for (int i = 0; i < 200 && !trailblazer.atGoal(); i++) {
       step(null);
@@ -145,19 +204,24 @@ final class TrailblazerRuntimeTest {
     assertThat(timing.seconds(Event.COMPLETED)).isBetween(settled, settled + 0.2);
     assertThat(timing.seconds(Event.HANDOFF)).isNaN();
     double completed = timing.seconds(Event.COMPLETED);
-    // Asking for the next segment doesn't disturb this one's times.
+    // The next segment takes over as soon as it is asked for, before its path is planned.
     time += 0.5;
     var back = Trailblazer.segment("back").point(START).build();
-    prepare(back);
-    assertThat(trailblazer.timing()).isSameAs(timing);
-    trailblazer.stop();
+    driveFrom(back);
     assertThat(timing.seconds(Event.HANDOFF)).isGreaterThan(completed + 0.4);
     time += 0.1;
     runBackground();
-    assertThat(prepare(back)).isEqualTo(Preparation.READY);
-    trailblazer.drive(back, Alliance.Blue);
+    assertThat(driveFrom(back)).isEqualTo(Preparation.READY);
     assertThat(trailblazer.timing().segment()).isEqualTo("back");
     assertThat(trailblazer.timing().seconds(Event.PLAN_READY)).isCloseTo(0.1, within(1e-6));
+  }
+
+  @Test
+  void unusableMeasurementsDoNotStartASegment() {
+    speeds = new ChassisSpeeds(Double.NaN, 0, 0);
+    assertThat(driveFrom(DRIVE)).isEqualTo(Preparation.FAILED);
+    assertThat(background).isEmpty();
+    assertThat(trailblazer.update(pose, speeds).commandedFieldSpeeds()).isEqualTo(STILL);
   }
 
   @Test
@@ -167,9 +231,8 @@ final class TrailblazerRuntimeTest {
     var runs = new ArrayList<List<ChassisSpeeds>>();
     for (boolean watching : new boolean[] {false, true}) {
       setUp();
-      prepare(DRIVE);
+      driveFrom(DRIVE);
       runBackground();
-      trailblazer.drive(DRIVE, Alliance.Blue);
       var commands = new ArrayList<ChassisSpeeds>();
       for (int i = 0; i < 100; i++) {
         commands.add(step(watching ? new ModuleSnapshot(time, wheels, still, 0, 0, 0) : null));

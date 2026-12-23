@@ -51,7 +51,6 @@ final class AutoAlignPreviewTest {
     align.put("startXMeters", -1.8);
     align.put("startYMeters", 0.7);
     align.put("releaseMs", releaseMs);
-    align.put("hold", "ZERO");
     align.put("loopMs", 20.0);
     return params;
   }
@@ -72,7 +71,7 @@ final class AutoAlignPreviewTest {
   }
 
   @Test
-  void movingPressThatCoastsWhilePlanningStillAligns() throws Exception {
+  void movingPressAlignsFromOnePlan() throws Exception {
     var source = Files.readString(HUB_FRONT);
     var worker = new WarmPreviewWorker(ROOT);
     var params = request(HUB_FRONT, source, lineOfField(source, "NOT_READY"), 140);
@@ -81,15 +80,13 @@ final class AutoAlignPreviewTest {
     align.put("startYMeters", -2.5);
     align.put("speedMetersPerSec", 1.5);
     align.put("speedAngleDegrees", -40.0);
-    align.put("hold", "COAST");
     align.put("coldJvm", true);
     align.put("others", false);
     align.put("sweep", false);
     var result = run(worker, params);
-    // 3 cm a loop used to drop every plan: each is now planned from where the robot will be.
-    // The cold first plan and the one after it are timed wrong, and dropped.
+    // However long the plan takes, it starts where the robot goes in the meantime.
     assertThat(result.align().alignedSeconds()).isNotNull();
-    assertThat(result.align().droppedPlans()).isLessThanOrEqualTo(2);
+    assertThat(result.align().droppedPlans()).isZero();
   }
 
   @Test

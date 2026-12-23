@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Drive from a moving start the way the robot does: it turns its velocity toward the first point right
+  away, while the path is planned. The "Planning" option (hold zero or coast) is gone.
+
 ## 0.5.0
 
 - Draw the expected motion next to the simulated robot, with how far off the robot is at the same

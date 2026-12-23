@@ -1,5 +1,7 @@
 package com.team581.trailblazer3.preview;
 
+import static java.util.Objects.requireNonNull;
+
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.team581.trailblazer3.AutoSegment;
@@ -7,6 +9,7 @@ import com.team581.trailblazer3.Trailblazer;
 import com.team581.trailblazer3.field.FieldClearance;
 import com.team581.trailblazer3.field.FieldGeometry;
 import com.team581.trailblazer3.math.Follower;
+import com.team581.trailblazer3.math.Follower.PathStart;
 import com.team581.trailblazer3.math.Follower.PlannedPath;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewField;
 import com.team581.trailblazer3.preview.PreviewRunner.PreviewRequest;
@@ -49,7 +52,7 @@ import org.jspecify.annotations.Nullable;
 final class LiveStartPreview {
   /** One run of a sequence from one start. */
   private static final class Flow {
-    private record Preparation(Pose2d start, double readyAt, Optional<PlannedPath> plan) {}
+    private record Preparation(PathStart start, double readyAt, Optional<PlannedPath> plan) {}
 
     final PreviewSim sim;
     final Pose2d frame;
@@ -74,8 +77,8 @@ final class LiveStartPreview {
     private final Map<AutoSegment, Preparation> prepared = new HashMap<>();
     private Optional<AutoSegment> active = Optional.empty();
 
-    /** Trailblazer's lead: how many loops the last plan took, so a moving press plans from ahead */
-    private int planLoops = 1;
+    /** Whether the robot is turning its velocity toward the active segment, not on its path yet. */
+    private boolean entering;
 
     private String state = PLANNING;
     private boolean firstPreparation = true;
@@ -143,60 +146,63 @@ final class LiveStartPreview {
       return active.map(segments::indexOf).orElse(-1);
     }
 
-    /** SegmentPreparer.request then readyFrom, with planning that takes whole loops. */
+    /** Trailblazer.driveFrom, with planning that takes whole loops. */
     private void drive(AutoSegment segment) {
-      if (isActive(segment)) {
-        return;
+      if (!isActive(segment) && Double.isNaN(failedAt)) {
+        active = Optional.of(segment);
+        enter(segment);
       }
+    }
+
+    private void enter(AutoSegment segment) {
+      sim.enter(follower);
       sim.requestSegment(segment);
-      var pose = sim.pose;
-      var existing = prepared.get(segment);
-      boolean stale =
-          existing != null
-              && sim.simTime + 1e-9 >= existing.readyAt()
-              && existing.plan().isPresent()
-              && !existing.plan().orElseThrow().acceptsStart(pose);
-      if (existing == null || stale) {
-        if (stale) {
-          droppedPlans++;
-          sim.diagnostics.add(
-              new DiagnosticEntry(
-                  "WARNING",
-                  "PLAN_DROPPED",
-                  "Plan dropped: robot was %.2f m from where the plan starts"
-                      .formatted(
-                          existing.start().getTranslation().getDistance(pose.getTranslation())),
-                  segment.id(),
-                  null,
-                  PreviewSchema.round6(sim.simTime),
-                  declarationLine));
-        }
-        existing = prepare(segment, pose);
-      }
-      if (sim.simTime + 1e-9 < existing.readyAt()) {
+      entering = true;
+      prepare(segment, follower.enter(segment, sim.pose, sim.speeds));
+    }
+
+    /** What Trailblazer.update does before it follows. */
+    private void followPathOnceReady() {
+      if (!entering) {
         return;
       }
-      var plan = existing.plan().filter(p -> p.acceptsStart(pose));
-      if (plan.isEmpty()) {
+      var segment = active.orElseThrow();
+      var preparation = requireNonNull(prepared.get(segment));
+      if (sim.simTime + 1e-9 < preparation.readyAt()) {
         return;
       }
-      sim.endSegment();
-      follower.activateFromMeasured(plan.orElseThrow());
-      active = Optional.of(segment);
-      if (Double.isNaN(firstActivate)) {
-        firstActivate = sim.simTime;
+      if (preparation.plan().isEmpty()) {
+        follower.cancel();
+        entering = false;
+        active = Optional.empty();
+        return;
       }
-      var source =
-          new PreviewSim.SegmentSource(
-              capturedLines.getOrDefault(authored.get(segment), ImmutableList.of()),
-              declarationLine);
-      sim.beginSegment(
-          segment,
-          segments.indexOf(segment),
-          source,
-          plan.orElseThrow(),
-          plan.orElseThrow(),
-          follower);
+      var plan = preparation.plan().orElseThrow();
+      if (follower.entering()) {
+        return;
+      }
+      if (follower.canJoin(plan, sim.pose)) {
+        entering = false;
+        start(segment, plan);
+        return;
+      }
+      droppedPlans++;
+      sim.diagnostics.add(
+          new DiagnosticEntry(
+              "WARNING",
+              "PLAN_DROPPED",
+              "Plan dropped: robot was %.2f m from where the plan starts"
+                  .formatted(
+                      preparation
+                          .start()
+                          .pose()
+                          .getTranslation()
+                          .getDistance(sim.pose.getTranslation())),
+              segment.id(),
+              null,
+              PreviewSchema.round6(sim.simTime),
+              declarationLine));
+      enter(segment);
     }
 
     private boolean isActive(AutoSegment segment) {
@@ -207,7 +213,7 @@ final class LiveStartPreview {
       state =
           switch (state) {
             case PLANNING -> activeIndex() >= 0 ? stateFor(activeIndex()) : state;
-            case TO_STOP -> stateFor(activeIndex());
+            case TO_STOP -> activeIndex() >= 0 ? stateFor(activeIndex()) : state;
             case FINAL -> {
               if (follower.atGoal()) {
                 aligned = sim.simTime;
@@ -219,14 +225,12 @@ final class LiveStartPreview {
           };
     }
 
-    /** Trailblazer.plan with the robot's speeds: plans from where the robot will be when ready. */
-    private Preparation prepare(AutoSegment segment, Pose2d measured) {
+    private void prepare(AutoSegment segment, PathStart from) {
       preparations++;
-      var pose = Trailblazer.predict(measured, sim.speeds, planLoops * sim.dt);
       long startNs = System.nanoTime();
       Optional<PlannedPath> plan;
       try {
-        plan = Optional.of(follower.plan(segment, pose));
+        plan = Optional.of(follower.plan(from));
       } catch (RuntimeException ex) {
         plan = Optional.empty();
         failedAt = sim.simTime;
@@ -248,15 +252,23 @@ final class LiveStartPreview {
           options.extraComputeMs() + (firstPreparation && options.coldJvm() ? COLD_JVM_MS : 0.0);
       firstPreparation = false;
       double loops = Math.max(1.0, Math.ceil(latencyMs / options.loopMs()));
-      // Trailblazer times each plan when it first sees it done, and leads the next one by that
-      planLoops = (int) Math.min(10.0, loops);
-      var preparation = new Preparation(pose, sim.simTime + loops * sim.dt - 1e-9, plan);
-      prepared.put(segment, preparation);
-      return preparation;
+      prepared.put(segment, new Preparation(from, sim.simTime + loops * sim.dt - 1e-9, plan));
     }
 
     private boolean released() {
       return sim.simTime + 1e-9 >= options.releaseMs() / 1000.0;
+    }
+
+    private void start(AutoSegment segment, PlannedPath plan) {
+      follower.activate(plan);
+      if (Double.isNaN(firstActivate)) {
+        firstActivate = sim.simTime;
+      }
+      var source =
+          new PreviewSim.SegmentSource(
+              capturedLines.getOrDefault(authored.get(segment), ImmutableList.of()),
+              declarationLine);
+      sim.beginSegment(segment, segments.indexOf(segment), source, plan, plan, follower);
     }
 
     private String stateFor(int index) {
@@ -286,7 +298,9 @@ final class LiveStartPreview {
         nextState();
         sim.setState(state);
         whileInState();
-        var tick = sim.tick(segments.get(0).id(), 0);
+        followPathOnceReady();
+        int index = Math.max(0, activeIndex());
+        var tick = sim.tick(segments.get(index).id(), index);
         if (track != null && loop++ % 2 == 0) {
           track.add(
               new PointEntry(
@@ -298,11 +312,7 @@ final class LiveStartPreview {
         if (!Double.isNaN(failedAt) && active.isEmpty() && sim.simTime >= failedAt + 1.0) {
           break;
         }
-        ChassisSpeeds command =
-            active.isPresent()
-                ? tick.commandedFieldSpeeds()
-                : "COAST".equals(options.hold()) ? sim.speeds : new ChassisSpeeds();
-        sim.advance(command);
+        sim.advance(tick.commandedFieldSpeeds());
       }
       sim.endSegment();
       if (Double.isNaN(aligned) && Double.isNaN(failedAt)) {
