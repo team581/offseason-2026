@@ -86,7 +86,7 @@ final class AutoAlignPreviewTest {
     var result = run(worker, params);
     // However long the plan takes, it starts where the robot goes in the meantime.
     assertThat(result.align().alignedSeconds()).isNotNull();
-    assertThat(result.align().droppedPlans()).isZero();
+    assertThat(result.align().droppedPlans()).isEqualTo(0);
   }
 
   @Test

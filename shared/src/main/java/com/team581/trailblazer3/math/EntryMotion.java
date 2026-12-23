@@ -2,6 +2,7 @@ package com.team581.trailblazer3.math;
 
 import static com.team581.trailblazer3.math.DrivetrainLimits.responseDelaySeconds;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.HeadingPlan;
 import edu.wpi.first.math.MathUtil;
@@ -268,7 +269,7 @@ final class EntryMotion {
   private Translation2d pathStart;
 
   /** Points already passed, before {@link #goals}. */
-  private List<Goal> before = List.of();
+  private List<Goal> before = ImmutableList.of();
 
   /** About how long the whole segment takes, in seconds. Infinite if there is no estimate. */
   private double seconds;

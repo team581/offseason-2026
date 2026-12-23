@@ -2,6 +2,7 @@ package com.team581.trailblazer3.math;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.Trailblazer;
@@ -24,7 +25,7 @@ final class EntryMotionTest {
           .point(new Pose2d(4, 0, Rotation2d.kZero))
           .build();
   private static final List<TrailblazerConfig> ROBOTS =
-      List.of(
+      ImmutableList.of(
           TrailblazerConfig.COMP_BOT,
           TrailblazerConfig.OFFSEASON_BOT,
           TrailblazerConfig.NEW_MEMBER_BOT);
@@ -83,7 +84,7 @@ final class EntryMotionTest {
     var past = joined(segment, 3.1, 0.05);
     assertThat(past).hasSize(3);
     assertThat(past.get(0).pose().getX()).isEqualTo(3.25);
-    assertThat(past.subList(1, 3)).isEqualTo(segment.goals().subList(1, 3));
+    assertThat(past.subList(1, 3)).containsExactlyElementsOf(segment.goals().subList(1, 3));
 
     // Past both points: the first one is where the path starts
     var pastBoth = joined(segment, 3.4, 0.05);
@@ -93,8 +94,8 @@ final class EntryMotionTest {
     assertThat(pastBoth.get(2)).isEqualTo(segment.goals().get(2));
 
     // Not close enough to the first point yet: has to pass it
-    assertThat(joined(segment, 3.1, 0.5)).isEqualTo(segment.goals());
-    assertThat(joined(segment, 1.0, 0.0)).isEqualTo(segment.goals());
+    assertThat(joined(segment, 3.1, 0.5)).containsExactlyElementsOf(segment.goals());
+    assertThat(joined(segment, 1.0, 0.0)).containsExactlyElementsOf(segment.goals());
   }
 
   @Test
