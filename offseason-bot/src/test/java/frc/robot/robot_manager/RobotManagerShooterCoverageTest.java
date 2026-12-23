@@ -14,7 +14,7 @@ import edu.wpi.first.networktables.BooleanSubscriber;
 import frc.robot.Robot;
 import frc.robot.config.DSOptions;
 import frc.robot.config.FeatureFlags;
-import frc.robot.localization.TrustFactor;
+import frc.robot.localization.VisionCorrection;
 import frc.robot.shooter.ShooterConfig;
 import frc.robot.shooter.ShooterState;
 import frc.robot.shooter_hood.ShooterHood;
@@ -340,7 +340,7 @@ final class RobotManagerShooterCoverageTest {
       set(manager, "isInSafeFeedingLocation", true);
       set(manager, "scoringParameters", new AimingParameters(-180, 2.79, 5, 0, -180));
       set(manager, "feedingParameters", new AimingParameters(-180, 8.0, 5, 0, -180));
-      ((TrustFactor) get(manager.localization, "trustFactor")).reset(0, true);
+      ((VisionCorrection) get(manager.localization, "correction")).reset(true);
       set(manager.localization.imu, "accel", 0.0);
       set(swerve, "driverStillDecidingSotm", false);
       set(swerve, "currentMaxLinearRate", 4.0);
@@ -501,7 +501,7 @@ final class RobotManagerShooterCoverageTest {
       set(manager, "isInSafeFeedingLocation", true);
       set(manager, "scoringParameters", new AimingParameters(-180, 2.79, 5, 0, -180));
       set(manager, "feedingParameters", new AimingParameters(-180, 8.0, 5, 0, -180));
-      ((TrustFactor) get(manager.localization, "trustFactor")).reset(0, true);
+      ((VisionCorrection) get(manager.localization, "correction")).reset(true);
       set(manager.localization.imu, "accel", 0.0);
       set(swerve, "driverStillDecidingSotm", false);
       set(swerve, "currentMaxLinearRate", 4.0);
