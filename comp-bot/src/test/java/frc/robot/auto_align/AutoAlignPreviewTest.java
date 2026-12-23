@@ -34,6 +34,11 @@ final class AutoAlignPreviewTest {
     throw new AssertionError("Missing line: " + text);
   }
 
+  /** Matches the name only, since autofix rewrites initializers (List.of to ImmutableList.of). */
+  private static int lineOfField(String source, String name) {
+    return lineOf(source, " " + name + " = ");
+  }
+
   private static ObjectNode request(Path file, String source, int cursorLine, double releaseMs) {
     var params = MAPPER.createObjectNode();
     params.put("sourceFile", file.toString());
@@ -70,7 +75,7 @@ final class AutoAlignPreviewTest {
   void movingPressThatCoastsWhilePlanningStillAligns() throws Exception {
     var source = Files.readString(HUB_FRONT);
     var worker = new WarmPreviewWorker(ROOT);
-    var params = request(HUB_FRONT, source, lineOf(source, "NOT_READY = List"), 140);
+    var params = request(HUB_FRONT, source, lineOfField(source, "NOT_READY"), 140);
     var align = (ObjectNode) params.get("align");
     align.put("startXMeters", -1.65);
     align.put("startYMeters", -2.5);
@@ -119,7 +124,7 @@ final class AutoAlignPreviewTest {
     assertThat(waiting.waypoints().get(0).withinMeters()).isEqualTo(0.25);
 
     // The mechanism is already ready: drive straight in.
-    int readyLine = lineOf(source, "READY = List.of(DIRECT)");
+    int readyLine = lineOfField(source, "READY");
     var direct = run(worker, request(RIGHT_TRENCH, source, readyLine, 0));
     assertThat(states(direct)).containsExactly("PLANNING", "FINAL", "DONE");
     assertThat(direct.waypoints()).hasSize(2);
@@ -140,7 +145,7 @@ final class AutoAlignPreviewTest {
   void sweepTimesStartCellsAroundTheTarget() throws Exception {
     var source = Files.readString(HUB_FRONT);
     var worker = new WarmPreviewWorker(ROOT);
-    var params = request(HUB_FRONT, source, lineOf(source, "NOT_READY = List"), 450);
+    var params = request(HUB_FRONT, source, lineOfField(source, "NOT_READY"), 450);
     ((ObjectNode) params.get("align")).put("sweep", true);
     var result = run(worker, params);
     assertThat(result.align().sweep()).isNotEmpty();
