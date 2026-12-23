@@ -211,7 +211,7 @@ def yaw_finish_lag(result):
             continue
         moved = settled_since(
             samples,
-            lambda s: (
+            lambda s, stop=stop: (
                 math.hypot(s["x"] - stop["x"], s["y"] - stop["y"])
                 <= stop["withinMeters"]
                 and s["achievedSpeedMetersPerSec"] <= 0.10
@@ -219,7 +219,7 @@ def yaw_finish_lag(result):
         )
         turned = settled_since(
             samples,
-            lambda s: (
+            lambda s, target=target: (
                 abs(wrap(s["headingRadians"] - target)) <= math.radians(2)
                 and abs(s["omegaRadiansPerSec"]) <= 0.10
             ),

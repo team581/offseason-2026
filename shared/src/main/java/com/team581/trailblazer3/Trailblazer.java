@@ -250,7 +250,9 @@ public final class Trailblazer {
     if (!(finished(blue, alliance) instanceof Ready ready)) {
       throw new IllegalStateException(blue.id() + " is not planned yet");
     }
-    if (!follower.isInstalledAndUnstarted(ready.path())) {
+    // While disabled, the same path is driven again every loop: time it from the last one.
+    boolean restarted = follower.isInstalledAndUnstarted(ready.path());
+    if (!restarted) {
       handOff();
       follower.activate(ready.path());
     }
@@ -260,7 +262,9 @@ public final class Trailblazer {
         next != null && next.segment().equals(blue.id())
             ? next
             : new MotionTiming(blue.id(), clock.getAsDouble());
-    logTimings();
+    if (!restarted || next != null) {
+      logTimings();
+    }
     driving = ready;
     drivingAlliance = alliance;
   }

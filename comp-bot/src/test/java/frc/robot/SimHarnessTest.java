@@ -257,8 +257,9 @@ final class SimHarnessTest {
   /**
    * Selects {@code autoName} while disabled, checks the robot reports it and its start pose, then
    * runs autonomous until Trailblazer reaches {@code AT_GOAL} and the auto reaches {@code
-   * SIM_EXPECT_STEP} (default {@code DONE}), or {@code SIM_AUTO_SECONDS} (default 15) pass. Records
-   * a failure for the wrong auto, the wrong start pose, a timeout, or a keepout violation.
+   * SIM_EXPECT_STEP} (default {@code DONE}), or {@code SIM_AUTO_SECONDS} (default 15) pass. Setting
+   * {@code SIM_EXPECT_STEP} only waits for that step, for autos that end by shooting. Records a
+   * failure for the wrong auto, the wrong start pose, a timeout, or a keepout violation.
    */
   private void runAuto(String autoName) {
     var nt = NetworkTableInstance.getDefault();
@@ -292,19 +293,24 @@ final class SimHarnessTest {
       return;
     }
 
-    String doneStep = System.getenv().getOrDefault("SIM_EXPECT_STEP", "DONE");
+    String expectedStep = System.getenv("SIM_EXPECT_STEP");
+    String doneStep = expectedStep == null ? "DONE" : expectedStep;
     double timeout = Double.parseDouble(System.getenv().getOrDefault("SIM_AUTO_SECONDS", "15"));
     steps.readQueue();
     statuses.readQueue();
     keepout.readQueue();
     var seenSteps = new LinkedHashSet<String>();
+    // An auto that ends some other way, like shooting, isn't driving when it finishes.
     boolean atGoal = false;
+    boolean needsGoal = expectedStep == null;
     boolean violated = false;
     double t = 0;
     long enableUs = RobotController.getFPGATime();
     ds(true, true);
     try {
-      while (t < timeout && !violated && !(atGoal && seenSteps.contains(doneStep))) {
+      while (t < timeout
+          && !violated
+          && !((atGoal || !needsGoal) && seenSteps.contains(doneStep))) {
         loop();
         t += PERIOD;
         for (var step : steps.readQueue()) {
@@ -326,11 +332,12 @@ final class SimHarnessTest {
         call(localization, "getPose"), seenSteps, atGoal, violated, t);
     if (violated) {
       failures.add("Keepout violation");
-    } else if (!atGoal || !seenSteps.contains(doneStep)) {
+    } else if ((needsGoal && !atGoal) || !seenSteps.contains(doneStep)) {
       failures.add(
           String.format(
               Locale.ROOT,
-              "No AT_GOAL and %s within %.0fs; steps %s",
+              "No %s%s within %.0fs; steps %s",
+              needsGoal ? "AT_GOAL and " : "",
               doneStep,
               timeout,
               seenSteps));

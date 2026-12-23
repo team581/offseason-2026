@@ -256,8 +256,9 @@ that auto and its start pose. Then it enables autonomous until `Trailblazer3/Sta
 and `Autos/Step` reaches `DONE`, and disables.
 
 - It fails on the wrong auto, the wrong start pose, a timeout, or `Trailblazer3/KeepoutViolation`.
-- `SIM_AUTO_SECONDS` sets the timeout (default 15) and `SIM_EXPECT_STEP` the finishing state (default
-  `DONE`).
+- `SIM_AUTO_SECONDS` sets the timeout (default 15).
+- `SIM_EXPECT_STEP` waits for another step instead of `DONE` and `AT_GOAL`, for an auto that ends by
+  shooting. For `Right Full Auto`, use `SIM_AUTO_SECONDS=25 SIM_EXPECT_STEP=SHOOT_3`.
 - `comp-bot/build/sim-summary.txt` lists what happened and the WPILOG's path in `comp-bot/logs/`.
 - `--rerun` is needed because Gradle doesn't notice the environment variables change.
 - It runs inside the test, so it doesn't conflict with another simulation or a dashboard.
