@@ -141,7 +141,7 @@ gversion {
 	indent = "  "
 }
 
-apply from: rootProject.file('gradle/code-snapshot.gradle')
+apply(from: rootProject.file('gradle/code-snapshot.gradle'))
 
 sourceSets {
 	benchmark {
