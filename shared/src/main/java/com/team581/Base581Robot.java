@@ -16,11 +16,29 @@ import edu.wpi.first.wpilibj.RobotController;
 import edu.wpi.first.wpilibj.TimedRobot;
 import edu.wpi.first.wpilibj.event.BooleanEvent;
 import edu.wpi.first.wpilibj.event.EventLoop;
+import java.io.IOException;
+import java.util.Properties;
 import org.jspecify.annotations.Nullable;
 
 public abstract class Base581Robot extends TimedRobot {
   private static final String FINALIZE_INIT_FAULT = "Robot finalizeInit() never called";
   private static @Nullable MultiSubscriber visionNtSchemaSubscriber = null;
+
+  /** Logs which code snapshot this jar was built from. See docs/code-snapshots.md. */
+  private static void logCodeSnapshot() {
+    var snapshot = new Properties();
+    try (var stream = Base581Robot.class.getResourceAsStream("/code-snapshot.properties")) {
+      if (stream != null) {
+        snapshot.load(stream);
+      }
+    } catch (IOException e) {
+      DriverStation.reportWarning("Couldn't read code snapshot: " + e.getMessage(), false);
+    }
+
+    DogLog.log("Metadata/CodeSnapshot/ID", snapshot.getProperty("id", ""));
+    DogLog.log("Metadata/CodeSnapshot/SHA", snapshot.getProperty("sha", ""));
+    DogLog.log("Metadata/CodeSnapshot/Kind", snapshot.getProperty("kind", ""));
+  }
 
   private static synchronized void registerVisionNtLogging() {
     if (visionNtSchemaSubscriber == null) {
@@ -133,5 +151,7 @@ public abstract class Base581Robot extends TimedRobot {
       case 1 -> DogLog.log("Metadata/GitDirty", "Uncommitted changes");
       default -> DogLog.log("Metadata/GitDirty", "Unknown");
     }
+
+    logCodeSnapshot();
   }
 }

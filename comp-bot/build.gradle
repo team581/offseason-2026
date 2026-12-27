@@ -141,6 +141,8 @@ gversion {
 	indent = "  "
 }
 
+apply from: rootProject.file('gradle/code-snapshot.gradle')
+
 sourceSets {
 	benchmark {
 		java.srcDir 'src/benchmark/java'

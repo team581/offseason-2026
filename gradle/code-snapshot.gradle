@@ -1,0 +1,93 @@
+// Saves the exact code behind every deploy and sim launch, including uncommitted changes.
+// See docs/code-snapshots.md.
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
+def outputDir = layout.buildDirectory.dir('generated/code-snapshot')
+def launch = [kind: '']
+
+gradle.taskGraph.whenReady { graph ->
+	def names = graph.allTasks.findAll { it.project == project }*.name
+	if (names.any { it.startsWith('deploy') }) {
+		launch.kind = 'deploy'
+	} else if (names.any { it.startsWith('simulate') }) {
+		launch.kind = 'sim'
+	}
+}
+
+def git = { Map<String, String> extraEnv, String... args ->
+	def builder = new ProcessBuilder(['git', *args] as List<String>).directory(rootDir)
+	builder.environment().putAll(extraEnv)
+	def process = builder.start()
+	def out = new StringBuilder()
+	def err = new StringBuilder()
+	process.waitForProcessOutput(out, err)
+	if (process.exitValue() != 0) {
+		throw new GradleException("git ${args[0]} failed: ${err.toString().trim()}")
+	}
+	return out.toString().trim()
+}
+
+def saveSnapshot = { String kind ->
+	// Staging into a copy of the index leaves the real index, branch, and files alone.
+	def tempDir = Files.createTempDirectory('code-snapshot')
+	try {
+		def tempIndex = tempDir.resolve('index')
+		def realIndex = rootDir.toPath().resolve(git([:], 'rev-parse', '--git-path', 'index'))
+		if (Files.exists(realIndex)) {
+			// Git compares file times against the index's own time to spot edits, so keep it.
+			Files.copy(realIndex, tempIndex, StandardCopyOption.COPY_ATTRIBUTES)
+		}
+		def env = [
+			GIT_INDEX_FILE: tempIndex.toString(),
+			GIT_AUTHOR_NAME: 'Code snapshot',
+			GIT_AUTHOR_EMAIL: 'code-snapshot@localhost',
+			GIT_COMMITTER_NAME: 'Code snapshot',
+			GIT_COMMITTER_EMAIL: 'code-snapshot@localhost'
+		]
+		git(env, 'add', '--all', '--', '.')
+		def tree = git(env, 'write-tree')
+		def time = ZonedDateTime.now(ZoneId.of('America/Los_Angeles'))
+		def sha = git(env, 'commit-tree', tree, '-p', 'HEAD', '-m', "${project.name} ${kind} at ${time.format(DateTimeFormatter.ofPattern('yyyy-MM-dd HH:mm:ss z'))}".toString())
+		def id = "${time.format(DateTimeFormatter.ofPattern('yyyyMMdd-HHmmss'))}-${sha.take(8)}".toString()
+		git([:], 'update-ref', "refs/code-snapshots/${id}".toString(), sha)
+		return [id: id, sha: sha]
+	} finally {
+		tempDir.toFile().deleteDir()
+	}
+}
+
+def saveCodeSnapshot = tasks.register('saveCodeSnapshot') {
+	description = 'Saves the exact code being deployed or simulated as a hidden git snapshot'
+	outputs.dir(outputDir)
+	outputs.upToDateWhen { false }
+	doLast {
+		def snapshot = [id: '', sha: '']
+		if (launch.kind) {
+			try {
+				snapshot = saveSnapshot(launch.kind)
+				logger.lifecycle("Saved code snapshot ${snapshot.id}")
+			} catch (Exception e) {
+				// Never block a deploy because of this.
+				logger.warn("Couldn't save a code snapshot, so this run's code won't be tracked: ${e.message}")
+			}
+		}
+		// Ships inside the jar, so the ID can't get separated from the code it describes.
+		def file = new File(outputDir.get().asFile, 'code-snapshot.properties')
+		file.parentFile.mkdirs()
+		file.text = "id=${snapshot.id}\nsha=${snapshot.sha}\nkind=${launch.kind}\n"
+	}
+}
+
+sourceSets.main.resources.srcDir(saveCodeSnapshot)
+
+// Take the snapshot before anything compiles, so it matches what gets built.
+rootProject.subprojects {
+	tasks.withType(JavaCompile).configureEach {
+		mustRunAfter saveCodeSnapshot
+	}
+}
