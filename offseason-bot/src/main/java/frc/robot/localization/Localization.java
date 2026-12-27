@@ -39,6 +39,7 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
   private Pose2d robotPose = Pose2d.kZero;
 
   private double lastVisionLoopTimestamp = Double.NaN;
+  private double lastMeasurementTimestamp = Double.NEGATIVE_INFINITY;
 
   // Set from the tunable's notifier thread, applied on the main loop
   private volatile double pendingHeadingResetDegrees = Double.NaN;
@@ -50,7 +51,6 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     this.drivetrain = drivetrain;
     this.imu = imu;
     lastVisionLoopTimestamp = Timer.getFPGATimestamp();
-    trustFactor.reset(lastVisionLoopTimestamp, false);
 
     DogLog.tunable(
         "Localization/ResetHeadingDegrees",
@@ -140,22 +140,28 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     resetVisionHistory(false);
   }
 
-  private void ingestMeasurements(List<VisionMeasurement> results) {
+  private void ingestMeasurements(List<VisionMeasurement> results, double now, double speedMps) {
     for (var result : results) {
-      double std = result.std() * vision.correlationFactor();
+      // The estimator deletes newer corrections when it gets an older one.
+      if (result.timestamp() < lastMeasurementTimestamp) continue;
+      lastMeasurementTimestamp = result.timestamp();
+      // Measurements are at most a quarter second old, so the speed now stands in for the speed
+      // since capture.
+      double distanceSinceCapture = speedMps * Math.max(0., now - result.timestamp());
+      double std = trustFactor.fuse(result.std(), distanceSinceCapture);
       drivetrain.addVisionMeasurement(
           result.pose(),
           Utils.fpgaToCurrentTime(result.timestamp()),
           VecBuilder.fill(std, std, VISION_HEADING_STD));
-      trustFactor.ingest(result);
     }
   }
 
   private void resetVisionHistory(boolean seeded) {
     double now = Timer.getFPGATimestamp();
     vision.reset(now);
-    trustFactor.reset(now, seeded);
+    trustFactor.reset(seeded);
     lastVisionLoopTimestamp = now;
+    lastMeasurementTimestamp = Double.NEGATIVE_INFINITY;
     robotPose = drivetrain.getState().Pose;
   }
 
@@ -169,13 +175,12 @@ public class Localization extends StateMachineSubsystem<LocalizationState> {
     }
 
     double now = vision.tickTime();
-    var speeds = drivetrain.getState().Speeds;
+    double speedMps = MathHelpers.getLinearVelocity(drivetrain.getState().Speeds);
     double elapsed =
         Double.isFinite(lastVisionLoopTimestamp) ? Math.max(0., now - lastVisionLoopTimestamp) : 0.;
-    trustFactor.updateOdometry(MathHelpers.getLinearVelocity(speeds) * elapsed, elapsed);
+    trustFactor.drive(speedMps * elapsed);
     lastVisionLoopTimestamp = now;
-    ingestMeasurements(vision.drainMeasurements());
+    ingestMeasurements(vision.drainMeasurements(), now, speedMps);
     robotPose = drivetrain.getState().Pose;
-    DogLog.log("Vision/Spot/TrustEvidenceAgeS", trustFactor.evidenceAge(now));
   }
 }

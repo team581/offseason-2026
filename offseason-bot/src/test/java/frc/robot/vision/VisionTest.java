@@ -123,10 +123,36 @@ final class VisionTest {
         assertThat(value.pose().getX()).isCloseTo(4., offset(1e-9));
         assertThat(value.pose().getY()).isCloseTo(4., offset(1e-9));
       }
-      assertThat(f.vision.correlationFactor()).isEqualTo(Math.sqrt(3));
       assertThat(f.vision.drainMeasurements()).isEmpty();
       f.tick(10.06);
       assertThat(f.vision.drainMeasurements()).isEmpty();
+    }
+  }
+
+  @Test
+  void deviationCheckComparesCamerasThatSawTheSameMoment() {
+    try (var f = new Fixture()) {
+      f.estimate("left", 10.01);
+      f.tick(10.02);
+      assertThat(f.vision.deviationCheck()).isEmpty();
+
+      // The same camera again, and another camera too long after, are not compared.
+      f.estimate("left", 10.03);
+      f.estimate("back", 10.2);
+      f.tick(10.21);
+      assertThat(f.vision.deviationCheck()).isEmpty();
+
+      var shifted = new Pose3d(new Pose2d(4.1, 4, Rotation2d.kZero));
+      f.publish(
+          "right",
+          new SpotEstimate(
+              new SpotEstimate.Candidate(shifted, .1), Optional.empty(), new int[] {1, 2}, 2, .02),
+          10.22);
+      f.tick(10.23);
+      // Both frames see two tags 2 m away with .1 px of reprojection error.
+      double std = .008 * 2 * 2 / Math.sqrt(2) * (1 + .1 / 20);
+      assertThat(f.vision.deviationCheck().orElseThrow())
+          .isCloseTo(.1 / Math.hypot(std, std), offset(1e-6));
     }
   }
 
@@ -157,18 +183,6 @@ final class VisionTest {
       f.tick(10.08);
       assertThat(f.reason("left")).isEqualTo(Vision.Reason.AMBIGUOUS);
       assertThat(f.vision.drainMeasurements()).isEmpty();
-    }
-  }
-
-  @Test
-  void innovationIsDistanceFromOdometryAtCapture() {
-    try (var f = new Fixture()) {
-      f.odometry = new Pose2d(0, 4, Rotation2d.kZero);
-      f.estimate("left", 10.01);
-      f.tick(10.04);
-      assertThat(f.vision.drainMeasurements())
-          .singleElement()
-          .satisfies(value -> assertThat(value.innovationM()).isCloseTo(4., offset(1e-9)));
     }
   }
 
