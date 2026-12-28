@@ -11,6 +11,7 @@ public class DSOption {
     var entry = TABLE.getBooleanTopic(key).getEntry(defaultValue);
 
     entry.set(defaultValue);
+    entry.getTopic().setProperty("mutable", "true");
 
     return entry;
   }
