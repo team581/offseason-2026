@@ -115,7 +115,7 @@ Validation completed locally:
 
 ```sh
 ./gradlew :offseason-bot:test --tests frc.robot.util.AimParameterUtilTest --tests frc.robot.util.SwerveLagShotIntegrationTest
-./gradlew :shared:test --tests com.team581.math.ShootOnTheMoveTest :offseason-bot:headlessTest
+./gradlew :shared:test --tests com.team581.math.ShootOnTheMoveTest
 ```
 
 The focused shot checks, analytic feedforward checks, shared math tests and full
