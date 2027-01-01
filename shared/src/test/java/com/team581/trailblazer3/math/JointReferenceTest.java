@@ -1,6 +1,7 @@
 package com.team581.trailblazer3.math;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import com.google.common.collect.ImmutableList;
 import com.team581.trailblazer3.AutoSegment;
@@ -47,6 +48,34 @@ final class JointReferenceTest {
       double before = JointReference.time(path, goals, baseline, LIMITS, workspace).seconds();
       double after = JointReference.fastest(path, goals, baseline, LIMITS).reference().seconds();
       assertThat(after).as(segment.id()).isLessThanOrEqualTo(before + 0.002);
+    }
+  }
+
+  @Test
+  void logsAPlannedSpeedForEveryPose() {
+    var config = PreviewRunner.robotProfile("581").config();
+    var path = new Follower(config, 0.02).plan(drive(5, 0), START);
+    var drawing = path.drawing(ImmutableList.of());
+    var speeds = drawing.speeds();
+
+    assertThat(speeds).hasSameSizeAs(drawing.poses());
+    assertThat(drawing.topSpeed()).isEqualTo(LIMITS.maxSpeed());
+    assertThat(speeds.get(0)).isZero();
+    assertThat(speeds.get(speeds.size() - 1)).isCloseTo(0, within(1e-6));
+    assertThat(speeds).allSatisfy(speed -> assertThat(speed).isBetween(0.0, LIMITS.maxSpeed()));
+    assertThat(speeds.stream().mapToDouble(Double::doubleValue).max().orElseThrow())
+        .isGreaterThan(2);
+  }
+
+  @Test
+  void speedsAreInterpolatedAlongThePath() {
+    var path =
+        new Follower(PreviewRunner.robotProfile("581").config(), 0.02).plan(drive(3, 0), START);
+    var reference = path.reference();
+    for (var sample : reference.samples()) {
+      // The last of two evenly spaced places is the end of the length asked for
+      double[] speeds = reference.speeds(sample.progress(), 2);
+      assertThat(speeds[1]).isCloseTo(sample.speed(), within(1e-9));
     }
   }
 }

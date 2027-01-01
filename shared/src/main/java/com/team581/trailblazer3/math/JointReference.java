@@ -211,4 +211,22 @@ public final class JointReference {
   private double peakTurn() {
     return peakTurn;
   }
+
+  /** Planned speeds at {@code count} evenly spaced places along a path {@code length} long. */
+  double[] speeds(double length, int count) {
+    var speeds = new double[count];
+    int next = 0;
+    for (int i = 0; i < count; i++) {
+      double progress = count == 1 ? 0 : length * i / (count - 1);
+      while (next < samples.size() - 1 && samples.get(next).progress() < progress) {
+        next++;
+      }
+      var after = samples.get(next);
+      var before = samples.get(Math.max(0, next - 1));
+      double width = after.progress() - before.progress();
+      double t = width <= 1e-9 ? 1 : MathUtil.clamp((progress - before.progress()) / width, 0, 1);
+      speeds[i] = MathUtil.interpolate(before.speed(), after.speed(), t);
+    }
+    return speeds;
+  }
 }

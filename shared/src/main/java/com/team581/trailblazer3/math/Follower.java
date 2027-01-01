@@ -6,6 +6,7 @@ import static com.team581.trailblazer3.math.DrivetrainLimits.translationResponse
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Doubles;
 import com.team581.trailblazer3.AutoSegment;
 import com.team581.trailblazer3.Goal;
 import com.team581.trailblazer3.HeadingPlan;
@@ -34,8 +35,32 @@ import org.jspecify.annotations.Nullable;
  * next drive command. {@link com.team581.trailblazer3.Trailblazer} is the part robot code talks to.
  */
 public final class Follower {
-  /** A path's poses, and where they make the bumpers touch an obstacle. */
-  public record Drawing(ImmutableList<Pose2d> poses, List<PathClipCheck.Clip> clips) {}
+  /**
+   * A path as it is logged.
+   *
+   * @param speeds planned speed at each of {@code poses} when driven from rest, in m/s
+   * @param topSpeed fastest the robot may go on this path, in m/s
+   * @param clips where {@code poses} make the bumpers touch an obstacle
+   */
+  public record Drawing(
+      ImmutableList<Pose2d> poses,
+      ImmutableList<Double> speeds,
+      double topSpeed,
+      List<PathClipCheck.Clip> clips) {
+    private static Drawing of(
+        SegmentPath geometry,
+        Pose2d[] poses,
+        JointReference reference,
+        DrivetrainLimits limits,
+        List<PathClipCheck.Clip> clips) {
+      return new Drawing(
+          ImmutableList.copyOf(poses),
+          ImmutableList.copyOf(
+              Doubles.asList(reference.speeds(geometry.path().length(), poses.length))),
+          limits.maxSpeed(),
+          clips);
+    }
+  }
 
   /** Measured heading error at a through point's heading anchor. */
   public record HeadingArrival(int goalIndex, double errorRadians, boolean withinTolerance) {}
@@ -101,6 +126,11 @@ public final class Follower {
     /** Where the robot's bumpers touch {@code field} along this path, if anywhere. */
     public List<PathClipCheck.Clip> clips(FieldClearance field) {
       return PathClipCheck.check(plannedPoses(), field);
+    }
+
+    /** This path for the log, with {@code clips} from {@link #clips}. */
+    public Drawing drawing(List<PathClipCheck.Clip> clips) {
+      return Drawing.of(geometry, samples, reference, limits, clips);
     }
 
     /** Planned pose at the terminal goal, before any moving-handoff braking extension. */
@@ -454,10 +484,19 @@ public final class Follower {
    */
   public Function<FieldClearance, Drawing> drawing() {
     var geometry = requireNonNull(installed);
+    var goals = ImmutableList.copyOf(this.goals);
+    var limits = this.limits;
     return field ->
-        new Drawing(
-            ImmutableList.copyOf(
-                samplePoses(geometry.path(), geometry.heading(), PATH_LOG_SPACING)),
+        Drawing.of(
+            geometry,
+            samplePoses(geometry.path(), geometry.heading(), PATH_LOG_SPACING),
+            JointReference.time(
+                geometry.path(),
+                goals,
+                geometry.heading(),
+                limits,
+                new VelocityProfiler.Workspace()),
+            limits,
             PathClipCheck.check(plannedPoses(geometry), field));
   }
 

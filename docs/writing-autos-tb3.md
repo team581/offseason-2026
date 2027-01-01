@@ -270,6 +270,8 @@ and `Autos/Step` reaches `DONE`, and disables.
   `MODULE_SPEED` and `MOTOR_ACCELERATION` mean a single module is at its limit.
 - `Trailblazer3/CommandedSpeed` vs `MeasuredSpeed`: tracking.
 - `Trailblazer3/PlannedPath` and `TargetPose`: the path and where on it the robot should be.
+  `PlannedSpeeds` has the speed planned at each of the path's poses when it's driven from rest, and `PlannedTopSpeed` the
+  most the robot may go on it, both in m/s. The Path extension for Studio draws all of it on a field: it's in [dog-park-sandbox](https://github.com/team581/dog-park-sandbox/tree/main/tools/studio-path).
 - `Trailblazer3/Timing/*`: seconds from asking for a segment to its plan being ready, first command,
   first movement, reaching the finish, settling, and finishing. `Timing/Segment` is its name.
   `FINISH_REACHED` is crossing the last point; `COMPLETED` is after settling there.

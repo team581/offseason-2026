@@ -3,6 +3,7 @@ package com.team581.trailblazer3;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Doubles;
 import com.team581.math.MathHelpers;
 import com.team581.trailblazer3.TickResult.LimitingFactor;
 import com.team581.trailblazer3.TickResult.RuntimeStatus;
@@ -70,7 +71,8 @@ public final class Trailblazer {
 
   private static final double PERIOD_SECONDS = 0.020;
   private static final long NOT_DRAWN = -1;
-  private static final Drawing NOTHING_DRAWN = new Drawing(ImmutableList.of(), ImmutableList.of());
+  private static final Drawing NOTHING_DRAWN =
+      new Drawing(ImmutableList.of(), ImmutableList.of(), 0, ImmutableList.of());
 
   /** Starts a segment. Add points with {@code point}; the robot stops at the last one. */
   public static AutoSegment.Builder segment(String id) {
@@ -78,6 +80,9 @@ public final class Trailblazer {
   }
 
   private static void log(Drawing drawing) {
+    // Before the path, so that a reader never sees a new path with the last one's speeds
+    DogLog.log("Trailblazer3/PlannedTopSpeed", drawing.topSpeed(), "m/s");
+    DogLog.log("Trailblazer3/PlannedSpeeds", Doubles.toArray(drawing.speeds()));
     DogLog.log("Trailblazer3/PlannedPath", drawing.poses().toArray(Pose2d[]::new));
     DogLog.log(
         "Trailblazer3/Clips",
@@ -578,8 +583,7 @@ public final class Trailblazer {
             new Drawn(
                 generation,
                 revision,
-                CompletableFuture.completedFuture(
-                    new Drawing(ImmutableList.copyOf(ready.path().sampledPoses()), ready.clips())));
+                CompletableFuture.completedFuture(ready.path().drawing(ready.clips())));
       } else {
         var draw = follower.drawing();
         var field = fields.get(drivingAlliance);
@@ -663,6 +667,8 @@ public final class Trailblazer {
     logSpeeds(new ChassisSpeeds(), new ChassisSpeeds());
     DogLog.log("Trailblazer3/LimitingFactor", LimitingFactor.NONE.name());
     DogLog.log("Trailblazer3/TargetPose", Pose2d.kZero);
+    DogLog.log("Trailblazer3/PlannedTopSpeed", 0.0, "m/s");
+    DogLog.log("Trailblazer3/PlannedSpeeds", new double[0]);
     DogLog.log("Trailblazer3/PlannedPath", new Pose2d[0]);
     DogLog.log("Trailblazer3/Diagnostic", "");
     DogLog.log("Trailblazer3/Infeasible", false);
