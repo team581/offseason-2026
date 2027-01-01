@@ -14,6 +14,19 @@ Split-screen VS Code extension for previewing Team 581 Trailblazer 3 autonomous 
 
 ## Expected motion
 
-- Turn on **Expected** to draw what the drivetrain should do next to the simulated robot, and **Live** for the prediction made 0.1 s ahead.
-- Set **Wheels** to see what it costs when the wheels begin pointing the wrong way.
-- What each number means: [Writing TB3 autos](../../docs/writing-autos-tb3.md#expected-motion).
+The preview's **Expected motion** panel shows what the drivetrain should do before anything goes wrong.
+Turn its layers on and off to compare three things:
+
+- **Expected**: the whole segment, calculated once when it starts.
+- **Live**: a prediction 0.1 s ahead, made again every loop from how the wheels point.
+- The simulated robot, including any push or vision jump you added.
+
+Each segment lists the planned, expected, and simulated time. The panel also shows how far the robot is
+from Expected at the same time, and at the same distance along the path. If only the first is large,
+the robot is on the path but late.
+
+- **Wheels** sets where the wheels point first: forward, sideways, ready to turn, in an X, or
+  custom angles. Wheels pointing the wrong way cost time at the start.
+- `EXPECTED_CONTACT` means the path is clear, but the robot is expected to swing into something.
+- The preview's drivetrain assumes the same lag and no wheel slip, so matching it doesn't show that the
+  real robot will. Check `Trailblazer3/Prediction/*` on carpet for that.

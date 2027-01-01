@@ -66,3 +66,28 @@
 - A plan made ahead of time is used only if it starts within 2.5 cm and 3° of the robot and the robot isn't moving more than 0.3 m/s across it or away from it.
 - Example: `frc.robot.auto_align.AutoAlign` (operator A, hold to align). Each target (`HubFrontAlign`, `RightTrenchAlign`) is a robot-side routine of segments written with `relativeTo`, run by a state machine like an auto; Trailblazer has nothing specific to align.
 - Callers pass `Swerve.trajectoryHeadingOverride()` to `Trailblazer.update`, so Trailblazer follows swerve's aim while scoring or feeding (see [Heading](03-heading-and-rotation.md#aiming)).
+
+## Logs
+
+- `Autos/Step`: auto state. `Autos/AtExpectedStartPose`: within 0.25 m and 15° of the start.
+- `Trailblazer3/Status`, `Diagnostic`, `LimitingFactor`: what the follower is doing and why it is slow.
+  `MODULE_SPEED` and `MOTOR_ACCELERATION` mean a single module is at its limit.
+- `Trailblazer3/CommandedSpeed` vs `MeasuredSpeed`: tracking.
+- `Trailblazer3/PlannedPath` and `TargetPose`: the path and where on it the robot should be.
+  `PlannedSpeeds` has the speed planned at each of the path's poses when it's driven from rest, and `PlannedTopSpeed` the
+  most the robot may go on it, both in m/s. The Path extension for Studio draws all of it on a field: it's in [dog-park-sandbox](https://github.com/team581/dog-park-sandbox/tree/main/tools/studio-path).
+- `Trailblazer3/Timing/*`: seconds from asking for a segment to its plan being ready, first command,
+  first movement, reaching the finish, settling, and finishing. `Timing/Segment` is its name.
+  `FINISH_REACHED` is crossing the last point; `COMPLETED` is after settling there.
+- `Trailblazer3/RequestedFieldSpeeds`: what Trailblazer asked for. `CommandFieldSpeeds`: what was sent.
+  They differ while crossing a bump, which sets the speed across the field itself.
+- `Swerve/TrajectoryOwner`: who chose those speeds: `INTERPOLATED`, `DIRECT`, `FIRST_ENABLED`, `BUMP`, or
+  `NONE`. `Swerve/AppliedRequest` is what swerve ran; `AIM` means swerve turned the robot itself.
+- `Trailblazer3/Prediction/*`: where the robot was expected to be 0.1 s ago, and how wrong that was.
+  `Position/HeadingError` use the wheels and `ChassisPosition/HeadingError` don't. Nothing drives from
+  these. `Source` is `CHASSIS` when the wheels weren't measured. Ignore it while crossing a bump.
+- `AutoAlign/Route`, `WaitingFor`, `Failure`: the segment being driven, what align is waiting for, and
+  why it gave up.
+- `Trailblazer3/Clips`: what the current planned path hits, if anything, such as
+  `blue climb tower at (1.63, 2.87), 9 cm deep` (field coordinates for the alliance being driven).
+  `Trailblazer3/KeepoutViolation`: the measured pose is inside an obstacle while driving.

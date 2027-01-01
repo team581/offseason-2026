@@ -1,4 +1,4 @@
-# Writing TB3 autos
+# Writing autos
 
 ## A whole auto
 
@@ -174,121 +174,7 @@ the path moved: add a point that goes around, or tighten a corner with `.within(
 dot means the planned path is clear but the simulated robot touches the obstacle while following it or
 after a disturbance.
 
-## Expected motion
-
-The preview's **Expected motion** panel shows what the drivetrain should do before anything goes wrong.
-Turn its layers on and off to compare three things:
-
-- **Expected**: the whole segment, calculated once when it starts.
-- **Live**: a prediction 0.1 s ahead, made again every loop from how the wheels point.
-- The simulated robot, including any push or vision jump you added.
-
-Each segment lists the planned, expected, and simulated time. The panel also shows how far the robot is
-from Expected at the same time, and at the same distance along the path. If only the first is large,
-the robot is on the path but late.
-
-- **Wheels** sets where the wheels point first: forward, sideways, ready to turn, in an X, or
-  custom angles. Wheels pointing the wrong way cost time at the start.
-- `EXPECTED_CONTACT` means the path is clear, but the robot is expected to swing into something.
-- The preview's drivetrain assumes the same lag and no wheel slip, so matching it doesn't show that the
-  real robot will. Check `Trailblazer3/Prediction/*` on carpet for that.
-
-## Code map
-
-- `Trailblazer` — the one object autos and auto align use: plans paths on a background thread, drives
-  them, and logs `Trailblazer3/*`.
-- `math/Follower` — the per-loop path following math.
-- `math/JointReference` — when the robot plans to be where, and facing which way.
-- `math/HeadingController` — turns the robot, for planned headings and for an aim.
-- `math/ModuleResponse` — predicts motion from where the wheels point. It never drives the robot.
-- `Autos` — picks the auto, plans it while disabled, runs it, and sends speeds to swerve.
-- `TrailblazerAuto` — the base class for autos.
-- `TrajectoryDriver` — sends Trailblazer's speeds to swerve, for autos and auto align.
-- [How it fits together](../shared/src/main/java/com/team581/trailblazer3/planning/README.md) has a
-  diagram.
-
-## Compare changes
-
-```sh
-python3 tools/compare_tb3.py
-./gradlew :shared:test :comp-bot:test --tests 'frc.robot.autos.*'
-```
-
-`compare_tb3.py` runs every auto in the preview on both alliances and checks each case against its
-baseline in `tools/tb3_baselines.json`. It exits 1 if any case got worse or its preview failed.
-
-A case is `<Auto>:<Alliance>:<Robot>:<Profile>:<Disturbance>`, ex. `RightTrenchAuto:Red:581:lag95-mismatch:none`.
-
-- **Robots:** 581, 9991, and 9981.
-- **Profiles:** `default` is the robot's own `TrailblazerConfig`. The variants in
-  `tools/tb3_profiles.json` change its mass, turning inertia, motors, wheel size, gear ratios, or
-  response lag. `<name>` means Trailblazer expects the variant too. `<name>-mismatch` means the
-  simulated robot moves like the variant while Trailblazer still expects the robot's own profile.
-  Variants run on 581 only.
-- **Disturbances:** pushes, a spin, and vision jumps, on the `default` profile only.
-
-The report lists each case's inputs, drive time, peak path error, heading misses, and minimum clearance,
-with the change from its baseline. Flagged cases print the command that repeats them.
-
-```sh
-python3 tools/compare_tb3.py --case RightTrenchAuto:Red:581:lag95-mismatch   # repeat one case
-python3 tools/compare_tb3.py --profile default --no-disturbances             # quicker
-python3 tools/compare_tb3.py --update-baseline                                # accept the new numbers
-```
-
-- To test another drivetrain, add a variant to `tools/tb3_profiles.json`. Its names are the
-  `TrailblazerConfig` numbers, and unknown names are rejected. No Java changes are needed.
-- Run `--update-baseline` when a change is meant to move the numbers, and commit the baseline with it.
-- The preview's `simProfile` and `expectedProfile` request fields do the same for one preview.
-
-### Full comp bot simulation
-
-```sh
-for alliance in blue red; do
-  SIM_SCENARIO="auto:Post Right Trench Line Rotation Test" SIM_ALLIANCE=$alliance \
-    ./gradlew :comp-bot:test --tests frc.robot.SimHarnessTest --rerun || break
-done
-```
-
-`SimHarnessTest` runs the real comp bot code headless with the Phoenix simulation, in real time. While
-the robot is disabled, it selects the auto on the dashboard chooser and checks that the robot reports
-that auto and its start pose. Then it enables autonomous until `Trailblazer3/Status` reaches `AT_GOAL`
-and `Autos/Step` reaches `DONE`, and disables.
-
-- It fails on the wrong auto, the wrong start pose, a timeout, or `Trailblazer3/KeepoutViolation`.
-- `SIM_AUTO_SECONDS` sets the timeout (default 15).
-- `SIM_EXPECT_STEP` waits for another step instead of `DONE` and `AT_GOAL`, for an auto that ends by
-  shooting. For `Right Full Auto`, use `SIM_AUTO_SECONDS=25 SIM_EXPECT_STEP=SHOOT_3`.
-- `comp-bot/build/sim-summary.txt` lists what happened and the WPILOG's path in `comp-bot/logs/`.
-- `--rerun` is needed because Gradle doesn't notice the environment variables change.
-- It runs inside the test, so it doesn't conflict with another simulation or a dashboard.
-
-## On the robot
-
-- `Autos/Step`: auto state. `Autos/AtExpectedStartPose`: within 0.25 m and 15° of the start.
-- `Trailblazer3/Status`, `Diagnostic`, `LimitingFactor`: what the follower is doing and why it is slow.
-  `MODULE_SPEED` and `MOTOR_ACCELERATION` mean a single module is at its limit.
-- `Trailblazer3/CommandedSpeed` vs `MeasuredSpeed`: tracking.
-- `Trailblazer3/PlannedPath` and `TargetPose`: the path and where on it the robot should be.
-  `PlannedSpeeds` has the speed planned at each of the path's poses when it's driven from rest, and `PlannedTopSpeed` the
-  most the robot may go on it, both in m/s. The Path extension for Studio draws all of it on a field: it's in [dog-park-sandbox](https://github.com/team581/dog-park-sandbox/tree/main/tools/studio-path).
-- `Trailblazer3/Timing/*`: seconds from asking for a segment to its plan being ready, first command,
-  first movement, reaching the finish, settling, and finishing. `Timing/Segment` is its name.
-  `FINISH_REACHED` is crossing the last point; `COMPLETED` is after settling there.
-- `Trailblazer3/RequestedFieldSpeeds`: what Trailblazer asked for. `CommandFieldSpeeds`: what was sent.
-  They differ while crossing a bump, which sets the speed across the field itself.
-- `Swerve/TrajectoryOwner`: who chose those speeds: `INTERPOLATED`, `DIRECT`, `FIRST_ENABLED`, `BUMP`, or
-  `NONE`. `Swerve/AppliedRequest` is what swerve ran; `AIM` means swerve turned the robot itself.
-- `Trailblazer3/Prediction/*`: where the robot was expected to be 0.1 s ago, and how wrong that was.
-  `Position/HeadingError` use the wheels and `ChassisPosition/HeadingError` don't. Nothing drives from
-  these. `Source` is `CHASSIS` when the wheels weren't measured. Ignore it while crossing a bump.
-- `AutoAlign/Route`, `WaitingFor`, `Failure`: the segment being driven, what align is waiting for, and
-  why it gave up.
-- `Trailblazer3/Clips`: what the current planned path hits, if anything, such as
-  `blue climb tower at (1.63, 2.87), 9 cm deep` (field coordinates for the alliance being driven).
-  `Trailblazer3/KeepoutViolation`: the measured pose is inside an obstacle while driving.
-
-### When something fails
+## When something fails
 
 | What happens | What the robot does |
 |---|---|
@@ -298,3 +184,10 @@ and `Autos/Step` reaches `DONE`, and disables.
 | An align path can't be planned | Goes to `FAILED` and holds still. Release the button and press it again |
 | The pose or speed isn't a number | Commands zero until it is |
 | The robot is pushed | Drives back to the same path |
+
+## More
+
+- [Expected motion in the preview](../../tools/vscode-trailblazer-preview/README.md#expected-motion)
+- [Compare changes and simulate the full comp bot](../../shared/src/main/java/com/team581/trailblazer3/planning/06-verification-simulation-and-ci.md#compare-changes)
+- [What the robot logs](../../shared/src/main/java/com/team581/trailblazer3/planning/04-runtime-integration-and-teleop-assist.md#logs)
+- [How Trailblazer works](../../shared/src/main/java/com/team581/trailblazer3/planning/README.md)

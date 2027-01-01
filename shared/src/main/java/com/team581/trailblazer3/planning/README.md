@@ -1,7 +1,6 @@
 # Trailblazer 3
 
-- [Write and test autos](../../../../../../../../docs/writing-autos-tb3.md).
-- [Run the comp testbed](../../../../../../../../docs/trailblazer-3-testbed.md).
+- [Write and test autos](../../../../../../../../docs/guides/writing-autos.md).
 - `Trailblazer`: the one object robot code uses. Plans on a background thread and drives plans.
 - `AutoSegment`, `Goal`, `HeadingPlan`: what an auto wrote. `TrailblazerConfig`: tuning values.
 - `math`: geometry, heading, speed profile, command limits, and the per-loop `Follower`.

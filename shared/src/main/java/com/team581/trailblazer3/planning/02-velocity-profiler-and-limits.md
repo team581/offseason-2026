@@ -45,7 +45,7 @@
 
 ## Tuning
 
-- Edit existing values in `TrailblazerConfig`; see the [authoring guide](../../../../../../../../docs/writing-autos-tb3.md#tuning).
+- Edit existing values in `TrailblazerConfig`; see the [authoring guide](../../../../../../../../docs/guides/writing-autos.md#tuning).
 - Translation P is derived from response time. Heading uses the carpet's P and D.
 - Keep model constants in the math classes; change them only when changing the model intentionally.
 

@@ -84,7 +84,7 @@ public class AimParameterUtil {
     }
   }
 
-  // Provisional comp Q64 response estimate; see docs/swerve-lag-q64.md.
+  // Provisional comp Q64 response estimate.
   // Keep this bot's calibration separate from the shared/competition default.
   public static final DoubleSubscriber VELOCITY_TIME_CONSTANT_SECONDS =
       DogLog.tunable("Offseason/ShootOnTheMove/VelocityTimeConstantSeconds", 0.30, Seconds);

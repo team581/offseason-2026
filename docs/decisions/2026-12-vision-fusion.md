@@ -1,5 +1,7 @@
 # Vision fusion and trust factor
 
+> Merged in [PR 246](https://github.com/team581/offseason-2026/pull/246). "Currently" and "today" below mean the code before it.
+
 Contains:
   - The issue with our current std dev solution
   - How to fix it
@@ -10,11 +12,11 @@ Contains:
 
 Currently, the robot calculates "how off" the pose estimate is three separate ways:
 
-- Each camera frame gets a deviation from a formula, in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java).
-- That deviation is multiplied by a fudge factor, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/localization/Localization.java).
+- Each camera frame gets a deviation from a formula, in [`Vision.java`](../../offseason-bot/src/main/java/frc/robot/vision/Vision.java).
+- That deviation is multiplied by a fudge factor, in [`Localization.java`](../../offseason-bot/src/main/java/frc/robot/localization/Localization.java).
   - This is so that three cameras seeing a tag pull as hard as one.
   - Assumes every camera saw the tag. When only one did, that frame pulls too little.
-- A separate score is kept, with its own history, that the pose never uses, in [`TrustFactor.java`](../offseason-bot/src/main/java/frc/robot/localization/TrustFactor.java).
+- A separate score is kept, with its own history, that the pose never uses, in [`TrustFactor.java`](../../offseason-bot/src/main/java/frc/robot/localization/TrustFactor.java).
 
 Our pose is still bad:
 
@@ -24,10 +26,10 @@ Our pose is still bad:
 
 A **deviation** is how wrong a position could be: ±0.1 m means the real X and the real Y are each within 10 cm about 2 times out of 3. The robot keeps two:
 
-- `frameDeviation` for each camera frame in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java).
+- `frameDeviation` for each camera frame in [`Vision.java`](../../offseason-bot/src/main/java/frc/robot/vision/Vision.java).
 - `trustFactor` for the robot pose.
 
-Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/localization/Localization.java):
+Each loop, in [`Localization.java`](../../offseason-bot/src/main/java/frc/robot/localization/Localization.java):
 
 1. Odometry drift is added: `trustFactor += 0.05 × meters driven`. This is the constant we use today.
 2. Each frame, oldest first, is sent to the estimator with a std dev of `0.1 × frameDeviation² / trustFactor²`. This makes the estimator move the pose by `gain = trustFactor² / (trustFactor² + frameDeviation²)`.
@@ -44,7 +46,7 @@ Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/loc
    | T | How wrong the pose could be, in meters | `trustFactor` |
    | V | How wrong the frame could be, in meters | `frameDeviation` |
    | g | How far the pose should move toward the frame, from 0 (not at all) to 1 (all the way) | `gain` |
-   | σs | A fixed setting in the estimator, 0.1 m | `TRANSLATION_STD_DEV` in [`Swerve.java`](../offseason-bot/src/main/java/frc/robot/swerve/Swerve.java) |
+   | σs | A fixed setting in the estimator, 0.1 m | `TRANSLATION_STD_DEV` in [`Swerve.java`](../../offseason-bot/src/main/java/frc/robot/swerve/Swerve.java) |
    | σv | The std dev we pass with each frame | the std dev given to `addVisionMeasurement` |
    | K | How far the estimator actually moves the pose, from 0 to 1 | inside the estimator |
 
@@ -93,7 +95,7 @@ Each loop, in [`Localization.java`](../offseason-bot/src/main/java/frc/robot/loc
 ## Calibration
 
 - Log `Vision/Spot/DeviationCheck` with DogLog: the distance between two cameras' frames from the same moment ÷ `√(frameDeviation₁² + frameDeviation₂²)`.
-- If it's above 1.5 more than a third of the time, raise `MIN_STD_M` (close tags) or `STD_PER_RANGE_SQUARED` (far tags) in [`Vision.java`](../offseason-bot/src/main/java/frc/robot/vision/Vision.java), and if it's almost never above 1.5, lower them.
+- If it's above 1.5 more than a third of the time, raise `MIN_STD_M` (close tags) or `STD_PER_RANGE_SQUARED` (far tags) in [`Vision.java`](../../offseason-bot/src/main/java/frc/robot/vision/Vision.java), and if it's almost never above 1.5, lower them.
 - Why 1.5 and not 1: the check is a distance in X and Y together, so even with correct deviations it's above 1 about 61% of the time. It's above √(2 ln 3) ≈ 1.48 a third of the time.
 
 ## What I tried with log replay

@@ -14,6 +14,10 @@ This repository is organized as a Gradle monorepo with the following projects:
 - **`offseason-bot/`** - Offseason bot
 - **`refaster-rules/`** - Custom Refaster rules applied to the robot projects
 
+## Documentation
+
+Guides, robot specs, and past decisions are in [`docs/`](docs/README.md).
+
 ## Building and running
 
 ### Build

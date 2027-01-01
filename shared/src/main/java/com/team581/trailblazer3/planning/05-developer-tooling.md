@@ -13,7 +13,7 @@
 - The preview plant models response lag; it does not run mechanisms or the bump tracker.
 - Source spans connect preview points to Java lines and resolve cursor-selected segments.
 - The payload includes path geometry, waypoints, trajectory, markers, heading arrivals, clips, diagnostics, and expected motion.
-- Expected motion runs the real follower against `math/ModuleResponse`, starting from chosen wheel directions. See [Expected motion](../../../../../../../../docs/writing-autos-tb3.md#expected-motion).
+- Expected motion runs the real follower against `math/ModuleResponse`, starting from chosen wheel directions. See [Expected motion](../../../../../../../../tools/vscode-trailblazer-preview/README.md#expected-motion).
 
 ## Obstacle clips
 
@@ -32,4 +32,4 @@ python3 tools/compare_tb3.py --auto RightTrenchAuto --auto LeftTrenchAuto
 - The comparison tool builds the working tree and an isolated copy of the chosen Git revision.
 - Cached branch builds avoid rebuilding unchanged code.
 - A source-only overlay is insufficient when shared math or config has changed.
-- See the [authoring guide](../../../../../../../../docs/writing-autos-tb3.md#compare-changes) for options.
+- See the [verification notes](06-verification-simulation-and-ci.md#compare-changes) for options.
