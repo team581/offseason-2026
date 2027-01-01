@@ -10,6 +10,7 @@ import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveModule.SteerRequestType;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
+import com.ctre.phoenix6.swerve.SwerveRequest.TargetDirectionPerspectiveValue;
 import com.ctre.phoenix6.swerve.utility.PhoenixPIDController;
 import com.team581.math.CircularFilter;
 import com.team581.math.MathHelpers;
@@ -134,6 +135,7 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
       new SwerveRequest.FieldCentricFacingAngle()
           .withDriveRequestType(DriveRequestType.Velocity)
           .withForwardPerspective(ForwardPerspectiveValue.OperatorPerspective)
+          .withTargetDirectionPerspective(TargetDirectionPerspectiveValue.BlueAlliance)
           .withDeadband(0.07)
           .withRotationalDeadband(0.0)
           .withHeadingPID(
@@ -541,12 +543,13 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
           var speeds = getRequestedSpeeds();
           if (ableToBumpAssist) {
             setControl(
-                withFieldRelativeTargetDirection(
-                    drivePerspectiveSnaps
-                        .withVelocityX(speeds.vxMetersPerSecond)
-                        .withVelocityY(speeds.vyMetersPerSecond),
-                    SwerveAssist.getRoundedSnapAngle(
-                        drivetrainState.Pose.getRotation(), SwerveAssist.BUMP_SNAP_ROUND_ANGLE)));
+                drivePerspectiveSnaps
+                    .withVelocityX(speeds.vxMetersPerSecond)
+                    .withVelocityY(speeds.vyMetersPerSecond)
+                    .withTargetDirection(
+                        SwerveAssist.getRoundedSnapAngle(
+                            drivetrainState.Pose.getRotation(),
+                            SwerveAssist.BUMP_SNAP_ROUND_ANGLE)));
           } else {
             setControl(
                 driverPerspective
@@ -572,11 +575,10 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
             } else {
               DogLog.timestamp("Swerve/TryingToAim");
               setControl(
-                  withFieldRelativeTargetDirection(
-                          drivePerspectiveSnaps
-                              .withVelocityX(speeds.vxMetersPerSecond)
-                              .withVelocityY(speeds.vyMetersPerSecond),
-                          scoringAngleRotation)
+                  drivePerspectiveSnaps
+                      .withVelocityX(speeds.vxMetersPerSecond)
+                      .withVelocityY(speeds.vyMetersPerSecond)
+                      .withTargetDirection(scoringAngleRotation)
                       .withTargetRateFeedforward(scoringFeedForward));
             }
           }
@@ -598,11 +600,10 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
             } else {
               DogLog.timestamp("Swerve/TryingToAim");
               setControl(
-                  withFieldRelativeTargetDirection(
-                          drivePerspectiveSnaps
-                              .withVelocityX(speeds.vxMetersPerSecond)
-                              .withVelocityY(speeds.vyMetersPerSecond),
-                          feedingAngleRotation)
+                  drivePerspectiveSnaps
+                      .withVelocityX(speeds.vxMetersPerSecond)
+                      .withVelocityY(speeds.vyMetersPerSecond)
+                      .withTargetDirection(feedingAngleRotation)
                       .withTargetRateFeedforward(feedingFeedForward));
             }
           }
@@ -731,20 +732,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
           drivetrain.updateSimState(deltaTime, RobotController.getBatteryVoltage());
         });
     simNotifier.startPeriodic(SIM_LOOP_PERIOD);
-  }
-
-  private SwerveRequest.FieldCentricFacingAngle withFieldRelativeTargetDirection(
-      SwerveRequest.FieldCentricFacingAngle request, Rotation2d targetDirection) {
-    if (request.ForwardPerspective == ForwardPerspectiveValue.OperatorPerspective) {
-      var snapSetpoint =
-          FmsUtil.isRedAlliance()
-              ? targetDirection.plus(drivetrain.getOperatorForwardDirection())
-              : targetDirection;
-
-      return request.withTargetDirection(snapSetpoint);
-    }
-
-    return request.withTargetDirection(targetDirection);
   }
 
   @Override

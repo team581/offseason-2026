@@ -10,6 +10,7 @@ import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveModule.SteerRequestType;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 import com.ctre.phoenix6.swerve.SwerveRequest.ForwardPerspectiveValue;
+import com.ctre.phoenix6.swerve.SwerveRequest.TargetDirectionPerspectiveValue;
 import com.ctre.phoenix6.swerve.utility.PhoenixPIDController;
 import com.team581.math.CircularFilter;
 import com.team581.math.MathHelpers;
@@ -129,6 +130,7 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
       new SwerveRequest.FieldCentricFacingAngle()
           .withDriveRequestType(DriveRequestType.Velocity)
           .withForwardPerspective(ForwardPerspectiveValue.OperatorPerspective)
+          .withTargetDirectionPerspective(TargetDirectionPerspectiveValue.BlueAlliance)
           .withDeadband(0.07)
           .withRotationalDeadband(0.0)
           .withHeadingPID(
@@ -318,12 +320,12 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
           drivetrain.setControl(xRequest);
         } else if (ableToBumpAssist) {
           drivetrain.setControl(
-              withFieldRelativeTargetDirection(
-                  drivePerspectiveSnaps
-                      .withVelocityX(speeds.vxMetersPerSecond)
-                      .withVelocityY(speeds.vyMetersPerSecond),
-                  SwerveAssist.getRoundedSnapAngle(
-                      drivetrainState.Pose.getRotation(), SwerveAssist.BUMP_SNAP_ROUND_ANGLE)));
+              drivePerspectiveSnaps
+                  .withVelocityX(speeds.vxMetersPerSecond)
+                  .withVelocityY(speeds.vyMetersPerSecond)
+                  .withTargetDirection(
+                      SwerveAssist.getRoundedSnapAngle(
+                          drivetrainState.Pose.getRotation(), SwerveAssist.BUMP_SNAP_ROUND_ANGLE)));
         } else {
           var swerveRequest =
               switch (driveSource.getDriveSourceType()) {
@@ -403,20 +405,6 @@ public class Swerve extends StateMachineSubsystem<SwerveState> implements PowerM
           drivetrain.updateSimState(deltaTime, RobotController.getBatteryVoltage());
         });
     simNotifier.startPeriodic(SIM_LOOP_PERIOD);
-  }
-
-  private SwerveRequest.FieldCentricFacingAngle withFieldRelativeTargetDirection(
-      SwerveRequest.FieldCentricFacingAngle request, Rotation2d targetDirection) {
-    if (request.ForwardPerspective == ForwardPerspectiveValue.OperatorPerspective) {
-      var snapSetpoint =
-          FmsUtil.isRedAlliance()
-              ? targetDirection.plus(drivetrain.getOperatorForwardDirection())
-              : targetDirection;
-
-      return request.withTargetDirection(snapSetpoint);
-    }
-
-    return request.withTargetDirection(targetDirection);
   }
 
   @Override
