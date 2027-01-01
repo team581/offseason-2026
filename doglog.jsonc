@@ -3,32 +3,32 @@
   "robots": [
     {
       "name": "581 Beta Bot",
-      "model": "advantagescope_assets/Robot_beta/model.glb",
+      "model": "robot-models/beta/model.glb",
       "mount": {
         "roll": 90,
         "yaw": 180,
       },
       "parts": {
         "Part 0": {
-          "model": "advantagescope_assets/Robot_beta/model_0.glb",
+          "model": "robot-models/beta/model_0.glb",
         },
         "Part 1": {
-          "model": "advantagescope_assets/Robot_beta/model_1.glb",
+          "model": "robot-models/beta/model_1.glb",
         },
         "Part 2": {
-          "model": "advantagescope_assets/Robot_beta/model_2.glb",
+          "model": "robot-models/beta/model_2.glb",
         },
         "Part 3": {
-          "model": "advantagescope_assets/Robot_beta/model_3.glb",
+          "model": "robot-models/beta/model_3.glb",
         },
         "Part 4": {
-          "model": "advantagescope_assets/Robot_beta/model_4.glb",
+          "model": "robot-models/beta/model_4.glb",
         },
       },
     },
     {
       "name": "581 Comp Bot",
-      "model": "comp-bot/model.glb",
+      "model": "robot-models/comp/model.glb",
       "mount": {
         "roll": 90,
         "yaw": 180,
@@ -278,10 +278,10 @@
     },
     {
       "name": "581 Offseason Bot",
-      "model": "advantagescope_assets/Robot_offseason/model.glb",
+      "model": "robot-models/offseason/model.glb",
       "parts": {
         "Green hood": {
-          "model": "advantagescope_assets/Robot_offseason/model_0.glb",
+          "model": "robot-models/offseason/model_0.glb",
           "origin": {
             "x": -0.014985981,
             "y": 0.203835,
@@ -289,7 +289,7 @@
           },
         },
         "Green turret": {
-          "model": "advantagescope_assets/Robot_offseason/model_1.glb",
+          "model": "robot-models/offseason/model_1.glb",
           "origin": {
             "x": -0.12065,
             "y": 0.203835,
@@ -297,7 +297,7 @@
           },
         },
         "Intake carriage": {
-          "model": "advantagescope_assets/Robot_offseason/model_2.glb",
+          "model": "robot-models/offseason/model_2.glb",
           "origin": {
             "x": 0.0,
             "y": 0.0,
@@ -305,7 +305,7 @@
           },
         },
         "Yellow hood": {
-          "model": "advantagescope_assets/Robot_offseason/model_3.glb",
+          "model": "robot-models/offseason/model_3.glb",
           "origin": {
             "x": -0.014985981,
             "y": 0.203835,
@@ -313,7 +313,7 @@
           },
         },
         "Blue turret": {
-          "model": "advantagescope_assets/Robot_offseason/model_4.glb",
+          "model": "robot-models/offseason/model_4.glb",
           "origin": {
             "x": -0.12065,
             "y": 0.203835,
@@ -321,7 +321,7 @@
           },
         },
         "Upper deploy arms": {
-          "model": "advantagescope_assets/Robot_offseason/model_5.glb",
+          "model": "robot-models/offseason/model_5.glb",
           "origin": {
             "x": 0.14604999999999407,
             "y": 4.046193105484455e-17,
@@ -329,7 +329,7 @@
           },
         },
         "Lower deploy arms": {
-          "model": "advantagescope_assets/Robot_offseason/model_6.glb",
+          "model": "robot-models/offseason/model_6.glb",
           "origin": {
             "x": 0.23087274455928036,
             "y": -8.181923382689241e-17,

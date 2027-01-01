@@ -185,7 +185,7 @@ def export_scene(source, output, nodes=None, color=None):
 
 def main():
     repo_root = Path(__file__).resolve().parents[2]
-    default_output = repo_root / "advantagescope_assets/Robot_offseason"
+    default_output = repo_root / "robot-models/offseason"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--output", type=Path, default=default_output)
