@@ -165,7 +165,8 @@ copies of the same chassis sample when fitting drivetrain response.
 
 ## Instructions for the analyzing agent
 
-Use the repository's `analyze-wpilog` skill; catalog entries before decoding structs.
+Use the `analyze-wpilog` skill from the [Team 581 Toolkit](https://github.com/team581/agent-plugin);
+catalog entries before decoding structs.
 Reject disabled, stale, invalid, unhomed, blocked/clamped and slip-dominated segments
 as appropriate. Use actual WPILOG/sample time differences for fitting; this does
 not introduce a loop-timing adjustment into the robot controller.

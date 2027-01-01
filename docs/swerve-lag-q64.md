@@ -130,7 +130,8 @@ robot lifecycle, including scoring, but do not calibrate physical drivetrain res
 
 ## Reproduce and validate on hardware
 
-Use the repository's `analyze-wpilog` skill to catalog before analysis. The script
+Use the `analyze-wpilog` skill from the [Team 581 Toolkit](https://github.com/team581/agent-plugin)
+to catalog before analysis. The script
 uses the decoded struct payload API in `wpilog-parser` 3.2.1. Install it in a scratch
 project, then supply the absolute path to its `dist/index.mjs`:
 

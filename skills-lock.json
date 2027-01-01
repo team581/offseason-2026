@@ -1,9 +1,0 @@
-{
-  "skills": {"analyze-wpilog": {
-    "computedHash": "8bde2aee59cf3de64d7caf907c0d8fc6214f31952ea98c4aea7345df03c1fde8",
-    "sourceType": "github",
-    "source": "jonahsnider/wpilog-parser",
-    "skillPath": "skills/analyze-wpilog/SKILL.md"
-  }},
-  "version": 1
-}

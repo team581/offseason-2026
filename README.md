@@ -62,6 +62,11 @@ See [integration testing](docs/integration-testing.md) for commands, robot test 
 ./gradlew spotlessApply
 ```
 
+## Setting up your coding agent
+
+Agent skills for analyzing WPILOGs and testing robot code in simulation are in the [Team 581 Toolkit](https://github.com/team581/agent-plugin), not this repository.
+Follow the install steps in its README once on each computer, then start a new agent session.
+
 ## Installing Java
 
 WPILib ships with JDK 17, but we use JDK 21.
