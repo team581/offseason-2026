@@ -60,7 +60,7 @@ final class JointReferenceTest {
 
     assertThat(speeds).hasSameSizeAs(drawing.poses());
     assertThat(drawing.topSpeed()).isEqualTo(LIMITS.maxSpeed());
-    assertThat(speeds.get(0)).isZero();
+    assertThat(speeds.get(0)).isEqualTo(0);
     assertThat(speeds.get(speeds.size() - 1)).isCloseTo(0, within(1e-6));
     assertThat(speeds).allSatisfy(speed -> assertThat(speed).isBetween(0.0, LIMITS.maxSpeed()));
     assertThat(speeds.stream().mapToDouble(Double::doubleValue).max().orElseThrow())
