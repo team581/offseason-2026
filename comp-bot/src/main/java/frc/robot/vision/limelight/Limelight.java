@@ -1,6 +1,7 @@
 package frc.robot.vision.limelight;
 
 import com.google.common.collect.ImmutableSet;
+import com.google.common.primitives.Doubles;
 import com.team581.config.CameraConfig;
 import com.team581.config.LimelightModel;
 import com.team581.mechanisms.vision.CameraHealth;
@@ -67,7 +68,7 @@ public class Limelight extends StateMachineSubsystem<LimelightState> {
   private final Timer seedImuTimer = new Timer();
   private CameraHealth cameraHealth = CameraHealth.NO_TARGETS;
   private double limelightHeartbeat = -1;
-  private double lastGoodTagTimestamp = Double.MIN_VALUE;
+  private double lastGoodTagTimestamp = Doubles.MIN_POSITIVE_VALUE;
 
   private OptionalTagResult tagResult = new OptionalTagResult();
   private double angularVelocity = 0.0;

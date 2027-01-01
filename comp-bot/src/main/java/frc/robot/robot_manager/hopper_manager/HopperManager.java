@@ -383,9 +383,7 @@ public class HopperManager extends StateMachineSubsystem<HopperState> {
   @Override
   protected HopperState getNextState(HopperState currentState) {
     return switch (getState()) {
-      case IDLE_DEPLOYED, IDLE_STOWED, INTAKING, EJECTING -> {
-        yield resolveIdleState();
-      }
+      case IDLE_DEPLOYED, IDLE_STOWED, INTAKING, EJECTING -> resolveIdleState();
       default -> currentState;
     };
   }
