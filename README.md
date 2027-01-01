@@ -49,8 +49,6 @@ This repository is organized as a Gradle monorepo with the following projects:
 ./gradlew comp-bot:test
 ```
 
-See [integration testing](docs/integration-testing.md) for commands, robot test controls, and results.
-
 ### Code formatting
 
 ```sh

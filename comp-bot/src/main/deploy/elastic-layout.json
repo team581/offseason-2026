@@ -486,19 +486,6 @@
                 "x": 0,
                 "width": 128,
                 "y": 0,
-                "title": "IntegrationTest",
-                "type": "Toggle Switch",
-                "properties": {
-                  "period": 0.06,
-                  "data_type": "boolean",
-                  "topic": "/Tunable/FeatureFlags/IntegrationTest"
-                },
-                "height": 128
-              },
-              {
-                "x": 0,
-                "width": 128,
-                "y": 0,
                 "title": "OnlyUseHubTags",
                 "type": "Toggle Switch",
                 "properties": {

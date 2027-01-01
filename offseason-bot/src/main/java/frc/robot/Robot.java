@@ -31,7 +31,6 @@ import frc.robot.robot_manager.hopper_manager.HopperManager;
 import frc.robot.shooter.Shooter;
 import frc.robot.shooter_hood.ShooterHood;
 import frc.robot.swerve.Swerve;
-import frc.robot.testing.TestManager;
 import frc.robot.turret.Turret;
 import frc.robot.vision.Vision;
 import frc.robot.vision.VisionConfig;
@@ -105,10 +104,8 @@ public class Robot extends Base581Robot {
           hardware,
           powerManager);
 
-  final TestManager testManager = new TestManager(robotManager, trailblazer);
-
   @SuppressWarnings("unused") // Registers itself as a subsystem.
-  private final Autos autos = new Autos(robotManager, trailblazer, testManager);
+  private final Autos autos = new Autos(robotManager, trailblazer);
 
   public Robot() {
     logMetadata(
