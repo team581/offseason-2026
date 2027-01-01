@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import struct
 import tempfile
 from pathlib import Path
@@ -26,6 +27,16 @@ ROBOT_FROM_CAD = np.array([[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 
 TURRET_PIVOT = [-0.120650000, 0.203835000, 0.374650000]
 # Center of the two hood pivot bearings; tiny STEP assembly skew is ignored.
 HOOD_PIVOT = [-0.014985981, 0.203835000, 0.457770893]
+# In model_{index}.glb order, which is also the order of the logged Pose3d array.
+PART_NAMES = [
+    "Green hood",
+    "Green turret",
+    "Intake carriage",
+    "Yellow hood",
+    "Blue turret",
+    "Upper deploy arms",
+    "Lower deploy arms",
+]
 
 
 def convert_step(source, output):
@@ -196,7 +207,7 @@ def main():
     model_dir = output.relative_to(project_dir)
     config_path = project_dir / "doglog.jsonc"
     config: dict[str, Any] = (
-        json.loads(config_path.read_text())
+        json.loads(re.sub(r",(\s*[}\]])", r"\1", config_path.read_text()))
         if config_path.exists()
         else {"$schema": "https://doglog.studio/doglog.schema.json", "robots": []}
     )
@@ -251,13 +262,15 @@ def main():
         robot = {
             "name": "581 Offseason Bot",
             "model": (model_dir / "model.glb").as_posix(),
-            "parts": [
-                {
+            "parts": {
+                name: {
                     "model": (model_dir / f"model_{index}.glb").as_posix(),
                     "origin": dict(zip("xyz", map(float, pivot), strict=True)),
                 }
-                for index, pivot in enumerate(pivots)
-            ],
+                for index, (name, pivot) in enumerate(
+                    zip(PART_NAMES, pivots, strict=True)
+                )
+            },
         }
         for index, entry in enumerate(config["robots"]):
             if entry["name"] == robot["name"]:

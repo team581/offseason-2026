@@ -87,8 +87,8 @@ tessellation deflection. Repeated geometry stays instanced in the final GLBs.
 If regenerated CAD changes the pivots or linkage geometry, update the Java
 constants to match the manifest and rerun the tests; regeneration does not
 automatically change robot code. The importer updates only the Offseason Bot
-entry in the root `doglog.jsonc`. Keep that file valid JSON (no comments or
-trailing commas) so the importer can read it.
+entry in the root `doglog.jsonc`. The importer accepts trailing
+commas in that file but not comments.
 
 ## View and verify
 
