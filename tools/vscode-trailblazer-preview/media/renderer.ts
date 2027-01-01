@@ -752,7 +752,7 @@ export function renderFieldCanvas(canvas: HTMLCanvasElement, options: RenderFiel
 		ctx.translate(-cssWidth / 2, -cssHeight / 2);
 	}
 
-	// 1. High-resolution AdvantageScope field image (wall-blue calibration) for the result's season
+	// 1. High-resolution field image (wall-blue calibration) for the result's season
 	drawFieldBackdrop(
 		ctx,
 		transform,

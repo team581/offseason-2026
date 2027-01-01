@@ -593,7 +593,7 @@ export function parsePreviewResult(input: unknown): PreviewResult {
 
 /**
  * Converts WPILib Blue-origin field coordinates (x, y in meters) into exact pixel coordinates
- * on AdvantageScope's 2026 field image (3902 x 1584 px, coordinateSystem: "wall-blue").
+ * on the 2026 field image (3902 x 1584 px, coordinateSystem: "wall-blue").
  */
 export function fieldMetersToImagePixels(
 	xMeters: number,
@@ -607,7 +607,7 @@ export function fieldMetersToImagePixels(
 	return { uPx, vPx };
 }
 
-/** Inverse mapping from AdvantageScope 2026 field image pixel coordinates to Blue-origin meters. */
+/** Inverse mapping from 2026 field image pixel coordinates to Blue-origin meters. */
 export function imagePixelsToFieldMeters(
 	uPx: number,
 	vPx: number,
