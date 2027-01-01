@@ -22,19 +22,19 @@ importers:
         version: 5.2.2
       oxfmt:
         specifier: 0.76.0
-        version: 0.76.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2))
+        version: 0.76.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2))
       oxlint:
         specifier: 1.91.0
-        version: 1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2))
+        version: 1.91.0(oxlint-tsgolint@7.1.2000)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2))
       oxlint-tsgolint:
-        specifier: 7.0.2005
-        version: 7.0.2005
+        specifier: 7.1.2000
+        version: 7.1.2000
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vite-plus:
         specifier: 1.12.0
-        version: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)
+        version: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)
 
 packages:
 
@@ -443,33 +443,33 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@oxlint-tsgolint/darwin-arm64@7.0.2005':
-    resolution: {integrity: sha512-VqDZxcZVjlonNLuuvraVNgDQt+1ndwa4yJo8OqsK4HYh/61ba9IlMStCVfi/aaIqRoDhNbAKC8gdcTrXqnb+Ug==}
+  '@oxlint-tsgolint/darwin-arm64@7.1.2000':
+    resolution: {integrity: sha512-9HsBJhnfuM/om/Dv6Slh1YQI0zNQ5JWEMqyD3/FhhefyCJRgY6UM1mYy1yRU27nE14ZGtkEN3dA8aRSRjYcikw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@oxlint-tsgolint/darwin-x64@7.0.2005':
-    resolution: {integrity: sha512-4kUfLRNYoVpv0Tm3jPYrvxyfOc/LmdvFC3pKZ4tL6K7lA7K/VS81SAtmxRzbYXYSyb3SBWhwsuX+df4neqzxxA==}
+  '@oxlint-tsgolint/darwin-x64@7.1.2000':
+    resolution: {integrity: sha512-58476Lr32QKcKsp1RfkpGaph+O0j71U6N4eyyzc+KaaZmIE5sXIoxbXvSPAACwzbGCiTop8BMWB0rLGUNruQZQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@oxlint-tsgolint/linux-arm64@7.0.2005':
-    resolution: {integrity: sha512-rhUNcPsBlKvhXtrbhbBUidtRBRdJ8fbEHN9H5Q5N59gby18ruGuDA7KUxl7oRnUzp797uykYQhkBDm+0KpfK/Q==}
+  '@oxlint-tsgolint/linux-arm64@7.1.2000':
+    resolution: {integrity: sha512-JD1BQfmd3ENjR941i+C++xlpESnqh8XbIG1xODNrFapvuoH7ve4RR0xd07S5msWEiVZ9Y+mFtpGqxDhxWlky5A==}
     cpu: [arm64]
     os: [linux]
 
-  '@oxlint-tsgolint/linux-x64@7.0.2005':
-    resolution: {integrity: sha512-tKs9yinDQZOHygM0e8EJnjTU3mzJtdfkOZP6Udu82iLMePUSHOhTJ9zzU/mSd1hQxURI4LTRRiFhfzC+PzwdNA==}
+  '@oxlint-tsgolint/linux-x64@7.1.2000':
+    resolution: {integrity: sha512-9UkgNpSSmm4QxRWagynzpqqpsECyG7o2JzyR6185rXmaOZgDIRr4/TIM9s2K1mcmWut4YWJso/fnQibK1XHQKw==}
     cpu: [x64]
     os: [linux]
 
-  '@oxlint-tsgolint/win32-arm64@7.0.2005':
-    resolution: {integrity: sha512-VYPnu1gjfbSv+ROhuyNfMs382D4zQU2ZRc8Uc3nuEZo1k2kf+1KfTrg4hrlWh73h9GI+dUWyo+DYCQzUBlPwcQ==}
+  '@oxlint-tsgolint/win32-arm64@7.1.2000':
+    resolution: {integrity: sha512-H/lFX0I2LQCD1iZpiaInQb6PYwKa/Lk3S5BooIsKXPoSPXKMrFR1C5skVmkuuM9IHRTpQQoFuYFaUzhW2a/2RQ==}
     cpu: [arm64]
     os: [win32]
 
-  '@oxlint-tsgolint/win32-x64@7.0.2005':
-    resolution: {integrity: sha512-ekU89cTGy9fpQzuvxIsFHrnoP8XoFjGIRgPEW6eqgY2NYjGy9pwpjF79o04WXRMJFKRrcaVqkZXUUBdLsqpQDw==}
+  '@oxlint-tsgolint/win32-x64@7.1.2000':
+    resolution: {integrity: sha512-r2LT/VkIZfahOqWRxQUg1/Lfx0qtGDE4Ea05GaXSIcNuBOBgTVNeRd7c1agiUOLE5ej3sVMdL6jbbaIu503CLw==}
     cpu: [x64]
     os: [win32]
 
@@ -1626,8 +1626,8 @@ packages:
       vite-plus:
         optional: true
 
-  oxlint-tsgolint@7.0.2005:
-    resolution: {integrity: sha512-6ccPGu4u4J9bwYPHXBFPee3RZrX3BboRdU7k14zRDDB1lvN3O7J/vPRFdaEfa1+CWx4xnQQOp4ctoaF66oO0uw==}
+  oxlint-tsgolint@7.1.2000:
+    resolution: {integrity: sha512-68l34ESlIXFn0JtCinOxbQbGQLBUW26FNXMzyNFjNdpRdHcKGuWF9hbalDC5qaZyc9X1O4Uo3pIQj76GUJIHaA==}
     hasBin: true
 
   oxlint@1.91.0:
@@ -2213,22 +2213,22 @@ snapshots:
   '@oxfmt/binding-win32-x64-msvc@0.84.0':
     optional: true
 
-  '@oxlint-tsgolint/darwin-arm64@7.0.2005':
+  '@oxlint-tsgolint/darwin-arm64@7.1.2000':
     optional: true
 
-  '@oxlint-tsgolint/darwin-x64@7.0.2005':
+  '@oxlint-tsgolint/darwin-x64@7.1.2000':
     optional: true
 
-  '@oxlint-tsgolint/linux-arm64@7.0.2005':
+  '@oxlint-tsgolint/linux-arm64@7.1.2000':
     optional: true
 
-  '@oxlint-tsgolint/linux-x64@7.0.2005':
+  '@oxlint-tsgolint/linux-x64@7.1.2000':
     optional: true
 
-  '@oxlint-tsgolint/win32-arm64@7.0.2005':
+  '@oxlint-tsgolint/win32-arm64@7.1.2000':
     optional: true
 
-  '@oxlint-tsgolint/win32-x64@7.0.2005':
+  '@oxlint-tsgolint/win32-x64@7.1.2000':
     optional: true
 
   '@oxlint/binding-android-arm-eabi@1.91.0':
@@ -3033,7 +3033,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  oxfmt@0.76.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)):
+  oxfmt@0.76.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -3056,9 +3056,9 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.76.0
       '@oxfmt/binding-win32-ia32-msvc': 0.76.0
       '@oxfmt/binding-win32-x64-msvc': 0.76.0
-      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)
+      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)
 
-  oxfmt@0.84.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)):
+  oxfmt@0.84.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -3081,18 +3081,18 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.84.0
       '@oxfmt/binding-win32-ia32-msvc': 0.84.0
       '@oxfmt/binding-win32-x64-msvc': 0.84.0
-      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)
+      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)
 
-  oxlint-tsgolint@7.0.2005:
+  oxlint-tsgolint@7.1.2000:
     optionalDependencies:
-      '@oxlint-tsgolint/darwin-arm64': 7.0.2005
-      '@oxlint-tsgolint/darwin-x64': 7.0.2005
-      '@oxlint-tsgolint/linux-arm64': 7.0.2005
-      '@oxlint-tsgolint/linux-x64': 7.0.2005
-      '@oxlint-tsgolint/win32-arm64': 7.0.2005
-      '@oxlint-tsgolint/win32-x64': 7.0.2005
+      '@oxlint-tsgolint/darwin-arm64': 7.1.2000
+      '@oxlint-tsgolint/darwin-x64': 7.1.2000
+      '@oxlint-tsgolint/linux-arm64': 7.1.2000
+      '@oxlint-tsgolint/linux-x64': 7.1.2000
+      '@oxlint-tsgolint/win32-arm64': 7.1.2000
+      '@oxlint-tsgolint/win32-x64': 7.1.2000
 
-  oxlint@1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)):
+  oxlint@1.91.0(oxlint-tsgolint@7.1.2000)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.91.0
       '@oxlint/binding-android-arm64': 1.91.0
@@ -3113,10 +3113,10 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.91.0
       '@oxlint/binding-win32-ia32-msvc': 1.91.0
       '@oxlint/binding-win32-x64-msvc': 1.91.0
-      oxlint-tsgolint: 7.0.2005
-      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)
+      oxlint-tsgolint: 7.1.2000
+      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)
 
-  oxlint@1.99.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)):
+  oxlint@1.99.0(oxlint-tsgolint@7.1.2000)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.99.0
       '@oxlint/binding-android-arm64': 1.99.0
@@ -3137,8 +3137,8 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.99.0
       '@oxlint/binding-win32-ia32-msvc': 1.99.0
       '@oxlint/binding-win32-x64-msvc': 1.99.0
-      oxlint-tsgolint: 7.0.2005
-      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2)
+      oxlint-tsgolint: 7.1.2000
+      vite-plus: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2)
 
   parse5@8.1.1:
     dependencies:
@@ -3312,7 +3312,7 @@ snapshots:
 
   version-range@4.15.0: {}
 
-  vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2):
+  vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2):
     dependencies:
       '@oxc-project/runtime': 0.163.0
       '@oxc-project/types': 0.163.0
@@ -3324,8 +3324,8 @@ snapshots:
       '@vitest/snapshot': 5.1.2
       '@vitest/spy': 5.1.2
       '@vitest/utils': 5.1.2
-      oxfmt: 0.84.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2))
-      oxlint: 1.99.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.0.2005)(typescript@7.0.2))
+      oxfmt: 0.84.0(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2))
+      oxlint: 1.99.0(oxlint-tsgolint@7.1.2000)(vite-plus@1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(oxlint-tsgolint@7.1.2000)(typescript@7.0.2))
       tsrs: 7.1.0
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.0.2)'
       vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.0.2))
